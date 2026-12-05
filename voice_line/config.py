@@ -272,7 +272,8 @@ SCHEMA = [
         "near_slow_wins": S(20, "int", "windows", "Windows of near-end signal alone before the voice pauses."),
     }),
     ("floor", "Turn-taking: when the line may start speaking", {
-        "quiet_after_him_s": S(0.3, "float", "s", "Nothing of the line's starts this soon after the caller's last voice."),
+        "quiet_after_caller_s": S(0.3, "float", "s", "Nothing of the line's starts this soon after the caller's last "
+                                  "voice. (Formerly floor.quiet_after_him_s, still accepted.)"),
         "long_turn_s": S(4.0, "float", "s", "A turn of the caller's this long may be a pause to think ..."),
         "long_turn_quiet_s": S(1.8, "float", "s", "... so after it the line waits this long after the caller's last voice. (1.8 s "
                                "since 2026-12-05: the reply is now made during this wait and starts when it is up; before, it "
@@ -395,16 +396,43 @@ def _path(value, base):
 
 
 class Config(types.SimpleNamespace):
-    """The effective configuration: config.<section>.<key>. `source` is the file read (None: defaults only)."""
+    """The effective configuration: config.<section>.<key>. `source` is the file read (None: defaults only); `deprecated`:
+    one note per old setting name used (shown by check-config)."""
+
+
+# Old setting names still accepted: (section, old key) -> new key. Using an old one adds a note to Config.deprecated;
+# setting both the old and the new one is an error naming both.
+ALIASES = {("floor", "quiet_after_him_s"): "quiet_after_caller_s"}
+
+
+def _aliases(values, env, where):
+    """-> (values, env) with every old name moved to its new one, and the notes."""
+    notes, values = [], {sec: dict(keys) if isinstance(keys, dict) else keys for sec, keys in (values or {}).items()}
+    env = dict(env)
+    for (section, old), new in ALIASES.items():
+        keys = values.get(section)
+        if isinstance(keys, dict) and old in keys:
+            if new in keys:
+                raise ConfigError(f"{where}: both {section}.{old} (its old name) and {section}.{new} are set; keep "
+                                  f"{section}.{new} only")
+            keys[new] = keys.pop(old)
+            notes.append(f"{where}: {section}.{old} is the old name of {section}.{new}; rename it")
+        old_env, new_env = env_name(section, old), env_name(section, new)
+        if old_env in env:
+            if new_env in env:
+                raise ConfigError(f"both {old_env} (its old name) and {new_env} are set; keep {new_env} only")
+            env[new_env] = env.pop(old_env)
+            notes.append(f"{old_env} is the old name of {new_env}; rename it")
+    return values, env, notes
 
 
 def build(values=None, *, env=None, source=None):
     """-> Config from a mapping like the file's ({section: {key: value}}) and the VOICE_LINE_* variables of `env`.
     Raises ConfigError on an unknown section, key or variable, or a value of the wrong type."""
-    values = values or {}
     env = os.environ if env is None else env
     base = pathlib.Path(source).resolve().parent if source else pathlib.Path.cwd()
     where = f"{source}" if source else "the configuration"
+    values, env, notes = _aliases(values or {}, env, where)
     for section, keys in values.items():
         if section not in SECTIONS:
             raise ConfigError(f"{where}: unknown section [{section}]")
@@ -434,7 +462,7 @@ def build(values=None, *, env=None, source=None):
                     continue
             sec[key] = _typed(at, setting, value, b)
         out[section] = types.SimpleNamespace(**sec)
-    return Config(**out, source=str(source) if source else None)
+    return Config(**out, source=str(source) if source else None, deprecated=notes)
 
 
 def user_file():

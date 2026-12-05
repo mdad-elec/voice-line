@@ -375,7 +375,7 @@ of calls that start together wait in a queue of at most `max_queued` (further on
 end sound not played within `STALE_S` (2 s) is dropped; when several are due: hearing, tool, tool end, thinking; no tool
 or thinking sound while the caller's words are being read; a play is one-shot and goes to its end. A play starts only when the
 floor is quiet (`allowed`: the floor open, nothing of the line's voice sounding or waiting, the caller's turn not open, and no
-voice of the caller's in the last `floor.quiet_after_him_s`); a play sounding when that ends is stopped (15 ms fade). The line
+voice of the caller's in the last `floor.quiet_after_caller_s`); a play sounding when that ends is stopped (15 ms fade). The line
 checks at every input, at every voiced window of the caller's and every poll, and sends `{"type": "working_sound", "do": "play" |
 "stop", "slot": <name>, "pid"}`. On a WebRTC call the leg plays it in frames with no voice; on a socket call the line
 sends the page each sound once (`PID0` + its index) and the page plays it into the voice's output. Neither is placed in

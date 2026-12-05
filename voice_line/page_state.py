@@ -77,7 +77,14 @@ def readiness(*, models, there, there_why="", call=None, media_wait=False, copy=
 
 
 # ------------------------------------------------------------------------------------------------------------ tool lines
-KINDS = ("shell", "read", "edit", "search", "web", "agent", "other")
+KINDS = ("shell", "git", "read", "edit", "search", "web", "agent", "session-read", "session-list", "session-send",
+         "session-start", "session-stop", "session-fork", "session-settings", "models", "other")
+# The talker's own tools (the orchestrator's sessions server) -> (kind, words before the session's title)
+SESSION_TOOLS = {"read_session": ("session-read", "Reading"), "send_message": ("session-send", "Sending to"),
+                 "stop_session": ("session-stop", "Stopping"), "fork_session": ("session-fork", "Forking"),
+                 "set_model": ("session-settings", "Model of"), "set_effort": ("session-settings", "Effort of"),
+                 "set_permission": ("session-settings", "Permissions of")}
+_GIT = re.compile(r"^(?:cd\s+\S+\s*(?:&&|;)\s*)?(?:git|gh)\b")
 _SKIP = {"todowrite", "update_plan", "write_stdin", "bashoutput", "killshell", "killbash", "taskoutput", "exitplanmode", "wait"}
 
 # key = value, key: value, --key value, where the key names a secret
@@ -176,24 +183,64 @@ def _code_calls(code):
     return out
 
 
-def tool_lines(name, inp):
-    """A tool call of the working session -> its page lines [(kind, command)]: one, none, or for Codex's code mode one per
-    tool the script calls (a script that calls no tool is not shown)."""
+def tool_lines(name, inp, title_of=None):
+    """A tool call -> its page lines [(kind, command)]: one, none, or for Codex's code mode one per tool the script calls
+    (a script that calls no tool is not shown). title_of: a session's handle or cli:id -> its title (the talker's own
+    tools name the session they act on by it)."""
     if (name or "").lower() == "exec" and isinstance(inp, dict) and isinstance(inp.get("input"), str):
         return [x for x in (tool_line(n, a) for n, a in _code_calls(inp["input"])) if x]
-    one = tool_line(name, inp)
+    one = tool_line(name, inp, title_of)
     return [one] if one else []
 
 
-def tool_line(name, inp):
+def session_line(tool, inp, title_of=None):
+    """The talker's own tool call (mcp__sessions__<tool>) -> (kind, words naming what it does and to which session)."""
+    def title(ref):
+        t = title_of(ref) if (title_of and ref) else None
+        return _short_title(t or ref or "a session")
+    if tool in SESSION_TOOLS:
+        kind, verb = SESSION_TOOLS[tool]
+        extra = {"set_model": inp.get("model"), "set_effort": inp.get("effort"),
+                 "set_permission": inp.get("permission")}.get(tool)
+        return kind, f"{verb} {title(inp.get('session'))}" + (f": {extra}" if extra else "")
+    if tool == "start_session":
+        where = os.path.basename(str(inp.get("folder") or "").rstrip("/")) or "a folder"
+        return "session-start", f"Starting {_cli_name(inp.get('cli'))} in {where}"
+    if tool == "list_sessions":
+        q = inp.get("query") or inp.get("folder") or inp.get("cli")
+        return "session-list", "Listing sessions" + (f": {q}" if q else "")
+    if tool == "list_models":
+        return "models", f"Models of {_cli_name(inp.get('cli'))}"
+    return None
+
+
+_CLI_NAMES = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "agy": "Antigravity"}
+
+
+def _cli_name(cli):
+    return _CLI_NAMES.get(str(cli or ""), str(cli or "a CLI"))
+
+
+def _short_title(t, n=48):
+    t = " ".join(str(t).split())
+    return t if len(t) <= n else t[:n - 1].rstrip() + "…"
+
+
+def tool_line(name, inp, title_of=None):
     """A tool call of the working session (its name and input, Claude Code or Codex) -> (kind, command) or None (not shown)."""
     n = (name or "").strip()
     low = n.lower()
     inp = inp if isinstance(inp, dict) else {"input": inp}
     if not n or low in _SKIP:
         return None
+    if low.startswith("mcp__sessions__"):
+        got = session_line(n.split("__", 2)[2], inp, title_of)
+        if got:
+            return got[0], " ".join(mask(got[1]).split())[:TOOL_CHARS]
     if low in ("bash", "shell", "exec_command", "local_shell", "container.exec", "shell_command"):
         kind, cmd = "shell", _shell_words(inp.get("command") if "command" in inp else inp.get("cmd"))
+        if _GIT.match(cmd or ""):
+            kind = "git"
     elif low in ("read", "view_image", "notebookread", "ls"):
         kind, cmd = "read", _first_str(inp, "file_path", "path", "notebook_path")
     elif low in ("edit", "multiedit", "write", "notebookedit"):
@@ -206,8 +253,8 @@ def tool_line(name, inp):
     elif low in ("webfetch", "websearch", "web_search", "web_fetch", "fetch", "web__run"):
         kind = "web"
         cmd = _first_str(inp, "url", "query", "q") or next((v for v in inp.values() if isinstance(v, str) and v.strip()), "")
-    elif low in ("task", "agent"):
-        kind, cmd = "agent", _first_str(inp, "description", "subagent_type")
+    elif low in ("task", "agent", "spawn_agent"):
+        kind, cmd = "agent", _first_str(inp, "description", "task_name", "subagent_type")
     elif low.startswith("mcp__"):
         parts = n.split("__")
         tool = ".".join(p for p in parts[1:] if p)

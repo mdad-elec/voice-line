@@ -39,7 +39,7 @@ FLOOR = {
 }
 YIELD_SECS = 0.45           # the caller's voice over mine for this long (voiced time): I stop
 NEAR_RESUME_S = _FLOOR.near_resume_s         # a pause for near-end voice resumes this long after it if no turn of the caller's opened
-QUIET_AFTER_CALLER_S = _FLOOR.quiet_after_him_s     # nothing of mine starts while the caller speaks or this soon after the caller's last voice (round 3: 1.5 s; round 6: 0.3)
+QUIET_AFTER_CALLER_S = _FLOOR.quiet_after_caller_s     # nothing of mine starts while the caller speaks or this soon after the caller's last voice (round 3: 1.5 s; round 6: 0.3)
 LONG_TURN_S = _FLOOR.long_turn_s           # after a turn of the caller's this long (recorded seconds) the caller may only be pausing to think:
 LONG_TURN_QUIET_S = _FLOOR.long_turn_quiet_s     #   nothing of mine starts until the caller's voice has been quiet this long (conversation check, round 6)
 CONTINUE_S = _FLOOR.continue_s            # the caller's voice starting this soon after a post: what the caller says goes in as its continuation

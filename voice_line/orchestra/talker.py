@@ -121,7 +121,8 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     argv, env = mcp_argv(sock), mcp_env()
     calls = pathlib.Path(state) / "calls"
     common = dict(calls_dir=calls, wake=wake, turn_rule=TURN_RULE, pickup=lambda call: pickup(call, calls),
-                  update_head=UPDATE_HEAD, update_rule=UPDATE_RULE, work_busy=orch.busy, show_own_tools=True)
+                  update_head=UPDATE_HEAD, update_rule=UPDATE_RULE, work_busy=orch.busy, show_own_tools=True,
+                  session_title=orch.title_of)
 
     def text(call):
         t0 = time.monotonic()
