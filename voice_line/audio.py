@@ -2,7 +2,7 @@
 speech effects into audio. It holds no conversation state and never looks at a word.
 
     microphone frame -> echo canceller + sound gate + voice activity + Smart Turn + two recognisers
-                     -> HisVoiceOn | HisVoiced(secs) | HisTurnEnd(verified) | HearingUncertain(private evidence)
+                     -> CallerVoiceOn | CallerVoiced(secs) | CallerTurnEnd(verified) | HearingUncertain(private evidence)
     Say | CloseSpeech | Cut | Duck | Unduck -> one continuous voice stream per turn, streamed to the page
     the page's reports (playing, played) -> PiecePlaying | PiecePlayed
 
@@ -355,7 +355,7 @@ class Audio:
         self.placed_end = None              # page clock (s): where the last placed chunk of any sentence ends
         self.made = {}                      # pid -> (secs of sound made, secs it took to make, "new stream"/"same stream")
         self.near_voice_at, self.near_run = -1e9, 0     # round 5: the last near-end voice (after the canceller)
-        self.near_him_run, self.near_paused, self.near_fired_at = 0, False, -1e9
+        self.near_caller_run, self.near_paused, self.near_fired_at = 0, False, -1e9
         self.cand_at, self.turn_near = time.monotonic(), collections.deque()
         self.partial_len, self.partial_job, self.partial_cost = 0, None, []
         self.p_frozen, self.p_seg, self.p_last, self.p_last_len = [], 0, "", 0    # (when its first sound was sent, sentence): the second echo net
@@ -436,11 +436,11 @@ class Audio:
                     except Exception:  # noqa: BLE001 (never breaks the hearing)
                         pass
             log = h.gate.log
-            him = bool(log and log[-1][3])
-            if self._near_window(window.near, him, window.at) and self.q:
+            is_caller = bool(log and log[-1][3])
+            if self._near_window(window.near, is_caller, window.at) and self.q:
                 self.emit(C.NearVoice())        # (my voice is in the mouth: pause it)
             if self.det.open and (self.by_gate is None or self.by_gate["confirmed"]):
-                self.emit(C.HisVoiced(self._floor_voice_secs()))
+                self.emit(C.CallerVoiced(self._floor_voice_secs()))
             self._early_step()
         self._maybe_partial()
 
@@ -448,14 +448,14 @@ class Audio:
         """While my voice may be in the microphone, the detector does not open the caller's turn (the gate does). Except (2026-12-04,
         words lost in long turns: 7 runs of 13-60 words on the 3 Dec bench): the gate said "start" (the caller's voice with nothing
         of mine sounding) and the detector had not yet opened the caller's turn (it needs start_s) when a sentence of mine went into
-        the mouth. From then on the detector waited for the gate, and the gate, already "his", never said start again while
+        the mouth. From then on the detector waited for the gate, and the gate, already "caller", never said start again while
         the caller kept talking: the caller's turn opened nowhere, and my voice paused and resumed over the caller for up to 20 s. Now a voice the
         gate judged the caller's with nothing of mine sounding, and still hears as the caller's, opens the caller's turn by the detector as before."""
         if not audible or self.det.open:
             return False
         g = self.hearing.gate
-        his_by_gate = getattr(g, "state", None) == "his" and getattr(g, "his_quiet", 0) < 4 and self.by_gate is None
-        return not his_by_gate
+        caller_by_gate = getattr(g, "state", None) == "caller" and getattr(g, "caller_quiet", 0) < 4 and self.by_gate is None
+        return not caller_by_gate
 
     def _early_step(self):
         """The early reading: at the caller's first short pause both recognisers start on the caller's turn so far (early_read.py). Never on
@@ -499,8 +499,8 @@ class Audio:
         if now - getattr(self, "last_played_at", -1e9) < NEW_START_GAP_S:
             return False
         det, readings = getattr(self, "det", None), getattr(self, "readings", None)
-        his_turn = bool(det is not None and det.open) or getattr(self, "reader_busy", False) or bool(readings is not None and not readings.empty())
-        return now - getattr(self, "raw_voice_at", -1e9) < NEAR_QUIET_S or his_turn
+        caller_turn = bool(det is not None and det.open) or getattr(self, "reader_busy", False) or bool(readings is not None and not readings.empty())
+        return now - getattr(self, "raw_voice_at", -1e9) < NEAR_QUIET_S or caller_turn
 
     def _maybe_partial(self):
         """Round 4: the caller's words on the page while the caller speaks. Every PARTIAL_EVERY_S of new turn audio (from 0.4 s of voice), one
@@ -560,21 +560,21 @@ class Audio:
         caller_wins = sum(bool(w[3]) for w in windows)
         return min(self.det.speech_wins, caller_wins) * E.WIN_SECS
 
-    def _near_window(self, near, him, at):
+    def _near_window(self, near, is_caller, at):
         """Round 6, the stop in two speeds. -> True when my voice should pause now (once per run of near-end voice).
         Fast (NEAR_WINS): the near-end signal AND the gate (its waveform and canceller tests) both say not my own sound.
         Slow (NEAR_SLOW_WINS): the near-end signal alone (the loud-echo paths)."""
         self.near_run = self.near_run + 1 if near else 0
-        self.near_him_run = self.near_him_run + 1 if near and him else 0
+        self.near_caller_run = self.near_caller_run + 1 if near and is_caller else 0
         if not near:
             self.near_paused = False
             return False
         if self.near_run >= NEAR_HOLD_WINS:
             self.near_voice_at = at             # (holds any sentence start: cheap to be wrong, a 0.3 s wait)
-        fire = self.near_him_run >= NEAR_WINS or self.near_run >= NEAR_SLOW_WINS
+        fire = self.near_caller_run >= NEAR_WINS or self.near_run >= NEAR_SLOW_WINS
         if fire:
             self.near_fired_at = at             # (the near-end signal fired: my voice pauses, like any interruption)
-        if self.near_him_run >= NEAR_WINS:
+        if self.near_caller_run >= NEAR_WINS:
             self.near_both_at = at              # (round 8: canceller AND gate agree: only this makes a sound the caller's for posting)
         if fire and not self.near_paused:
             self.near_paused = True
@@ -676,13 +676,13 @@ class Audio:
                     self.emit(C.NearVoice())    # (the gate half-fired: pause, so the caller's next words land in silence)
                 return
             if not texts:
-                self.emit(C.HearingUncertain({**result.evidence, "reason": "his sound, no words made out", "clarify": True},
+                self.emit(C.HearingUncertain({**result.evidence, "reason": "the caller's sound, no words made out", "clarify": True},
                                              more=more))
                 return
             if not result.accepted:
                 other = texts[1].text if len(texts) > 1 else ""
                 differ = bool(other) and K.agreement_tokens(other) != K.agreement_tokens(texts[0].text)
-                self.emit(C.HisTurnEnd(texts[0].text, other if differ else "", texts[0].confidence, None,
+                self.emit(C.CallerTurnEnd(texts[0].text, other if differ else "", texts[0].confidence, None,
                                        acoustic.clip_secs, more,
                                        evidence={**result.evidence, "lexical_uncertain": differ, "near_end": True}))
                 return
@@ -696,7 +696,7 @@ class Audio:
             self.emit(C.HearingUncertain({**result.evidence, "reason": "my own words came back", "clarify": False}, more=more))
             return
         if result.accepted:
-            self.emit(C.HisTurnEnd(result.text, result.other, result.confidence,
+            self.emit(C.CallerTurnEnd(result.text, result.other, result.confidence,
                                    result.confidence_other, acoustic.clip_secs, more,
                                    evidence=result.evidence))
         else:
@@ -717,9 +717,9 @@ class Audio:
         d.speech_wins, d.silence, d.asked, d.last_voice_t, d.voiced = G.START_WINS - 1, 0.0, 0, time.monotonic(), 0
         self.by_gate = {"confirmed": confirmed, "cut": False}
         self._begin_candidate("gate", G.START_WINS)
-        self.log(f"a sound over my voice (gate: {'him, my voice not sounding yet' if confirmed else 'lowering, not yet confirmed'})")
+        self.log(f"a sound over my voice (gate: {'the caller, my voice not sounding yet' if confirmed else 'lowering, not yet confirmed'})")
         self.post({"type": "vad", "speaking": True})
-        self.emit(C.HisVoiceOn())
+        self.emit(C.CallerVoiceOn())
 
     def _released(self):
         """The gate says the sound was not the caller's voice (my own burst, a noise): its audio is dropped unread and my voice comes back up."""
@@ -731,7 +731,7 @@ class Audio:
         self.det.reset()
         self._early_reset()
         d = getattr(self.hearing.gate, "last_duck", None) or {}
-        self.log(f"the gate released that sound: not his voice (his in {d.get('voice', '?')} of {d.get('wins', '?')} windows, "
+        self.log(f"the gate released that sound: not the caller's voice (the caller's in {d.get('voice', '?')} of {d.get('wins', '?')} windows, "
                  f"{d.get('cls')}, ours by waveform {bool(d.get('ours'))}, continuation windows so far "
                  f"{getattr(self.hearing.gate, 'stats', {}).get('continuation_windows', 0)})")
         self.post({"type": "vad", "speaking": False})
@@ -743,9 +743,9 @@ class Audio:
             self._begin_candidate("clean_vad", self.det.speech_wins)
             self._partials_reset()
             self._early_reset()
-            self.log("his voice began (no voice of mine sounding)")
+            self.log("the caller's voice began (no voice of mine sounding)")
             self.post({"type": "vad", "speaking": True})
-            self.emit(C.HisVoiceOn())
+            self.emit(C.CallerVoiceOn())
         elif ev[0] == "pause":
             if len(ev) > 2 and ev[2] == "early":
                 if self.by_gate is not None and not self.by_gate["confirmed"]:
@@ -757,7 +757,7 @@ class Audio:
                 await self._vad(end)
         elif ev[0] == "end":
             _, audio, speech_secs, t_end, why = ev
-            self.log(f"his sound ended ({why}): {speech_secs:.2f} s of voice in {len(audio) / 32000:.2f} s")
+            self.log(f"the caller's sound ended ({why}): {speech_secs:.2f} s of voice in {len(audio) / 32000:.2f} s")
             # Capture the actual attribution BEFORE resetting the gate.
             # An endpoint can finish an unconfirmed duck; it cannot confirm it.
             evidence = self._acoustic_evidence(audio, speech_secs, why)
@@ -766,7 +766,7 @@ class Audio:
             self.det.max_pause_secs = E.MAX_PAUSE_SECS
             self.hearing.gate.done()
             if t_end is not None:               # (the caller's voice back soon after this: the rest of the caller's sentence, gate.window)
-                self.hearing.gate.his_back_by = t_end + G.CONTINUATION_S
+                self.hearing.gate.caller_back_by = t_end + G.CONTINUATION_S
             self.post({"type": "vad", "speaking": False})
             more = why.startswith("the turn reached")
             since = getattr(self, "cand_at", 0.0) - NEAR_BEFORE_S
@@ -798,7 +798,7 @@ class Audio:
             await asyncio.sleep(max(0.0, t_end + wait - time.monotonic()))
         going_on = self.det.open or self.det.voiced > 0 or not self.readings.empty()
         if not going_on:
-            self.log("his voice did not come back after the split: his turn ends with this part")
+            self.log("the caller's voice did not come back after the split: the caller's turn ends with this part")
         return going_on
 
     async def _read_both(self, pcm, speech_secs):
@@ -871,7 +871,7 @@ class Audio:
             if ended_at is not None and t_end is not None:   # (measure only: where the time of hearing the caller goes)
                 job = plan.last if plan is not None else None
                 read_at = getattr(job, "started_at", None) if job is not None else None
-                self.log(f"turn timing: from his last voice, turn ended +{ended_at - t_end:.3f} s, reading started "
+                self.log(f"turn timing: from the caller's last voice, turn ended +{ended_at - t_end:.3f} s, reading started "
                          f"{'+%.3f s' % (read_at - t_end) if read_at else 'at the end'}, words ready +{time.monotonic() - t_end:.3f} s")
             self.log(f"recognizers finished in {time.monotonic() - t0:.2f} s ({time.monotonic() - t_end:.2f} s after sound; "
                      f"{how})")

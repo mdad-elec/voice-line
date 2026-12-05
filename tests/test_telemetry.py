@@ -32,7 +32,7 @@ CLAUDE_USAGE = {"input_tokens": 12, "cache_creation_input_tokens": 300, "cache_r
 def one_turn(tm, t0=100.0, ago=0.4, wait_s=0.0, first_text=4.6, sentence=5.1, sound=5.7, turn=3, pid=7, usage=CLAUDE_USAGE):
     tm.heard(t0, ago)
     tm.words_in(t0)
-    tm.sent(turn, "his", t0 + wait_s)
+    tm.sent(turn, "caller", t0 + wait_s)
     tm.first_text(turn, t0 + wait_s + first_text)
     tm.sentence(turn, t0 + wait_s + sentence)
     tm.say(pid, turn)
@@ -70,7 +70,7 @@ class A_turn_parts(unittest.TestCase):
         tm = self.tm
         tm.heard(100.0, 0.5)
         tm.words_in(100.0)
-        tm.sent(4, "his", 100.0)
+        tm.sent(4, "caller", 100.0)
         tm.sentence(4, 103.0)
         tm.say(9, 4)
         tm.turn_end(4, "success", 103.1)            # (short reply: the result comes before the voice sounds)
@@ -83,7 +83,7 @@ class A_turn_parts(unittest.TestCase):
         tm = self.tm
         tm.heard(100.0, 0.5)
         tm.words_in(100.0)
-        tm.sent(4, "his", 100.0)
+        tm.sent(4, "caller", 100.0)
         tm.turn_end(4, "success", 104.0)
         self.assertEqual(len(self.lines), 1)
         self.assertIn("no reply sounded (I said nothing; turn ended after 4.0 s)", self.lines[0])
@@ -92,17 +92,17 @@ class A_turn_parts(unittest.TestCase):
         tm = self.tm
         tm.heard(100.0, 0.5)
         tm.words_in(100.0)
-        tm.sent(4, "his", 100.0)
+        tm.sent(4, "caller", 100.0)
         tm.heard(106.0, 0.5)
         tm.words_in(106.0)
         self.assertEqual(len(self.lines), 1)
-        self.assertIn("no reply sounded (his next words came first)", self.lines[0])
+        self.assertIn("no reply sounded (the caller's next words came first)", self.lines[0])
 
     def test_typed_words_have_no_hearing_part(self):
         tm = self.tm
         tm.heard(100.0, 0.0, typed=True)
         tm.words_in(100.0)
-        tm.sent(4, "his", 100.0)
+        tm.sent(4, "caller", 100.0)
         tm.sentence(4, 101.0)
         tm.say(1, 4)
         tm.playing(1, 101.5)
@@ -114,7 +114,7 @@ class A_turn_parts(unittest.TestCase):
         tm = self.tm
         tm.heard(100.0, 0.5)
         tm.words_in(100.0)
-        tm.sent(4, "his", 100.0)
+        tm.sent(4, "caller", 100.0)
         tm.call_end(101.0)
         self.assertIn("no reply sounded (the call ended)", self.lines[-1])
 
@@ -210,7 +210,7 @@ class E_line(unittest.TestCase):
             line.boot()
             line.feed(C.CallStart("c1"))
             self.assertTrue(wait(lambda: (line.pump(), line.poll(), line.telemetry.snapshot()["pickup"]["first_sound_s"])[2] is not None))
-            line.feed(C.HisTurnEnd("hello, what is going on", evidence={"lexical_uncertain": False, "voice_ended_ago": 0.7}))
+            line.feed(C.CallerTurnEnd("hello, what is going on", evidence={"lexical_uncertain": False, "voice_ended_ago": 0.7}))
             self.assertTrue(wait(lambda: (line.pump(), mouth.said[-2:])[1] == ["I heard you.", "Here is my answer."]), mouth.said)
             self.assertTrue(wait(lambda: (line.pump(), "timing: heard" in next(d.glob("calls/*.txt")).read_text())[1]))
             s = line.telemetry.snapshot()
@@ -221,7 +221,7 @@ class E_line(unittest.TestCase):
             self.assertIsNotNone(s["pickup"]["ready_s"])
             self.assertGreater(s["usage"]["turn"]["input"], 0)          # (the stand-in reports usage from the text it got)
             self.assertGreater(s["usage"]["call"]["input"], s["usage"]["turn"]["input"])
-            line.feed(C.CallEnd("he hung up"))
+            line.feed(C.CallEnd("the caller hung up"))
             text = next(d.glob("calls/*.txt")).read_text()
             timing = [ln for ln in text.splitlines() if "  timing: heard" in ln]
             self.assertEqual(len(timing), 1, text)
@@ -248,7 +248,7 @@ class E_line(unittest.TestCase):
                                     "message": {"content": [{"type": "text", "text": "the tests passed"}]}}) + "\n")
             self.assertTrue(wait(lambda: (line.pump(), line.poll(), line.telemetry.snapshot()["updates"])[2] == s0["updates"] + 1))
             self.assertEqual(line.telemetry.snapshot()["update_entries"], s0["update_entries"] + 1)
-            line.feed(C.CallEnd("he hung up"))
+            line.feed(C.CallEnd("the caller hung up"))
 
 
 class F_fork_first_text(unittest.TestCase):

@@ -36,7 +36,7 @@ async def read_split(pattern_after):
         await speak(audio, vad, pattern_after)
     # (the recognisers took their time: the reading comes back well after the silence wait)
     audio.readings.put_nowait((b"\0\0" * 16000, Acoustic(), time.monotonic() - 3.0, more))
-    read = lambda *_: Reading("stand-in", "some words of his", -0.2)       # noqa: E731
+    read = lambda *_: Reading("stand-in", "some words of the caller's", -0.2)       # noqa: E731
     with patch.object(A, "second_candidate", read), patch.object(A, "first_candidate", read):
         task = asyncio.ensure_future(audio._reader())
         for _ in range(200):

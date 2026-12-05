@@ -36,11 +36,11 @@ class ReplayOfAPickup(R.Line):
         self.line.feed(C.CallStart("c000000000000000b"))                     # 1-2
         self.assertTrue(wait(lambda: self.log.exists() and len(self.sent()) >= 1))
         time.sleep(0.5)
-        self.line.feed(R.he(WORDS))                                           # 3: the caller's words, the pick-up still being written
+        self.line.feed(R.caller(WORDS))                                           # 3: the caller's words, the pick-up still being written
         self.settle()
         self.line.feed(C.HearingUncertain({"reason": "no recognizer produced words for confirmed sound", "clarify": True}))
         self.settle()                                                         # 5-7: the caller's sound, no words; the timings
-        self.line.feed(C.CallEnd("he ended it"))
+        self.line.feed(C.CallEnd("the caller ended it"))
         lines = self.lines()
         self.assertFalse(any(ln.startswith("my turn ended") for ln in lines), lines)
         for s in PICKUP:
@@ -51,7 +51,7 @@ class ReplayOfAPickup(R.Line):
         self.assertEqual([s for s, n in collections.Counter(said).items() if n > 1], [], lines)
         told = [t for t in self.sent() if "never said: «Hello. Here is what is new.»" in t]
         self.assertEqual(len(told), 1, "told once")
-        self.assertIn("The weather report says light rain on Tuesday.", told[0], "with his words")
+        self.assertIn("The weather report says light rain on Tuesday.", told[0], "with the caller's words")
 
 
 if __name__ == "__main__":
@@ -63,9 +63,9 @@ class End_while_waiting(ReplayOfAPickup):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: self.log.exists() and len(self.sent()) >= 1))
         time.sleep(0.3)
-        self.line.feed(R.he(WORDS))
-        self.assertTrue(self.line.his_waiting)                               # (the caller's words wait for the pick-up)
-        self.line.feed(C.CallEnd("he ended it"))
+        self.line.feed(R.caller(WORDS))
+        self.assertTrue(self.line.caller_waiting)                               # (the caller's words wait for the pick-up)
+        self.line.feed(C.CallEnd("the caller ended it"))
         posts = self.door.posted()
         self.assertRegex(posts[-1], r"^\[my phone call c1 · ended · record .* · last line \d+\]$")
-        self.assertIn("call: ended (he ended it)", self.lines())
+        self.assertIn("call: ended (the caller ended it)", self.lines())

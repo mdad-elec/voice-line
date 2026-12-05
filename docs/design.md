@@ -32,7 +32,7 @@ a speech model that does not load at start.
 | server | `voice_line/server.py` | HTTP and WebSocket for the page, the call lease, the door loop (every 0.2 s). Decides nothing. |
 | core | `voice_line/core.py` | `Core.step(input, at) -> [effects]`. Pure: no I/O, no clock, no model. The floor, the thread, the fixed sentences. |
 | line | `voice_line/line.py` | Feeds the core, carries out its effects, runs the copy, writes the call record, posts markers, passes updates. |
-| audio shell | `voice_line/audio.py` with `ears.py`, `moonshine.py`, `voice.py`, `echo.py`, `gate.py`, `speech.py`, `frames.py` | Microphone frames to sound inputs (`HisVoiceOn`, `HisTurnEnd`, `NearVoice`, ...); `Say` effects to a voice stream. No conversation state. |
+| audio shell | `voice_line/audio.py` with `ears.py`, `moonshine.py`, `voice.py`, `echo.py`, `gate.py`, `speech.py`, `frames.py` | Microphone frames to sound inputs (`CallerVoiceOn`, `CallerTurnEnd`, `NearVoice`, ...); `Say` effects to a voice stream. No conversation state. |
 | hearing boundary | `voice_line/hearing.py` | Decides whether a sound is the caller's speech (acoustic attribution) before its words are used. |
 | WebRTC leg | `voice_line/rtc.py` | A WebRTC peer for the phone and a client of the line's page socket. |
 | copy | `voice_line/providers/claude.py` (Claude Code), `voice_line/providers/codex.py` (Codex) | One copy per call. |
@@ -144,7 +144,7 @@ The first look at the record starts at its end: the history before the call is t
 
 When the caller's voice cuts a reply, the copy's turn is interrupted and its next turn (the caller's words or an update) carries a note:
 what of the reply the caller heard and what the caller did not. Sentences that never sounded are told the same way. Each note is given
-once, with the next turn, and never carried past it. "What he heard" is matched on this call only, because the copy's
+once, with the next turn, and never carried past it. "What the caller heard" is matched on this call only, because the copy's
 turn numbers start from 1 again at every call.
 
 If the caller's new words arrive before any answer to the caller's previous words has sounded, the copy's turn is stopped and the next
@@ -181,7 +181,7 @@ marker.
 
 ## 6. The floor and turn-taking
 
-The floor has four states: `open`, `his`, `mine`, `both`. The caller's voice starting or stopping and the line's voice starting
+The floor has four states: `open`, `caller`, `mine`, `both`. The caller's voice starting or stopping and the line's voice starting
 or stopping move it (`FLOOR` in `voice_line/core.py`). One sentence is in the mouth at a time; the sentences of one reply go to
 the mouth as one voice stream, so there is no new synthesis gap between them.
 
@@ -258,7 +258,7 @@ start. Lines are only added. Kinds:
 
 | Kind | Meaning |
 |---|---|
-| `he` | an utterance of the caller's: text, second reading when they disagree, `uncertain`, `typed`, `more` |
+| `caller` | an utterance of the caller's (`he` in older thread files, read the same way): text, second reading when they disagree, `uncertain`, `typed`, `more` |
 | `noise` | a sound not attributed to the caller (echo, no caller) |
 | `end` | the one ending of an utterance: `typed` (the copy took it in) or `said_back` (the caller's sound, no words made out) |
 | `post` | the caller's words as passed to the copy, exactly |

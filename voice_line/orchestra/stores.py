@@ -260,12 +260,12 @@ class ClaudeStore:
                 continue
             prompt = _claude_prompt(row)
             if prompt:
-                cur = {"he": prompt, "said": [], "tools": 0}
+                cur = {"user": prompt, "said": [], "tools": 0}
                 out.append(cur)
                 continue
             if row.get("type") == "assistant":
                 if cur is None:
-                    cur = {"he": "", "said": [], "tools": 0}
+                    cur = {"user": "", "said": [], "tools": 0}
                     out.append(cur)
                 blocks = (row.get("message") or {}).get("content") or []
                 for b in blocks if isinstance(blocks, list) else []:
@@ -416,13 +416,13 @@ class CodexStore:
             p = row.get("payload") or {}
             prompt = _codex_prompt(row)
             if prompt:
-                cur = {"he": prompt, "said": [], "tools": 0}
+                cur = {"user": prompt, "said": [], "tools": 0}
                 out.append(cur)
                 continue
             if row.get("type") != "response_item" or p.get("role") in ("user", "developer", "system"):
                 continue                    # (context the CLI adds, not the caller's words)
             if cur is None:
-                cur = {"he": "", "said": [], "tools": 0}
+                cur = {"user": "", "said": [], "tools": 0}
                 out.append(cur)
             if p.get("type") == "message" and p.get("role") == "assistant":
                 t = _codex_text(p.get("content")).strip()
@@ -513,7 +513,7 @@ class OpenCodeStore:
             i, parts = m.get("info") or {}, m.get("parts") or []
             text = "\n".join(p.get("text", "") for p in parts if p.get("type") == "text" and not p.get("synthetic")).strip()
             if i.get("role") == "user":
-                cur = {"he": text, "said": [], "tools": 0}
+                cur = {"user": text, "said": [], "tools": 0}
                 out.append(cur)
                 model = i.get("model") or {}
                 if model.get("modelID"):
@@ -522,7 +522,7 @@ class OpenCodeStore:
                 s.effort = i.get("variant") or s.effort
             elif i.get("role") == "assistant":
                 if cur is None:
-                    cur = {"he": "", "said": [], "tools": 0}
+                    cur = {"user": "", "said": [], "tools": 0}
                     out.append(cur)
                 if text:
                     cur["said"].append(text)
@@ -629,5 +629,5 @@ STORES = {"claude": ClaudeStore, "codex": CodexStore, "opencode": OpenCodeStore,
 def _read_view(s, turns):
     return {"cli": s.cli, "id": s.id, "title": s.name(), "folder": s.folder, "model": s.model, "effort": s.effort,
             "permission": s.permission, "last": s.last, "ended": s.ended,
-            "turns": [{"he": _clip(t["he"], 300), "said": _clip("\n".join(t["said"]), TEXT_CUT, tail=True),
+            "turns": [{"user": _clip(t["user"], 300), "said": _clip("\n".join(t["said"]), TEXT_CUT, tail=True),
                        "tools": t["tools"]} for t in turns]}

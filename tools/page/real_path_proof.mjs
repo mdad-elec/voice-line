@@ -45,7 +45,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM || path.join(home, '.cache/ms-playwright', chromiumDir, 'chrome-linux64/chrome'),
     headless: true, env: { ...process.env, LD_LIBRARY_PATH: process.env.CHROME_LIBS || '' },
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
-      '--use-file-for-fake-audio-capture=' + path.join(run, 'his.wav') + '%noloop', '--autoplay-policy=no-user-gesture-required'] });
+      '--use-file-for-fake-audio-capture=' + path.join(run, 'caller.wav') + '%noloop', '--autoplay-policy=no-user-gesture-required'] });
   const origin = `http://127.0.0.1:${LEG}`;
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await context.grantPermissions(['microphone'], { origin });
@@ -79,7 +79,7 @@ try {
   R.page_errors = errors;
   R.checks = {
     relay_pair: R.pair && R.pair.local === 'relay',
-    his_words_reached_the_line: R.lines.heard >= 1,
+    callers_words_reached_the_line: R.lines.heard >= 1,
     my_voice_reached_the_page: R.page_sound_starts >= 1 && R.lines.said >= 1,
     one_full_turn: call.some(l => / {2}timing: heard /.test(l)),
     ended: R.lines.ended,

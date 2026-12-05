@@ -43,7 +43,7 @@ class Whose_sound(unittest.TestCase):
 
     def test_with_near_end_voice_disagreeing_readings_are_callers_typed_unsure(self):
         e = heard(GARBLED, near=True)
-        self.assertEqual(type(e).__name__, "HisTurnEnd")
+        self.assertEqual(type(e).__name__, "CallerTurnEnd")
         self.assertEqual(e.text, "the failures are the overlap")
         self.assertEqual(e.other, "the failure is the over lap")
         self.assertIs(e.evidence.get("lexical_uncertain"), True)
@@ -61,17 +61,17 @@ class The_gate_alone_never_stops(unittest.TestCase):
         from voice_line import core as C
         s = Sim()
         replying(s)
-        s.feed(C.HisVoiceOn())
-        out = s.feed(C.HisVoiced(0.6))
+        s.feed(C.CallerVoiceOn())
+        out = s.feed(C.CallerVoiced(0.6))
         self.assertFalse(any(isinstance(e, C.Cut) for e in out), out)
 
 
 class Two_speed_stop(unittest.TestCase):
-    def run_windows(self, near, him, n):
+    def run_windows(self, near, is_caller, n):
         audio = object.__new__(A.Audio)
-        audio.near_run = audio.near_him_run = 0
+        audio.near_run = audio.near_caller_run = 0
         audio.near_paused, audio.near_voice_at, audio.near_fired_at = False, -1e9, -1e9
-        return [audio._near_window(near, him, i * 0.032) for i in range(n)]
+        return [audio._near_window(near, is_caller, i * 0.032) for i in range(n)]
 
     def test_agreeing_signals_pause_fast(self):
         out = self.run_windows(True, True, A.NEAR_WINS)

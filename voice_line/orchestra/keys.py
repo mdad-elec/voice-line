@@ -1,10 +1,10 @@
-"""Typing into a terminal session he already runs, without restarting or touching it (docs/orchestrator.md, "Passing his
+"""Typing into a terminal session the caller already runs, without restarting or touching it (docs/orchestrator.md, "Passing the caller's
 words into a running session").
 
     find(pid)            -> a Target for the terminal the CLI process `pid` runs in, or None
-    Target.type(text)    the text goes into that terminal's input as a paste, then Enter, as if he typed it
+    Target.type(text)    the text goes into that terminal's input as a paste, then Enter, as if the caller typed it
 
-Only where the terminal itself offers it to other programs of the same user: a tmux pane (when he already works in
+Only where the terminal itself offers it to other programs of the same user: a tmux pane (when the caller already works in
 tmux): `tmux load-buffer` + `paste-buffer -p` + `send-keys Enter`. A plain terminal emulator's PTY cannot be written to
 as input from outside: TIOCSTI is off by default since Linux 6.2 (dev.tty.legacy_tiocsti=0) and, on another process's
 terminal, needs CAP_SYS_ADMIN even when on; this module does not use it."""

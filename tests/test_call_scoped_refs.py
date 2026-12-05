@@ -12,8 +12,8 @@ from voice_line import core as C  # noqa: E402
 from voice_line import line as runtime  # noqa: E402
 
 
-def he(text):
-    return C.HisTurnEnd(text, evidence={"lexical_uncertain": False})
+def caller(text):
+    return C.CallerTurnEnd(text, evidence={"lexical_uncertain": False})
 
 
 def played_call(c, call, t0, text, turn):
@@ -36,9 +36,9 @@ class Refs_are_per_call(unittest.TestCase):
 
     def test_a_reply_that_never_sounded_is_not_said_not_a_cut(self):
         c = self.c
-        c.step(C.HisVoiceOn(), 101.0)                        # (the caller is speaking: the copy's sentence is held)
+        c.step(C.CallerVoiceOn(), 101.0)                        # (the caller is speaking: the copy's sentence is held)
         c.step(C.TalkerSays("A new sentence about the garden.", 2), 101.1)
-        out = c.step(he("something else"), 102.0)
+        out = c.step(caller("something else"), 102.0)
         self.assertEqual([e for e in out if isinstance(e, C.TalkerCut)], [])
         mine = [e for e in c.entries if e.get("call") == "c2" and e["k"] in ("cut", "unsaid")]
         self.assertEqual([e["k"] for e in mine], ["unsaid"])
@@ -48,8 +48,8 @@ class Refs_are_per_call(unittest.TestCase):
         out = c.step(C.TalkerSays("A new sentence about the garden.", 2), 101.0)
         say = next(e for e in out if isinstance(e, C.Say))
         c.step(C.PiecePlaying(say.pid), 101.1)
-        c.step(C.HisVoiceOn(), 101.5)
-        out = c.step(he("something else"), 102.5)
+        c.step(C.CallerVoiceOn(), 101.5)
+        out = c.step(caller("something else"), 102.5)
         cut = [e for e in out if isinstance(e, C.TalkerCut)]
         self.assertEqual(len(cut), 1)
         self.assertEqual(cut[0].heard, ())

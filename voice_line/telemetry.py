@@ -4,7 +4,7 @@ Every number is measured on the line at a named point; the page only shows them.
 never from an audio thread) and by the WebRTC leg's RTCP statistics (net_reading, sent over the leg's socket every few seconds).
 
 One turn of the caller's, from the caller's speech end to the first sound of the answer:
-    heard     the caller's speech end (the audio shell's voice_ended_ago) -> the caller's words final (HisTurnEnd)
+    heard     the caller's speech end (the audio shell's voice_ended_ago) -> the caller's words final (CallerTurnEnd)
     waited    the caller's words final -> sent to the talker (non-zero when an update or pick-up turn was in flight)
     thinking  sent -> the talker's first whole sentence (first token: -> its first text)
     speaking  first sentence -> its first sound out (the page/leg reports the piece playing)
@@ -131,7 +131,7 @@ class Telemetry:
 
     # ------------------------------------------------------------------------------------------------- the caller's turn
     def heard(self, at, voice_ended_ago=0.0, typed=False):
-        """The caller's words final (HisTurnEnd) or typed. A turn in parts (`more`) is timed from its last part."""
+        """The caller's words final (CallerTurnEnd) or typed. A turn in parts (`more`) is timed from its last part."""
         with self.lock:
             self.heard_last = (at - (voice_ended_ago or 0.0), at, typed)
 
@@ -140,9 +140,9 @@ class Telemetry:
         with self.lock:
             for t in list(self.open):
                 if t.first_sound is None:
-                    self._close(t, "his next words came first")
+                    self._close(t, "the caller's next words came first")
             if self.pending is not None and self.pending.sent_at is None:
-                self._close(self.pending, "his next words came first")
+                self._close(self.pending, "the caller's next words came first")
             end, heard, typed = self.heard_last or (at, at, True)
             self.heard_last = None
             self.pending = _Turn(end, heard, typed)
@@ -152,7 +152,7 @@ class Telemetry:
         with self.lock:
             if kind == "update":
                 self.updates += 1
-            if kind == "his" and self.pending is not None:
+            if kind == "caller" and self.pending is not None:
                 t, self.pending = self.pending, None
                 t.sent_at, t.fork_turn = at, fork_turn
                 self.by_fork[fork_turn] = t

@@ -57,7 +57,7 @@ class Ended_marker(unittest.TestCase):
 
     def test_the_page_just_closes_mid_reply(self):
         ln, m = self.start()
-        ln.feed(C.HisTurnEnd("tell me something long", evidence={"lexical_uncertain": False}))
+        ln.feed(C.CallerTurnEnd("tell me something long", evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (ln.pump(), ln.fork.in_turn)[1]))
         ln.feed(C.CallEnd("the call page stopped answering"))      # (what the server feeds when the page goes)
         self.assertEqual(len(self.ended()), 1)
@@ -68,9 +68,9 @@ class Ended_marker(unittest.TestCase):
         ln.fork.p.kill()                           # (SIGKILL on POSIX, TerminateProcess on Windows)
         self.assertTrue(wait(lambda: not ln.fork.alive))
         ln.pump()
-        ln.feed(C.CallEnd("he ended it"))
+        ln.feed(C.CallEnd("the caller ended it"))
         self.assertEqual(len(self.ended()), 1)
-        self.assertIn("call: ended (he ended it)", self.transcript())
+        self.assertIn("call: ended (the caller ended it)", self.transcript())
 
     def test_line_restarts_mid_call(self):
         ln, m = self.start()
@@ -88,7 +88,7 @@ class Ended_marker(unittest.TestCase):
     def test_a_refused_ended_marker_is_posted_again_when_the_session_is_there(self):
         ln, m = self.start()
         self.door.refuse = True
-        ln.feed(C.CallEnd("he ended it"))
+        ln.feed(C.CallEnd("the caller ended it"))
         self.assertEqual(self.ended(), [])
         self.assertIn("posted again when the session is there", self.transcript())
         self.door.refuse = False

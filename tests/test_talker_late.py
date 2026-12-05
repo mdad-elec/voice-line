@@ -18,8 +18,8 @@ from voice_line.providers import claude  # noqa: E402
 from test_talker import FAKE, Mouth, wait  # noqa: E402
 
 
-def he(text):
-    return C.HisTurnEnd(text, evidence={"lexical_uncertain": False})
+def caller(text):
+    return C.CallerTurnEnd(text, evidence={"lexical_uncertain": False})
 
 
 class Core_supersede(unittest.TestCase):
@@ -31,11 +31,11 @@ class Core_supersede(unittest.TestCase):
 
     def test_held_reply_that_never_sounded_is_dropped_when_caller_speaks_again(self):
         c = self.c
-        c.step(C.HisVoiceOn(), 1.0)                          # (the caller is speaking: the talker's sentences are held)
+        c.step(C.CallerVoiceOn(), 1.0)                          # (the caller is speaking: the talker's sentences are held)
         c.step(C.TalkerSays("Old answer one.", 1), 1.1)
         c.step(C.TalkerSays("Old answer two.", 1), 1.2)
         self.assertTrue(all(p.state == "held" for p in c.pieces))
-        out = c.step(he("something new"), 2.0)
+        out = c.step(caller("something new"), 2.0)
         self.assertEqual([p for p in c.pieces if p.refs == ["t1"]], [])
         self.assertTrue(any(isinstance(e, C.ToTalker) for e in out))
         self.assertFalse(any(isinstance(e, C.Say) and "Old answer" in e.text for e in out))
@@ -47,9 +47,9 @@ class Core_supersede(unittest.TestCase):
         say = next(e for e in out if isinstance(e, C.Say))
         c.step(C.PiecePlaying(say.pid), 5.1)
         c.step(C.PiecePlayed(say.pid), 5.5)
-        c.step(C.HisVoiceOn(), 5.6)
+        c.step(C.CallerVoiceOn(), 5.6)
         c.step(C.TalkerSays("Second sentence.", 1), 5.7)
-        out = c.step(he("wait"), 6.5)
+        out = c.step(caller("wait"), 6.5)
         cut = [e for e in out if isinstance(e, C.TalkerCut)]
         self.assertEqual(len(cut), 1)
         self.assertEqual(cut[0].heard, ("First sentence.",))
@@ -84,11 +84,11 @@ class Line_late(unittest.TestCase):
         return next(self.d.glob("calls/*.txt")).read_text()
 
     def test_caller_moves_on_before_the_reply_sounds_it_is_never_spoken_and_the_copy_answers_both(self):
-        self.line.feed(he("give me the slow one"))
+        self.line.feed(caller("give me the slow one"))
         time.sleep(0.2)
         self.line.pump()
         self.assertEqual(len(self.m.said), 2, "nothing of the slow reply yet")
-        self.line.feed(he("and what about the backups"))
+        self.line.feed(caller("and what about the backups"))
         self.assertTrue(wait(lambda: (self.line.pump(), self.m.said[-2:])[1] == ["I heard you.", "Here is my answer."], 5), self.m.said)
         time.sleep(1.2)
         self.line.pump()
@@ -106,26 +106,26 @@ class Line_late(unittest.TestCase):
         ends, real = [], self.line.telemetry.turn_end
         self.line.telemetry.turn_end = lambda ft, sub, at: (ends.append((ft, sub)), real(ft, sub, at))
         n = len(self.m.said)
-        self.line.feed(he("long"))
+        self.line.feed(caller("long"))
         self.assertTrue(wait(lambda: (self.line.pump(), len(self.m.said) > n)[1], 5))
         running = self.line.fork_turn
-        self.line.feed(he("and what about the backups"))
+        self.line.feed(caller("and what about the backups"))
         new = self.line.fork_turn
         self.assertEqual(new, running + 1)
         tm = self.line.telemetry
         self.assertTrue(wait(lambda: (self.line.pump(), tm.by_fork[running].ended is not None)[1], 20), ends)
         self.assertIn((running, "success"), ends)
         self.assertNotIn(new, [ft for ft, _ in ends])
-        self.assertIsNone(tm.by_fork[new].ended, "the running turn's end is not his new words' end")
-        self.assertIsNone(tm.by_fork[new].first_sentence, "the running turn's sentences are not his new words' answer")
+        self.assertIsNone(tm.by_fork[new].ended, "the running turn's end is not the caller's new words' end")
+        self.assertIsNone(tm.by_fork[new].first_sentence, "the running turn's sentences are not the caller's new words' answer")
         self.assertEqual(list(self.line.unended), [])
 
     def test_nothing_is_spoken_after_the_hang_up_and_the_pending_reply_is_written_as_not_said(self):
-        self.line.feed(he("give me the slow one"))
+        self.line.feed(caller("give me the slow one"))
         time.sleep(0.2)
         self.line.pump()
         n = len(self.m.said)
-        self.line.feed(C.CallEnd("he hung up"))
+        self.line.feed(C.CallEnd("the caller hung up"))
         time.sleep(1.2)
         self.line.pump()
         self.assertEqual(len(self.m.said), n)

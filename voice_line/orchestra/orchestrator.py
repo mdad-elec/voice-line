@@ -29,13 +29,13 @@ from . import stores as S
 
 TOOLS = {
     "list_sessions": {
-        "description": "List coding-CLI sessions on this PC, newest first, beyond or within the index. Filter by CLI, words "
+        "description": "List coding-CLI sessions on this machine, newest first, beyond or within the index. Filter by CLI, words "
                        "in the title or first prompt, or folder. older=true reaches sessions older than the index shows.",
         "properties": {"cli": {"type": "string", "enum": list(C.CLIS)}, "query": {"type": "string"},
                        "folder": {"type": "string"}, "limit": {"type": "integer"}, "older": {"type": "boolean"}}},
     "read_session": {
         "description": "Read a session's full transcript, a page at a time: its state, model, effort, permission mode, "
-                       "folder and running turn, then its exchanges (his prompts, its replies, tool calls counted; "
+                       "folder and running turn, then its exchanges (the user's prompts, its replies, tool calls counted; "
                        "full=true lists each tool call and its result, cut; notice-only turns are counted, not shown) "
                        "and background work; an active session is read in full by default (its last 12 exchanges with "
                        "their tool calls), an idle one briefly. The last `turns` exchanges, or by time: since= / before= ('3h', '40m', "
@@ -213,7 +213,7 @@ class Orchestrator:
             except Exception:  # noqa: BLE001
                 s = None
         if w is not None:
-            # Busy means a turn is running, as the session's own transcript shows it (his message or a tool loop with no
+            # Busy means a turn is running, as the session's own transcript shows it (the caller's message or a tool loop with no
             # turn end yet), never that its process is alive or the CLI's own status word: a terminal session whose
             # turn ended stays "busy" there while background shells or subagents run, and it takes a message at once.
             return ("running-terminal" if self.turn_open(cli, sid, s) else "open-terminal"), w
@@ -263,7 +263,7 @@ class Orchestrator:
                                   view["permission"], view["last"])
             out += [view["note"]] if view.get("note") else []
             for k, t in enumerate(view["turns"], 1):
-                out.append(f"turn {k}: he: {t['he'] or '(none)'}")
+                out.append(f"turn {k}: user: {t['user'] or '(none)'}")
                 out.append(f"  it: {t['said'] or '(no text)'}" + (f" [{t['tools']} tool calls]" if t["tools"] else ""))
             return "\n".join(out)
         s = self.stores[cli].find(sid)
@@ -389,8 +389,8 @@ class Orchestrator:
         return own.merged(s)
 
     def _to_terminal(self, cli, sid, h, text, when, w):
-        """A session held by another process (his terminal or an app): never resumed (one writer). The message goes in
-        as he would type it, into that terminal, where the terminal allows it (keys.find: a tmux pane); otherwise
+        """A session held by another process (the caller's terminal or an app): never resumed (one writer). The message goes in
+        as the caller would type it, into that terminal, where the terminal allows it (keys.find: a tmux pane); otherwise
         through the CLI's own hand-over to its running process (Claude Code's inbox, codex queue); else it is refused.
         after_turn while a turn runs (by its transcript): it waits for that turn's end."""
         if when == "after_turn" and self.turn_open(cli, sid):
@@ -412,7 +412,7 @@ class Orchestrator:
         if target is not None:
             ok, why = target.type(text)
             if ok:
-                return f"typed into {h}'s terminal ({target.how}), as if he typed it."
+                return f"typed into {h}'s terminal ({target.how}), as if the caller typed it."
             fallback = f" (typing failed: {why})"
         else:
             fallback = ""
@@ -647,7 +647,7 @@ class Orchestrator:
         self.on_update(f"{h} {word}{tools}" + (f": {detail}" if detail else "") + ".")
         if cli == "agy" and sid:
             log = self.stores["agy"].own_log.setdefault(sid, [])
-            log.append({"he": run.prompt, "said": list(run.texts), "tools": run.tools})
+            log.append({"user": run.prompt, "said": list(run.texts), "tools": run.tools})
         run.got_id.set()
         self.on_busy()
         if nxt and status != "failed":

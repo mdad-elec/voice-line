@@ -194,7 +194,7 @@ class LineDelivers(unittest.TestCase):
         sent = []
         real = self.line.fork.send
         self.line.fork.send = lambda text: (sent.append(text), real(text))[1]
-        self.line.feed(C.HisTurnEnd("what is the codex one doing", evidence={"lexical_uncertain": False}))
+        self.line.feed(C.CallerTurnEnd("what is the codex one doing", evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: sent))
         self.assertTrue(sent[0].endswith(T.TURN_RULE))
         self.assertNotIn("[flag:", sent[0])

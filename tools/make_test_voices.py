@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 CLIPS = {
     "q_status": "What is the status of the open pull requests on the platform?",
     "q_second": "Also check how many agents are running right now.",
-    "owner_long": "Separate out all of the things that are waiting on me in the control panel. Then tell me which pull "
+    "long_ask": "Separate out all of the things that are waiting on me in the control panel. Then tell me which pull "
                   "requests are still open, and what the release work is blocked on.",
     "chat_hello": "Hello, can you hear me clearly?",
     "chat_how": "How are you doing today?",

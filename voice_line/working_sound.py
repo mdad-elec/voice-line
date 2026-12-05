@@ -52,7 +52,7 @@ import numpy as np
 from . import config
 
 STATES = ("hearing", "tool", "thinking")
-QUIET_AFTER_HIM_S = config.settings().floor.quiet_after_him_s
+QUIET_AFTER_CALLER_S = config.settings().floor.quiet_after_him_s
 
 RATE = 48000                # the sounds are kept at the call's output rate
 PID0 = 0xFFFFFF80           # (socket calls) each sound sent to the page once, as PID0 + its index in names()
@@ -255,11 +255,11 @@ def load(check=True):
     return {n: (check_not_speech(n) if check else (sample(n), None)[1]) for n in plan().sounds}
 
 
-def allowed(*, floor_open, speaking, his_open, his_quiet_s, his_hold_s=None):
+def allowed(*, floor_open, speaking, caller_open, caller_quiet_s, caller_hold_s=None):
     """Pure: is the floor quiet enough for a working sound? Nothing of the line's voice in the mouth, waiting or still
-    sounding, no voice of the caller's (`his_open`: the caller's turn is open) and none in the last floor.quiet_after_him_s."""
-    hold = QUIET_AFTER_HIM_S if his_hold_s is None else his_hold_s
-    return bool(floor_open and not speaking and not his_open and his_quiet_s >= hold)
+    sounding, no voice of the caller's (`caller_open`: the caller's turn is open) and none in the last floor.quiet_after_him_s."""
+    hold = QUIET_AFTER_CALLER_S if caller_hold_s is None else caller_hold_s
+    return bool(floor_open and not speaking and not caller_open and caller_quiet_s >= hold)
 
 
 class Conductor:

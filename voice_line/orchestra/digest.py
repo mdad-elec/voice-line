@@ -72,8 +72,8 @@ def items(evs, tools_by_id=None):
         elif e["k"] == "bg":
             out.append((e["at"], 3, f"background {e['status']}: {X.clip(e['summary'], 140)}"
                         + (f" — {X.clip(e['result'], 200)}" if e["result"] else "")))
-        elif e["k"] == "he":
-            out.append((e["at"], 2, f"he asked «{X.clip(e['text'], 140)}»"))
+        elif e["k"] == "user":
+            out.append((e["at"], 2, f"the user asked «{X.clip(e['text'], 140)}»"))
         elif e["k"] == "said":
             out.append((e["at"], 1, f"wrote «{X.clip(e['text'], 200)}»"))
     return out
@@ -181,7 +181,7 @@ class Digester:
         if run:
             lines.append(f"  {run}")
         aim = s.first if s and s.first and s.first != s.title else ""
-        prompts = [e["text"] for e in evs if e["k"] == "he"]
+        prompts = [e["text"] for e in evs if e["k"] == "user"]
         if aim or prompts:
             lines.append("  " + " · ".join(x for x in (f"aim: «{X.clip(aim, 120)}»" if aim else "",
                                                          f"lately: «{X.clip(prompts[-1], 120)}»" if prompts else "") if x))
@@ -200,7 +200,7 @@ class Digester:
 
     @staticmethod
     def deep(evs, chars):
-        """An active session's current and recent turns in full (his words, its words, each tool call with a short
+        """An active session's current and recent turns in full (the caller's words, its words, each tool call with a short
         result, background work), newest last, within `chars`: enough to talk about it, not just its last replies."""
         ex = [t for t in X.turns(evs) if X.is_exchange(t)]
         blocks = []
@@ -370,7 +370,7 @@ def read(orch, cli, sid, turns=6, since=None, before=None, full=False, at=None):
 
 
 def _turn(t, full, cut):
-    out = [f"[{X.iso(t['at'])}] " + (f"he: {X.clip(t['he'], 600 if cut <= RESULT_CUT else 4000)}" if t["he"]
+    out = [f"[{X.iso(t['at'])}] " + (f"user: {X.clip(t['user'], 600 if cut <= RESULT_CUT else 4000)}" if t["user"]
                                       else "(it went on by itself)")]
     for e in t["bg"]:
         out.append(f"  background {e['status']}: {X.clip(e['summary'], 200)}" + (f" — {X.clip(e['result'], cut)}"

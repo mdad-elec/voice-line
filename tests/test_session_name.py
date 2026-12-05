@@ -42,7 +42,7 @@ class ClaudeCode(unittest.TestCase):
 
     def test_the_name_given_wins_over_the_generated_title_and_the_summary(self):
         rows(self.rec, {"type": "summary", "summary": "An older summary"},
-             {"type": "user", "message": {"role": "user", "content": "a custom-title in his words is not a title"}},
+             {"type": "user", "message": {"role": "user", "content": "a custom-title in the caller's words is not a title"}},
              {"type": "ai-title", "aiTitle": "Generated title", "sessionId": SID})
         self.assertEqual(self.door.session_name(), "Generated title")
         rows(self.rec, {"type": "custom-title", "customTitle": "Release checks", "sessionId": SID},

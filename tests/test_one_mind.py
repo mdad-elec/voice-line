@@ -31,8 +31,8 @@ OLD_LABELS = ("  he: ", "  talker said: ", "  talker cut: ", "  talker not said:
               "  talker turn: ", "  update to talker: ", "  pick-up turn: ")
 
 
-def he(text, other=""):
-    return C.HisTurnEnd(text, other, evidence={"lexical_uncertain": bool(other), "voice_ended_ago": 0.5})
+def caller(text, other=""):
+    return C.CallerTurnEnd(text, other, evidence={"lexical_uncertain": bool(other), "voice_ended_ago": 0.5})
 
 
 class Call(unittest.TestCase):
@@ -76,7 +76,7 @@ class Call(unittest.TestCase):
 
     def say(self, text, other=""):
         n = len(self.m.said)
-        self.line.feed(he(text, other))
+        self.line.feed(caller(text, other))
         self.settle()
         return self.m.said[n:]
 
@@ -96,7 +96,7 @@ class Call(unittest.TestCase):
 class A_first_person(Call):
     def test_the_call_record_reads_as_my_own(self):
         self.say("script: Okay, I will look at that. [flag: do]", other="script: okay i will look at that")
-        self.line.feed(C.CallEnd("he ended it"))
+        self.line.feed(C.CallEnd("the caller ended it"))
         text = self.record()
         self.assertIn("  I heard: script: Okay, I will look at that.", text)
         self.assertIn("  I also heard: script: okay i will look at that", text)
@@ -109,7 +109,7 @@ class A_first_person(Call):
 
     def test_markers_say_my_phone_call_and_the_kind(self):
         self.say("script: Done deal. [flag: decided]")
-        self.line.feed(C.CallEnd("he ended it"))
+        self.line.feed(C.CallEnd("the caller ended it"))
         posts = self.door.posted()
         path = str(next(self.d.glob("calls/*.txt")))
         self.assertEqual(posts[0], f"[my phone call c1 · started · record {path} · from line 1]")
@@ -120,7 +120,7 @@ class A_first_person(Call):
         self.say("hello there")
         self.computer_wrote("Done: the backups ran.")
         self.settle()
-        self.line.feed(C.HisVoiceOn())                # (a cut note and an unanswered note, too)
+        self.line.feed(C.CallerVoiceOn())                # (a cut note and an unanswered note, too)
         self.say("give me the slow one")
         self.say("and the other thing")
         for text in self.sent():
@@ -140,7 +140,7 @@ class A_first_person(Call):
 
     def test_callers_words_are_not_labelled_typed_to_the_session(self):
         self.say("hello there")
-        rows = [r for r in self.line.core.screen()["rows"] if r["who"] == "he"]
+        rows = [r for r in self.line.core.screen()["rows"] if r["who"] == "caller"]
         self.assertTrue(rows)
         self.assertFalse(any(r.get("typed_to_session") for r in rows))
 
@@ -225,8 +225,8 @@ class C_flag_tag(Call):
         self.assertIn("  fault: a flag tag that is not one of do, decided, direction: [flag: maybe]; no marker", self.record())
 
     def test_two_tags_in_one_reply_give_one_marker_the_last_kind_and_a_fault_line(self):
-        said = self.say("script: [flag: do] Yes, and that is my ruling too. [flag: decided]")
-        self.assertEqual(said, ["Yes, and that is my ruling too."])
+        said = self.say("script: [flag: do] Yes, and that is my decision too. [flag: decided]")
+        self.assertEqual(said, ["Yes, and that is my decision too."])
         self.assertEqual(len(self.markers()), 1)
         self.assertEqual(len(self.markers("decided")), 1)
         self.assertIn("  fault: two flags in one reply; the last kind counts (do -> decided)", self.record())

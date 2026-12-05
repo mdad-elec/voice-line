@@ -184,7 +184,7 @@ class Tools(Base):
         text = self.orch.call("read_session", {"session": h})
         self.assertIn(f"{h} Claude Code · idle", text)
         self.assertIn("model: claude-opus-5-5", text)
-        self.assertIn("] he: Fix the login redirect", text)
+        self.assertIn("] user: Fix the login redirect", text)
         self.assertIn("→ Read:", text)                     # (written a minute ago: active, read in full)
         brief = self.orch.call("read_session", {"session": h, "full": False})
         self.assertIn("[1 tool calls: reads and lookups]", brief)
@@ -203,8 +203,8 @@ class OneWriter(Base):
         self.orch.stores["claude"] = S.ClaudeStore(self.home)
 
     def test_busy_is_a_running_turn_by_the_transcript_not_a_live_process(self):
-        # (the bug of 5 Dec: his session's main turn had ended, background shells and subagents ran on, its CLI's own
-        # status said busy: his after_turn messages waited for an idle that never came)
+        # (the bug of 5 Dec: the caller's session's main turn had ended, background shells and subagents ran on, its CLI's own
+        # status said busy: the caller's after_turn messages waited for an idle that never came)
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         try:
             self.registry(p.pid, "busy")

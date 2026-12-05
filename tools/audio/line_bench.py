@@ -43,7 +43,7 @@ from phone_path import PathConfig, PhonePath, RATE  # noqa: E402
 
 CUT_AT_CONFIRM = "round 4: any voiced time" in (ROOT / "voice_line" / "core.py").read_text()   # (the core's cut rule of the measured commit)
 GATE_NEVER_CUTS = "the gate alone (its confirmation over my voice) never stops" in (ROOT / "voice_line" / "core.py").read_text()
-WORDS_STOP = "his words over mine" in (ROOT / "voice_line" / "core.py").read_text()     # (the core rule of 2026-11-28, if this commit has it)
+WORDS_STOP = "the caller's words over mine" in (ROOT / "voice_line" / "core.py").read_text()     # (the core rule of 2026-11-28, if this commit has it)
 if not os.environ.get("TEST_VOICES"):
     sys.exit("TEST_VOICES is not set: the folder of labelled synthetic fixture voices (clips.json and <name>_48k.wav). "
              "Make one with: python tools/make_test_voices.py <folder>")
@@ -122,7 +122,7 @@ class Run:
         self.path = PhonePath(cfg)
         self.events = []                # (track ms, kind, detail)
         self.readings = []              # (track ms, model, text)
-        self.his = []                   # (start sample, float array, name)
+        self.caller = []                   # (start sample, float array, name)
         self.floor, self.ducked, self.mine = C.OPEN, False, set()
         self.turn_of = {}
         self.first_playing = {}
@@ -168,9 +168,9 @@ class Run:
 
     def emit(self, i):
         name = type(i).__name__
-        if name == "HisVoiceOn":
-            self.events.append((self.now(), "his_on", self.floor))
-            self.signal("his_on")
+        if name == "CallerVoiceOn":
+            self.events.append((self.now(), "caller_on", self.floor))
+            self.signal("caller_on")
         elif name == "NearVoice":           # (round 5: near-end voice pauses my voice at once)
             if self.mine and self.floor in (C.MINE, C.BOTH):
                 self.events.append((self.now(), "cut", "near"))
@@ -178,29 +178,29 @@ class Run:
                 self.audio.cut()
                 self.mine.clear()
                 self.signal("my_off")
-        elif name == "HisVoiced":
+        elif name == "CallerVoiced":
             if self.floor == C.BOTH and not GATE_NEVER_CUTS and (i.secs > 0 if CUT_AT_CONFIRM else i.secs >= C.YIELD_SECS):
                 self.events.append((self.now(), "cut", ""))
                 self.cut_at.append(self.now())
                 self.audio.cut()
                 self.mine.clear()
                 self.signal("my_off")
-        elif name == "HisTurnEnd":
+        elif name == "CallerTurnEnd":
             ac = (i.evidence or {}).get("acoustic") or {}
             self.events.append((self.now(), "heard", i.text, i.more, (i.evidence or {}).get("lexical_uncertain"),
                                 ac.get("reference_windows"), ac.get("clean_caller_secs"), ac.get("origin")))
             if WORDS_STOP and self.floor == C.BOTH and self.mine and not C.is_confirmation(i.text):
-                self.events.append((self.now(), "cut", "his words"))
+                self.events.append((self.now(), "cut", "the caller's words"))
                 self.cut_at.append(self.now())
                 self.audio.cut()
                 self.mine.clear()
                 self.signal("my_off")
             if not i.more:
-                self.signal("his_off")
+                self.signal("caller_off")
         elif name == "HearingUncertain":
-            self.events.append((self.now(), "uncertain", str((i.evidence or {}).get("reason", "")), i.more, C.his_sound(i.evidence)))
+            self.events.append((self.now(), "uncertain", str((i.evidence or {}).get("reason", "")), i.more, C.caller_sound(i.evidence)))
             if not i.more:
-                self.signal("his_off")
+                self.signal("caller_off")
         elif name == "PiecePlaying":
             if i.pid in self.mine:
                 self.first_playing.setdefault(self.turn_of.get(i.pid), self.now())
@@ -242,13 +242,13 @@ class Run:
             if wait > 0:
                 await asyncio.sleep(wait)
             start, n = k * 640, 640
-            his = None
-            for s0, x, _ in self.his:
+            caller = None
+            for s0, x, _ in self.caller:
                 lo, hi = max(start, s0), min(start + n, s0 + len(x))
                 if hi > lo:
-                    his = np.zeros(n, np.float32) if his is None else his
-                    his[lo - start:hi - start] += x[lo - s0:hi - s0]
-            pcm = self.path.mic(start, n, his)
+                    caller = np.zeros(n, np.float32) if caller is None else caller
+                    caller[lo - start:hi - start] += x[lo - s0:hi - s0]
+            pcm = self.path.mic(start, n, caller)
             hdr = struct.pack("<HBBIIII", 0xE1A5, 1, 0, seq, 48000, before & 0xFFFFFFFF, int(target) & 0xFFFFFFFF)
             seq, before, k = seq + 1, before + 640 * 3, k + 1
             await self.audio.feed(hdr + pcm.tobytes())
@@ -269,9 +269,9 @@ class Run:
     async def settle(self, secs):
         await asyncio.sleep(secs)
 
-    def place_his(self, x, name, after_ms):
+    def place_caller(self, x, name, after_ms):
         s0 = int((self.now() + after_ms) * RATE / 1000)
-        self.his.append((s0, x, name))
+        self.caller.append((s0, x, name))
         return s0
 
     async def run(self, body):
@@ -282,10 +282,10 @@ class Run:
         if hasattr(self.audio, "_near_window"):
             orig_near = self.audio._near_window
 
-            def near_window(near, him, at, _o=orig_near, _a=self.audio):
-                fired = _o(near, him, at)
+            def near_window(near, is_caller, at, _o=orig_near, _a=self.audio):
+                fired = _o(near, is_caller, at)
                 if fired:
-                    self.pause_kinds.append((self.now(), "fast" if _a.near_him_run >= getattr(A, "NEAR_WINS", 6) else "slow"))
+                    self.pause_kinds.append((self.now(), "fast" if _a.near_caller_run >= getattr(A, "NEAR_WINS", 6) else "slow"))
                 return fired
             self.audio._near_window = near_window
         orig_first, orig_second = A.first_candidate, A.second_candidate
@@ -341,7 +341,7 @@ async def echo_case(cfg, leg_duck):
     gate = await r.run(body)
     false_words = sum(len(words(e[2])) for e in r.events if e[1] == "heard")
     return {"path": cfg.label(), "cuts": sum(e[1] == "cut" for e in r.events), "ducks": sum(e[1] == "duck" for e in r.events),
-            "his_on": sum(e[1] == "his_on" for e in r.events), "admitted_lines": sum(e[1] == "heard" for e in r.events),
+            "caller_on": sum(e[1] == "caller_on" for e in r.events), "admitted_lines": sum(e[1] == "heard" for e in r.events),
             "admitted_words_of_own_voice": false_words, "uncertain": sum(e[1] == "uncertain" for e in r.events),
             # what the line would answer to nobody: the copy's reply for an admitted line, "I didn't catch that." for the caller's-sound
             "admitted_own_speech": [(e[2], e[5], e[6], e[7]) for e in r.events if e[1] == "heard"],     # (the line's own words: no one else's)
@@ -370,7 +370,7 @@ async def barge_case(cfg, leg_duck, offsets=(0.3, 1.5, 3.0)):
                 task = asyncio.ensure_future(r.say_turn(turn, long_turn, timeout=40))
                 while turn not in r.first_playing and not task.done():
                     await asyncio.sleep(0.01)
-                s0 = r.place_his(x, name, off * 1000 + cfg.delay_ms)
+                s0 = r.place_caller(x, name, off * 1000 + cfg.delay_ms)
                 await asyncio.sleep(len(x) / RATE + off + cfg.delay_ms / 1000 + 2.5)
                 cut = r.cut_at[start_cuts] if len(r.cut_at) > start_cuts else None
                 arrive = s0 * 1000 / RATE
@@ -409,7 +409,7 @@ async def reply_case(cfg, leg_duck, gaps=(0.3, 0.8)):
                 turn += 1
                 await r.say_turn(turn, ["The tests passed, and the build is ready to ship."])
                 x = clip(name)
-                s0 = r.place_his(x, name, gap * 1000 + cfg.delay_ms)
+                s0 = r.place_caller(x, name, gap * 1000 + cfg.delay_ms)
                 await asyncio.sleep(len(x) / RATE + gap + cfg.delay_ms / 1000 + 3.0)
                 t0 = s0 * 1000 / RATE
                 heard = [e for e in r.events if e[1] == "heard" and e[0] >= t0]
@@ -424,8 +424,8 @@ async def reply_case(cfg, leg_duck, gaps=(0.3, 0.8)):
 
 HEAR_SHORT = ["cmd_stop", "say_yes", "go_on", "say_again", "chat_hello", "what_are_you", "q_status", "q_second", "barge",
               "meant_prs", "brief_live_with", "chat_recall", "number_three", "yes_two", "voice_use", "still_working"]
-HEAR_LONG = [(["owner_long"], []), (["long_pause"], []), (["long_think"], []),
-             (["long_think", "owner_long"], [0.9]), (["long_pause", "long_think", "owner_long"], [1.0, 0.7])]
+HEAR_LONG = [(["long_ask"], []), (["long_pause"], []), (["long_think"], []),
+             (["long_think", "long_ask"], [0.9]), (["long_pause", "long_think", "long_ask"], [1.0, 0.7])]
 
 
 async def hear_case(cfg):
@@ -439,7 +439,7 @@ async def hear_case(cfg):
             x, text = joined(names, gaps)
             seq.append(("+".join(names), x, text))
         for name, x, text in seq:
-            s0 = r.place_his(x, name, 100)
+            s0 = r.place_caller(x, name, 100)
             items.append((name, s0 * 1000 / RATE, text, len(x) / RATE))
             await asyncio.sleep(len(x) / RATE + 4.5)
         # noise only: 20 s of the noise floor raised to -45 dBFS, with clicks
@@ -449,7 +449,7 @@ async def hear_case(cfg):
         for k in range(12):
             p = rng.integers(0, len(noise) - 400)
             noise[p:p + 160] += rng.standard_normal(160).astype(np.float32) * 0.2
-        r.place_his(noise, "noise", 100)
+        r.place_caller(noise, "noise", 100)
         await asyncio.sleep(24.0)
     await r.run(body)
     out = {"path": cfg.label(), "short": {}, "long": {}, "noise": {}}
@@ -471,7 +471,7 @@ async def hear_case(cfg):
                 row[k + "_invented_words"] = len(words(hyp))
             else:
                 row[k + "_wer"] = round(e / max(1, len(ref)), 3)
-                if "+" in name or name.startswith(("long", "owner")):
+                if "+" in name or name.startswith("long"):
                     tot_k = tot.setdefault("long_" + k, [0, 0, 0, 0])
                 else:
                     tot_k = tot[k]
@@ -479,7 +479,7 @@ async def hear_case(cfg):
                 tot_k[1] += len(ref)
                 tot_k[2] += dels
                 tot_k[3] += ins
-        group = "noise" if name == "noise" else ("long" if ("+" in name or name.startswith(("long", "owner"))) else "short")
+        group = "noise" if name == "noise" else ("long" if ("+" in name or name.startswith("long")) else "short")
         out[group][name] = row
     out["wer"] = {k: {"wer": round(v[0] / max(1, v[1]), 3), "deleted": v[2], "inserted": v[3], "ref_words": v[1]} for k, v in tot.items()}
     return out

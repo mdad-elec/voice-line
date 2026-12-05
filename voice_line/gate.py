@@ -102,7 +102,7 @@ class BargeGate:
         self.duck = None                # the open duck: {start, wins, voice, miss, cls, ratios}
         self.n = 0                      # window counter (the clock of `log`)
         self.now = None                 # the current window's time (set by the caller; None: no continuation rule)
-        self.his_back_by = float("-inf")   # the caller's last voice + CONTINUATION_S (set by the call when the caller's turn ends)
+        self.caller_back_by = float("-inf")   # the caller's last voice + CONTINUATION_S (set by the call when the caller's turn ends)
         self.log = collections.deque(maxlen=2000)     # (n, ref sounding, vad raw on, the caller) per window
         self.stats = {"windows": 0, "voice_windows": 0, "by_canceller": 0, "by_echo_path": 0, "starts": 0, "ducks": 0, "confirmed": 0,
                       "released": 0, "released_ours_by_coherence": 0, "onset_windows_ours_by_coherence": 0}
@@ -155,7 +155,7 @@ class BargeGate:
         self.mic_wav.append(np.zeros(512, np.float32) if mic_win is None else mic_win)
         sounding = max(list(self.ref)[-(LAG_WINS + 1):]) > REF_ON
         onset = self.since_on < ONSET_WINS and max(self.ref) > REF_ON
-        him = False
+        is_caller = False
         if sounding or onset:
             cls = "onset" if onset else "steady"
             self.since_on += 1
@@ -163,9 +163,9 @@ class BargeGate:
             pred = max(self.ref) if onset else max(list(self.ref)[-(LAG_WINS + 1):])
             # (2026-12-04) the onset bar (onset_excess_db over the steady echo) exists for bursts of OUR line's start. When
             # the caller's voice comes back within CONTINUATION_S of the caller's last voice, it is the rest of the caller's sentence after a pause
-            # that our reply happened to start in (3 Dec/4 Dec benches: the caller's second halves "released: not his voice" and
+            # that our reply happened to start in (3 Dec/4 Dec benches: the caller's second halves "released: not the caller's voice" and
             # dropped). It is judged against the steady echo; the canceller (RESID_DB) and waveform tests below still apply.
-            cont = onset and CONTINUATION_S > 0 and self.now is not None and self.now <= self.his_back_by
+            cont = onset and CONTINUATION_S > 0 and self.now is not None and self.now <= self.caller_back_by
             judge = "steady" if cont else cls
             g, rho = self.level("raw", judge), self.level("can", judge)
             if cont:
@@ -180,22 +180,22 @@ class BargeGate:
                 # were never heard. The tail's rule applies: a voice on the raw mic that is not our own waveform is the caller.
                 by_raw = conf_raw >= VAD_ON and not self._ours()
                 self.stats["by_voice_unmeasured"] = self.stats.get("by_voice_unmeasured", 0) + int(by_raw)
-            him = by_can or by_raw
-            if him and RESID_DB and e_can < e_raw * 10 ** (-RESID_DB / 10):
+            is_caller = by_can or by_raw
+            if is_caller and RESID_DB and e_can < e_raw * 10 ** (-RESID_DB / 10):
                 # (c) round 2 (2026-11-28): the canceller removed more than RESID_DB of this window: the sound is explained by
                 # what we played, whatever the raw mic's level. Echo bench, nobody speaking: the false windows came from the raw
                 # witness with the canceller removing a median 35.8 dB; in the caller's barge-ins it removed ~0 dB (p10 4 dB).
-                him = False
+                is_caller = False
                 self.stats["windows_ours_by_canceller"] = self.stats.get("windows_ours_by_canceller", 0) + 1
-            if him and self._ours():
+            if is_caller and self._ours():
                 # (b) the mic's sound is our own waveform: not the caller, whatever its level. At the onset AND in the steady part
                 # (2026-11-28): the leftovers are learned only from windows where the canceller output did not sound
                 # like a voice, so a voice-like leak of our own sound (a delay change, a codec or phone-canceller artefact)
                 # was above the steady bar by construction; an earlier build confirmed 74 of 95 ducks (an older one over WebRTC: 22 of 208).
-                him = False
+                is_caller = False
                 self.stats["onset_windows_ours_by_coherence" if onset else "steady_windows_ours_by_coherence"] = \
                     self.stats.get("onset_windows_ours_by_coherence" if onset else "steady_windows_ours_by_coherence", 0) + 1
-            if him:
+            if is_caller:
                 self.stats["by_canceller"] += int(by_can)
                 self.stats["by_echo_path"] += int(by_raw and not by_can)
             elif conf_can < 0.3 and self.state == "idle" and (cls == "steady" or conf_raw < VAD_ON or self._ours()):
@@ -207,7 +207,7 @@ class BargeGate:
                 self.h[("can", cls)].append(e_can / pred)
             if self.duck is not None:
                 self.duck["ratios"].append((cls, e_raw / pred, e_can / pred))
-                if not him and conf_raw >= VAD_ON and self._ours():
+                if not is_caller and conf_raw >= VAD_ON and self._ours():
                     self.duck["ours"] = True
         else:
             cls = None
@@ -215,22 +215,22 @@ class BargeGate:
             # late: a voice here is the caller only if it is not our own waveform (seen in the replay: our line's echo after
             # it ended was taken for the caller and cut the next line)
             tail = max(self.ref) > REF_ON
-            him = conf_raw >= VAD_ON and not (tail and self._ours())
+            is_caller = conf_raw >= VAD_ON and not (tail and self._ours())
             self.since_on += 1
             sounding = tail
-        self.log.append((self.n, bool(sounding or onset), conf_raw >= VAD_ON, him))
-        return self._step(him, sounding or onset, cls)
+        self.log.append((self.n, bool(sounding or onset), conf_raw >= VAD_ON, is_caller))
+        return self._step(is_caller, sounding or onset, cls)
 
     # ------------------------------------------------------------------ duck, then decide
-    def _step(self, him, ours_sounding, cls):
-        self.run = self.run + 1 if him else 0
+    def _step(self, is_caller, ours_sounding, cls):
+        self.run = self.run + 1 if is_caller else 0
         if self.state == "idle":
             if self.run == START_WINS:
                 self.stats["starts"] += 1
                 if not ours_sounding:
                     # no sound of ours can reach the mic: a voice here is the caller (the call ducks + confirms at once when its
                     # voice is about to play: audio sent, not yet sounding; seen in the 11-14 replay, the caller's 6 s were lost)
-                    self.state = "his"
+                    self.state = "caller"
                     return "start"
                 self.state = "ducked"
                 self.stats["ducks"] += 1
@@ -240,13 +240,13 @@ class BargeGate:
         if self.state == "ducked":
             d = self.duck
             d["wins"] += 1
-            if him:
+            if is_caller:
                 d["voice"] += 1
                 d["miss"] = 0
             else:
                 d["miss"] += 1
             if d["voice"] >= CONFIRM_WINS:
-                self.state = "his"
+                self.state = "caller"
                 self.cont_confirmed = bool(d.get("cont"))
                 self.stats["confirmed"] += 1
                 return "confirm"
@@ -254,14 +254,14 @@ class BargeGate:
                 if not d.get("ours") and d["voice"] >= SHORT_WORD_WINS:
                     # a short voice that ended and was not our own sound ("Stop.", "Yes."): confirmed so the caller's turn is READ;
                     # the words decide (a reaction, a stop, or nothing). Found in the 11-14 matrix: released, it was lost.
-                    self.state = "his"
+                    self.state = "caller"
                     self.cont_confirmed = bool(d.get("cont"))
                     self.stats["confirmed"] += 1
                     return "confirm"
                 return self.release(learn=True)
-        elif self.state == "his":
-            self.his_quiet = 0 if him else getattr(self, "his_quiet", 0) + 1
-            if self.his_quiet >= 47:        # 1.5 s without the caller and no turn reported over (it never opened): judge afresh
+        elif self.state == "caller":
+            self.caller_quiet = 0 if is_caller else getattr(self, "caller_quiet", 0) + 1
+            if self.caller_quiet >= 47:        # 1.5 s without the caller and no turn reported over (it never opened): judge afresh
                 self.done()
         return None
 
@@ -284,15 +284,15 @@ class BargeGate:
 
     def done(self):
         """The caller's turn is over (the call read it): the next sound is judged afresh."""
-        self.duck, self.state, self.run, self.his_quiet = None, "idle", 0, 0
+        self.duck, self.state, self.run, self.caller_quiet = None, "idle", 0, 0
         self.cont_confirmed = False
 
-    def his_share(self, first_n, last_n):
+    def caller_share(self, first_n, last_n):
         """For windows first_n..last_n: (seconds judged the caller's, seconds of voice explained by our own sound). The hearing
         contract: a turn whose voiced sound is all explained by our voice is not the caller's words, whatever a recogniser reads."""
-        his = ours = 0
+        caller = ours = 0
         for n, sounding, vad, h in self.log:
             if first_n <= n <= last_n:
-                his += int(h)
+                caller += int(h)
                 ours += int(vad and sounding and not h)
-        return his * 0.032, ours * 0.032
+        return caller * 0.032, ours * 0.032

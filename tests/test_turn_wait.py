@@ -80,11 +80,11 @@ class Codex_line(Fake_codex):
 
     def test_callers_words_during_an_open_codex_turn_never_block_the_line(self):
         line, m = self.line(["ok", "talkslow", "ok"])
-        line.feed(C.HisTurnEnd("the weather is mild today", evidence={"lexical_uncertain": False}))
+        line.feed(C.CallerTurnEnd("the weather is mild today", evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (line.pump(), line.poll(), "One part." in m.said)[2]))
         self.assertTrue(line.fork.in_turn)          # (its answer has sounded; the turn ends two seconds later)
         t0 = time.monotonic()
-        line.feed(C.HisTurnEnd("the river runs past the old mill", evidence={"lexical_uncertain": False}))
+        line.feed(C.CallerTurnEnd("the river runs past the old mill", evidence={"lexical_uncertain": False}))
         self.assertLess(time.monotonic() - t0, 0.5)
         river = lambda: [i for i, r in enumerate(self.runs()) if "the river runs past the old mill" in r[-1]]  # noqa: E731
         self.assertTrue(wait(lambda: (line.pump(), line.poll(), river())[2], 10))
@@ -93,12 +93,12 @@ class Codex_line(Fake_codex):
 
     def test_words_queued_at_hang_up_are_kept_and_go_in_once_at_the_next_call(self):
         line, m = self.line(["ok", "talkslow", "ok"])
-        line.feed(C.HisTurnEnd("the weather is mild today", evidence={"lexical_uncertain": False}))
+        line.feed(C.CallerTurnEnd("the weather is mild today", evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (line.pump(), line.poll(), "One part." in m.said)[2]))
-        line.feed(C.HisTurnEnd("the river runs past the old mill", evidence={"lexical_uncertain": False}))
-        line.feed(C.HisTurnEnd("the hedge is green", evidence={"lexical_uncertain": False}))
-        self.assertTrue(line.his_waiting)            # (both wait for the open turn)
-        line.feed(C.CallEnd("he ended it"))
+        line.feed(C.CallerTurnEnd("the river runs past the old mill", evidence={"lexical_uncertain": False}))
+        line.feed(C.CallerTurnEnd("the hedge is green", evidence={"lexical_uncertain": False}))
+        self.assertTrue(line.caller_waiting)            # (both wait for the open turn)
+        line.feed(C.CallEnd("the caller ended it"))
         got = {e["uid"]: e["state"] for e in line.core.entries if e["k"] == "got"}
         self.assertEqual((got.get("p2"), got.get("p3")), ("failed", "failed"))   # (the thread says they did not go in)
         self.assertEqual(line.core.holding, ["u2", "u3"])
@@ -131,7 +131,7 @@ class Codex_line(Fake_codex):
         line, m = self.line(["ok", "ok", "ok"])
         line.fork._say = lambda text: 1 / 0
         t0 = time.monotonic()
-        line.feed(C.HisTurnEnd("the weather is mild today", evidence={"lexical_uncertain": False}))
+        line.feed(C.CallerTurnEnd("the weather is mild today", evidence={"lexical_uncertain": False}))
         self.assertLess(time.monotonic() - t0, 0.5)
         self.assertTrue(wait(lambda: (line.pump(), line.poll(), C.LINES["away"] in m.said)[2]))
         self.assertEqual([x for x in m.said if x != PICKUP], [C.LINES["away"]])

@@ -66,13 +66,13 @@ class Update_waits_for_callers_quiet(unittest.TestCase):
 
     def test_an_update_is_not_delivered_within_callers_quiet_time(self):
         self.clock.t += 5
-        self.line.feed(C.HisVoiceOn())
-        self.line.feed(C.HisVoiceOff())          # (a sound of the caller's that made no turn: the floor is open again)
+        self.line.feed(C.CallerVoiceOn())
+        self.line.feed(C.CallerVoiceOff())          # (a sound of the caller's that made no turn: the floor is open again)
         self.an_update_is_waiting()
-        self.clock.t += C.QUIET_AFTER_HIM_S / 2
+        self.clock.t += C.QUIET_AFTER_CALLER_S / 2
         self.line.poll(), self.line.pump()
-        self.assertTrue(self.line.updates, "delivered inside his quiet time")
-        self.clock.t += C.QUIET_AFTER_HIM_S
+        self.assertTrue(self.line.updates, "delivered inside the caller's quiet time")
+        self.clock.t += C.QUIET_AFTER_CALLER_S
         self.line.poll(), self.line.pump()
         self.assertFalse(self.line.updates)
         self.assertTrue(wait(lambda: len(self.sent()) == 2))
@@ -81,10 +81,10 @@ class Update_waits_for_callers_quiet(unittest.TestCase):
     def test_after_a_long_turn_of_callers_the_update_waits_the_long_quiet(self):
         self.clock.t += 5
         self.line.core.long_turn = True
-        self.line.feed(C.HisVoiceOn())
-        self.line.feed(C.HisVoiceOff())
+        self.line.feed(C.CallerVoiceOn())
+        self.line.feed(C.CallerVoiceOff())
         self.an_update_is_waiting()
-        self.clock.t += (C.QUIET_AFTER_HIM_S + C.LONG_TURN_QUIET_S) / 2
+        self.clock.t += (C.QUIET_AFTER_CALLER_S + C.LONG_TURN_QUIET_S) / 2
         self.line.poll(), self.line.pump()
         self.assertTrue(self.line.updates)
         self.clock.t += C.LONG_TURN_QUIET_S
@@ -122,14 +122,14 @@ class Update_waits_for_callers_quiet(unittest.TestCase):
 
     def test_entries_that_wait_are_kept_and_go_together(self):
         self.clock.t += 5
-        self.line.feed(C.HisVoiceOn())
+        self.line.feed(C.CallerVoiceOn())
         self.an_update_is_waiting()
         write(self.rec, [row_said("And the list is shorter.", 5), row_end(6)])
         self.line.poll()
         self.line.update_newest -= 2
         self.line.pump()
         self.assertTrue(self.line.updates)
-        self.line.feed(C.HisVoiceOff())
+        self.line.feed(C.CallerVoiceOff())
         self.clock.t += 1.0
         self.line.poll(), self.line.pump()
         self.assertFalse(self.line.updates)

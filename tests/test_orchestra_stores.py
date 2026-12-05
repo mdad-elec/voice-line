@@ -76,7 +76,7 @@ class Claude(unittest.TestCase):
 
     def test_read_gives_turns_with_tools_counted(self):
         v = self.store.read(CID, 4)
-        self.assertEqual(v["turns"], [{"he": "Fix the login redirect", "said": "Looking. Fixed it.", "tools": 1}])
+        self.assertEqual(v["turns"], [{"user": "Fix the login redirect", "said": "Looking. Fixed it.", "tools": 1}])
         self.assertEqual(v["title"], "Login fix")
 
     def test_the_lines_own_talker_sessions_and_unfinished_turns(self):
@@ -122,7 +122,7 @@ class Codex(unittest.TestCase):
         self.assertEqual((s.title, s.first, s.folder, s.model, s.effort, s.permission, s.ended),
                          ("Rate limit", "Add the rate limit", "/w/api", "gpt-small", "high", "workspace-write", True))
         v = self.store.read(XID)
-        self.assertEqual(v["turns"], [{"he": "Add the rate limit", "said": "Done: limit added.", "tools": 1}])
+        self.assertEqual(v["turns"], [{"user": "Add the rate limit", "said": "Done: limit added.", "tools": 1}])
 
     def test_subagent_sessions_are_not_listed(self):
         sub = "dddddddd-1111-2222-3333-444444444444"
@@ -159,7 +159,7 @@ class OpenCodeAndAgy(unittest.TestCase):
         self.assertEqual((s.id, s.title, s.folder), ("ses_a", "Port the plan", "/w/oc"))
         v = st.read("ses_a")
         self.assertEqual((v["model"], v["permission"], v["ended"]), ("p/m", "build", False))
-        self.assertEqual(v["turns"], [{"he": "Port it", "said": "Porting.", "tools": 1}])
+        self.assertEqual(v["turns"], [{"user": "Port it", "said": "Porting.", "tools": 1}])
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "opencode", "-s", "ses_a"])
         try:
             self.assertTrue(wait(lambda: "ses_a" in st.writers(), 5))

@@ -39,7 +39,7 @@ class Ahead(unittest.TestCase):
         s = Sim()
         asked(s, "how is the build")
         s.hold_mouth = True
-        s.feed(C.HisVoiceOn())
+        s.feed(C.CallerVoiceOn())
         s.feed(C.TalkerSays(S1, 1))
         self.assertEqual(mine(s), [(mine(s)[0][0], S1, "ahead")])
 
@@ -70,8 +70,8 @@ class NeverSaidNeverLooksSaid(unittest.TestCase):
         s.feed(C.PiecePlayed(first))
         second = s.in_mouth.pop(0)                # (the next sentence goes to the mouth when the first has played)
         s.feed(C.PiecePlaying(second))
-        s.feed(C.HisVoiceOn())
-        s.feed(C.HisTurnEnd("stop there please", evidence={"lexical_uncertain": False}), 0.8)
+        s.feed(C.CallerVoiceOn())
+        s.feed(C.CallerTurnEnd("stop there please", evidence={"lexical_uncertain": False}), 0.8)
         rows = mine(s)
         self.assertEqual([(t, said) for _, t, said in rows], [(S1, "said"), (S2, "cut"), (S3, "cut")])
         # the thread holds the same truth: one sentence said, the cut one written as cut
@@ -82,11 +82,11 @@ class NeverSaidNeverLooksSaid(unittest.TestCase):
         s = Sim()
         asked(s, "how is the build")
         s.hold_mouth = True
-        s.feed(C.HisVoiceOn())                        # (the caller speaks again before the reply could start)
+        s.feed(C.CallerVoiceOn())                        # (the caller speaks again before the reply could start)
         for t in (S1, S2):
             s.feed(C.TalkerSays(t, 1))
         self.assertEqual([r[2] for r in mine(s)], ["ahead", "ahead"])
-        s.feed(C.HisTurnEnd("and the deploy", evidence={"lexical_uncertain": False}), 0.8)
+        s.feed(C.CallerTurnEnd("and the deploy", evidence={"lexical_uncertain": False}), 0.8)
         self.assertEqual([(t, said) for _, t, said in mine(s)], [(S1, "unsaid"), (S2, "unsaid")])
         self.assertEqual([e["texts"] for e in s.entries if e["k"] == "unsaid"], [[S1, S2]])
 
@@ -96,7 +96,7 @@ class NeverSaidNeverLooksSaid(unittest.TestCase):
         reply(s)
         s.feed(C.PiecePlaying(s.in_mouth[0]))
         s.in_mouth.clear()
-        s.feed(C.CallEnd("he hung up"))
+        s.feed(C.CallEnd("the caller hung up"))
         self.assertEqual([said for _, _, said in mine(s)], ["cut", "unsaid", "unsaid"])
 
     def test_a_cut_that_proved_not_callers_is_not_left_as_cut(self):
@@ -105,7 +105,7 @@ class NeverSaidNeverLooksSaid(unittest.TestCase):
         reply(s, 1, S1)
         s.feed(C.PiecePlaying(s.in_mouth.pop(0)))
         s.hold_mouth = False
-        s.feed(C.HisVoiceOn())
+        s.feed(C.CallerVoiceOn())
         s.feed(C.NearVoice())
         s.feed(C.HearingUncertain({"reason": "acoustic gate never confirmed the caller", "clarify": False}))
         s.feed(C.Tick())

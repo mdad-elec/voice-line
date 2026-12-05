@@ -77,7 +77,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM || path.join(os.homedir(), '.cache/ms-playwright', chromiumDir, 'chrome-linux64/chrome'),
     headless: true, env: { ...process.env, LD_LIBRARY_PATH: process.env.CHROME_LIBS || [path.join(root, 'runtime/chromelibs/root/usr/lib/x86_64-linux-gnu')].find(fs.existsSync) || '' },
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
-      '--use-file-for-fake-audio-capture=' + path.join(run, 'his.wav') + '%noloop', '--autoplay-policy=no-user-gesture-required'] });
+      '--use-file-for-fake-audio-capture=' + path.join(run, 'caller.wav') + '%noloop', '--autoplay-policy=no-user-gesture-required'] });
   const origin = `http://127.0.0.1:${LEG}`;
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await context.grantPermissions(['microphone'], { origin });
@@ -166,16 +166,16 @@ try {
   const lastBeforeStop = thump.filter(t => t >= onset).filter(t => t <= onset + 1000);
   const stopMs = lastBeforeStop.length ? Math.round(lastBeforeStop.at(-1) - onset) : 0;
   R.working_sound = { thumps_in_working_stretch: onsets.filter(t => t > tWork && t < onset).length,
-    stopped_ms_after_his_voice_began: stopMs, during_his_voice: thump.filter(t => t > onset + 500 && t < micOff).length,
+    stopped_ms_after_the_callers_voice_began: stopMs, during_the_callers_voice: thump.filter(t => t > onset + 500 && t < micOff).length,
     after_the_work_ended: thump.filter(t => t > Math.max(tEnd + 1500, lastVoice)).length, quiet_tail_s: +(tail / 1000).toFixed(1),
     last_voice_after_work_end_s: +((lastVoice - tWork) / 1000).toFixed(2), thump_onsets_s: onsets.map(t => +((t - tWork) / 1000).toFixed(2)),
-    his_voice_s: [+((onset - tWork) / 1000).toFixed(2), +((micOff - tWork) / 1000).toFixed(2)], work_ended_s: +((tEnd - tWork) / 1000).toFixed(2) };
+    caller_voice_s: [+((onset - tWork) / 1000).toFixed(2), +((micOff - tWork) / 1000).toFixed(2)], work_ended_s: +((tEnd - tWork) / 1000).toFixed(2) };
   const inStretch = onsets.filter(t => t > tWork && t < onset), gaps = inStretch.slice(1).map((t, i) => (t - inStretch[i]) / 1000);
   R.working_sound.gaps_s = gaps.map(g => +g.toFixed(2));
   // (tool calls running from tWork to the end of the work: one sound at once, then one every tool_sound.every_s = 8 s)
   R.checks.working_sound_in_the_silent_working_stretch = { pass: inStretch.length >= 2 && inStretch[0] - tWork < 1500
     && gaps.every(g => g > 7.5 && g < 8.8) };
-  R.checks.working_sound_stops_when_he_speaks = { pass: stopMs <= 500 && R.working_sound.during_his_voice === 0 };
+  R.checks.working_sound_stops_when_the_caller_speaks = { pass: stopMs <= 500 && R.working_sound.during_the_callers_voice === 0 };
   R.checks.working_sound_stops_when_the_work_ends = { pass: R.working_sound.after_the_work_ended === 0 && tail > 4000 };
   // ---- 5 my text ahead of my voice, the reading highlight, and the caller's cut
   await page.evaluate(() => {
@@ -216,8 +216,8 @@ try {
     && marks.length >= 1 && marks.every(x => x.mark === 'cut off' || x.mark === 'not said') };
   // ---- 4 the line heard the caller's utterances and nothing else (its own thread, read only)
   const thread = fs.readFileSync(path.join(state, 'thread.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse);
-  const he = thread.filter(e => e.k === 'he' && !e.typed);
-  R.checks.only_his_words_heard = { pass: he.length === plan.clips.length, he: he.map(e => e.text), noise: thread.filter(e => e.k === 'noise').length };
+  const callerRows = thread.filter(e => (e.k === 'caller' || e.k === 'he') && !e.typed);
+  R.checks.only_callers_words_heard = { pass: callerRows.length === plan.clips.length, caller: callerRows.map(e => e.text), noise: thread.filter(e => e.k === 'noise').length };
   R.checks.the_thread_has_the_cut = { pass: thread.some(e => e.k === 'cut' && /long answer/.test(e.text || '')), cuts: thread.filter(e => e.k === 'cut').length };
   await page.locator('#call').click().catch(() => {});
   await sleep(1500);

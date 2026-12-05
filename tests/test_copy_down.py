@@ -63,9 +63,9 @@ class Copy_down(unittest.TestCase):
             self.line.fork.stop()
         self.tmp.cleanup()
 
-    def his(self, text):
+    def caller(self, text):
         self.now[0] += 1.0
-        self.line.feed(C.HisTurnEnd(text, evidence={"lexical_uncertain": False}))
+        self.line.feed(C.CallerTurnEnd(text, evidence={"lexical_uncertain": False}))
 
     def record_lines(self):
         return sum(len(p.read_text().splitlines()) for p in self.d.glob("calls/*.txt"))
@@ -94,14 +94,14 @@ class Copy_down(unittest.TestCase):
         return sum(text in t for t in turns if "[voice line ·" in t)
 
     def kept_then_down(self):
-        self.his(ONE)
+        self.caller(ONE)
         self.assertEqual(self.poll(), (0, 0))         # nothing is re-sent or written again while the copy stays down
-        self.his(TWO)
+        self.caller(TWO)
         self.assertEqual(self.poll(), (0, 0))
         self.assertEqual(self.fixed(), [AWAY, KEPT])
 
     def comes_back(self):
-        self.line.feed(C.CallEnd("he ended it"))
+        self.line.feed(C.CallEnd("the caller ended it"))
         self.copy_ok, self.mouth.said = True, []
         self.now[0] += 5.0
         self.line.feed(C.CallStart("c2"))
@@ -151,10 +151,10 @@ class Second_call_in_the_same_absence(unittest.TestCase):
     def run_two_calls(self, **sim):
         from test_core import Sim
         s = Sim(**sim)
-        s.his("the garden has three tall trees")
-        s.feed(C.CallEnd("he ended it"), 1.0)
+        s.caller("the garden has three tall trees")
+        s.feed(C.CallEnd("the caller ended it"), 1.0)
         s.feed(C.CallStart("c2"), 5.0)
-        s.his("the river runs past the old mill")
+        s.caller("the river runs past the old mill")
         return s.said
 
     def test_real_absence(self):

@@ -64,7 +64,7 @@ class Fixture:
         return effects
 
     def emit(self, event):
-        if isinstance(event, C.HisVoiced):
+        if isinstance(event, C.CallerVoiced):
             self.voiced.append(event.secs)
         for effect in self.step(event):
             if isinstance(effect, C.Cut):
@@ -91,7 +91,7 @@ class Fixture:
 
 
 class FloorAttribution(unittest.IsolatedAsyncioTestCase):
-    @unittest.skip("superseded 2026-11-28 by the design rule: his voice over mine stops it at once (tests/test_round3.py)")
+    @unittest.skip("superseded 2026-11-28 by the design rule: the caller's voice over mine stops it at once (tests/test_round3.py)")
     async def test_false_cut_aggregate_reproduction(self):
         f = Fixture()
         for n in range(1, 28):
@@ -111,9 +111,9 @@ class FloorAttribution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evidence.reference_diagnostics["caller_residual_windows"], 3)
         self.assertTrue(any(isinstance(e, C.Unduck) for e in f.effects))
         self.assertEqual(f.cuts, [])
-        self.assertFalse(any((e["k"] == "he" and e.get("text")) or e["k"] == "cut" for e in f.core.entries))
+        self.assertFalse(any((e["k"] == "caller" and e.get("text")) or e["k"] == "cut" for e in f.core.entries))
 
-    @unittest.skip("superseded 2026-11-28 by the design rule: his voice over mine stops it at once (tests/test_round3.py)")
+    @unittest.skip("superseded 2026-11-28 by the design rule: the caller's voice over mine stops it at once (tests/test_round3.py)")
     async def test_sustained_overlap_still_cuts_at_unchanged_threshold_and_reads(self):
         f = Fixture()
         for n in range(1, 27):
@@ -122,10 +122,10 @@ class FloorAttribution(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(f.cuts), int(n >= 15))
         evidence = await f.end([Reading("primary", "What is next?"), Reading("secondary", "What is next?")])
         self.assertEqual(evidence.caller_windows, 26)
-        self.assertTrue(any(e["k"] == "he" and e.get("text") for e in f.core.entries))
+        self.assertTrue(any(e["k"] == "caller" and e.get("text") for e in f.core.entries))
         self.assertEqual(len(f.cuts), 1)
 
-    @unittest.skip("superseded 2026-11-28 by the design rule: his voice over mine stops it at once (tests/test_round3.py)")
+    @unittest.skip("superseded 2026-11-28 by the design rule: the caller's voice over mine stops it at once (tests/test_round3.py)")
     async def test_short_confirmed_word_still_read_without_cut(self):
         f = Fixture()
         for n in range(1, 12):
@@ -133,7 +133,7 @@ class FloorAttribution(unittest.IsolatedAsyncioTestCase):
                          act={3: "duck", 11: "confirm"}.get(n))
         evidence = await f.end([Reading("primary", "Yes."), Reading("secondary", "yes")])
         self.assertTrue(evidence.gate_confirmed)
-        self.assertTrue(any(e["k"] == "he" and e.get("text") for e in f.core.entries))
+        self.assertTrue(any(e["k"] == "caller" and e.get("text") for e in f.core.entries))
         self.assertEqual(f.cuts, [])
 
     async def test_missing_gate_history_never_counts_as_caller_voice(self):
@@ -144,7 +144,7 @@ class FloorAttribution(unittest.IsolatedAsyncioTestCase):
         f.gate.log.extend((n, True, True, True) for n in range(2, 18))
         self.assertEqual(f.audio._floor_voice_secs(), 0.0)
 
-    @unittest.skip("superseded 2026-11-28 by the design rule: his voice over mine stops it at once (tests/test_round3.py)")
+    @unittest.skip("superseded 2026-11-28 by the design rule: the caller's voice over mine stops it at once (tests/test_round3.py)")
     async def test_unconfirmed_gate_does_not_cut_or_admit_words(self):
         f = Fixture()
         for n in range(1, 19):
@@ -153,10 +153,10 @@ class FloorAttribution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(f.cuts, [])
         await f.audio._vad(f.audio.det._end("synthetic endpoint"))
         self.assertTrue(f.audio.readings.empty())
-        self.assertFalse(any(e["k"] == "he" and e.get("text") for e in f.core.entries))
+        self.assertFalse(any(e["k"] == "caller" and e.get("text") for e in f.core.entries))
         self.assertTrue(any(isinstance(e, C.Unduck) for e in f.effects))
 
-    @unittest.skip("superseded 2026-11-28 by the design rule: his voice over mine stops it at once (tests/test_round3.py)")
+    @unittest.skip("superseded 2026-11-28 by the design rule: the caller's voice over mine stops it at once (tests/test_round3.py)")
     async def test_capture_damage_still_prevents_admission(self):
         f = Fixture()
         for n in range(1, 12):
@@ -165,7 +165,7 @@ class FloorAttribution(unittest.IsolatedAsyncioTestCase):
         f.audio.rx.lost += 1
         await f.audio._vad(f.audio.det._end("synthetic endpoint"))
         self.assertTrue(f.audio.readings.empty())
-        self.assertFalse(any(e["k"] == "he" and e.get("text") for e in f.core.entries))
+        self.assertFalse(any(e["k"] == "caller" and e.get("text") for e in f.core.entries))
         self.assertEqual(f.cuts, [])
 
     async def test_clean_vad_timing_is_unmodified(self):

@@ -275,7 +275,7 @@ class TurnDetector:
                 if self.silence >= limit - 1e-6:
                     out.append(self._end(f"{round(limit, 2)} s of silence"))
                 elif len(self.turn) / 2 / RATE >= SOFT_TURN_SECS and self.silence >= SPLIT_PAUSE_SECS - 1e-6:
-                    out.append(self._end("the turn reached its longest length (split at his pause)"))
+                    out.append(self._end("the turn reached its longest length (split at the caller's pause)"))
                 elif self.asked == 0 and self.silence >= self.pause_secs - 1e-6:
                     self.asked, self.asking = 1, "first"
                     out.append(("pause", self.turn, "first"))

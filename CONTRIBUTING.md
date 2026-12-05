@@ -121,7 +121,7 @@ most of the CPU. Do not run them while a real call is open on the same machine.
 Look at `git log` for the style:
 
 - the subject line says what changed in behaviour, in plain words, from the caller's side where possible (for example
-  "A long turn split at a pause ends when he stops there");
+  "A long turn split at a pause ends when the caller stops there");
 - the body says what was wrong, what the line does now, and why, in short paragraphs;
 - one concern per commit; a behaviour change comes with its test;
 - commits made with an AI assistant end with a `Co-Authored-By:` trailer naming it.

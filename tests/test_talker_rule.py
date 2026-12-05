@@ -30,7 +30,7 @@ class Phone_rule(unittest.TestCase):
         line.boot()
         line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: (line.pump(), len(m.said))[1] >= 2))
-        line.feed(C.HisTurnEnd("what is the state of the build", evidence={"lexical_uncertain": False}))
+        line.feed(C.CallerTurnEnd("what is the state of the build", evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (line.pump(), log.exists() and len(log.read_text().splitlines()) == 2)[1]))
         self.assertTrue(wait(lambda: (line.pump(), m.said[-1:])[1] == ["Here is my answer."]))
         line.feed(C.CallEnd("over"))
@@ -46,13 +46,13 @@ class Phone_rule(unittest.TestCase):
 
     def test_each_of_callers_messages_carries_the_rule_after_callers_words(self):
         sent, transcript = self.run_call()
-        his = sent[1]
-        self.assertIn("what is the state of the build", his)
-        self.assertTrue(his.endswith(runtime.PHONE_RULE))
-        self.assertLess(his.index("what is the state"), his.index("(phone rule:"))
+        caller = sent[1]
+        self.assertIn("what is the state of the build", caller)
+        self.assertTrue(caller.endswith(runtime.PHONE_RULE))
+        self.assertLess(caller.index("what is the state"), caller.index("(phone rule:"))
         self.assertNotIn(runtime.PHONE_RULE, sent[0], "the pick-up turn has its own rule")
         self.assertTrue(sent[0].endswith(runtime.PICKUP_RULE), "the greeting's own short rule closes the call-start note")
-        self.assertNotIn("phone rule", transcript, "the call transcript holds his words only")
+        self.assertNotIn("phone rule", transcript, "the call transcript holds the caller's words only")
 
     def test_the_rule_names_what_it_must(self):
         r = runtime.PHONE_RULE

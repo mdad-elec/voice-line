@@ -1,5 +1,5 @@
 """OpenCode's own local server: the live way into a session an OpenCode TUI already runs (docs/orchestrator.md, "Passing
-his words into a session he already runs"). The TUI is a client of an OpenCode server (its own, on a port of its choosing,
+the caller's words into a session the caller already runs"). The TUI is a client of an OpenCode server (its own, on a port of its choosing,
 or a shared one); a prompt posted to that server for the session runs a turn there and the TUI shows it as it happens.
 
     find(pid, sid)           -> a Server that holds session `sid`, looked for among the local listening ports of process

@@ -51,8 +51,8 @@ class Partials(unittest.IsolatedAsyncioTestCase):
 class Unsure_on_the_page(unittest.TestCase):
     def test_the_page_row_of_an_unsure_post_carries_the_mark(self):
         s = Sim()
-        s.his("check the backups on box three", "check the back ups on box tree", DISAGREE)
-        rows = [r for r in s.core.screen()["rows"] if r["who"] == "he"]
+        s.caller("check the backups on box three", "check the back ups on box tree", DISAGREE)
+        rows = [r for r in s.core.screen()["rows"] if r["who"] == "caller"]
         self.assertTrue(rows[-1].get("unsure"), rows)
 
 

@@ -1,5 +1,5 @@
-"""Typing into a terminal session he already runs in tmux (keys.py), on a private tmux server with a stand-in program for
-the CLI (it writes what it reads from its terminal to a file). No real CLI, no session of his, never his tmux.
+"""Typing into a terminal session the caller already runs in tmux (keys.py), on a private tmux server with a stand-in program for
+the CLI (it writes what it reads from its terminal to a file). No real CLI, no session of the caller's, never the caller's tmux.
 Run: python3 -m unittest discover -s tests -p 'test_orchestra_keys.py'"""
 import os
 import pathlib
@@ -52,7 +52,7 @@ class ThroughTmux(unittest.TestCase):
             d = pathlib.Path(d)
             (d / "reader.py").write_text(READER)
             out = d / "got.txt"
-            tmux = d / "tmux"                                   # (a private tmux server: never his own)
+            tmux = d / "tmux"                                   # (a private tmux server: never the caller's own)
             tmux.write_text(f'#!/bin/sh\nexec tmux -L voice-line-test-{os.getpid()} "$@"\n')
             tmux.chmod(0o755)
             subprocess.run([str(tmux), "new-session", "-d", "-s", "t", sys.executable, str(d / "reader.py"), str(out),

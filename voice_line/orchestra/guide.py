@@ -13,7 +13,7 @@ NOTES = {
               "message. Permission is the sandbox. Open in a terminal: a message is queued into it with Codex's own queue "
               "(it takes it at its next turn); it cannot be stopped from here."),
     "opencode": ("OpenCode: one process per turn when I run it; now on a running turn interrupts and resumes. A "
-                 "session open in his OpenCode TUI that serves on a port gets the message through that server, live, "
+                 "session open in the caller's OpenCode TUI that serves on a port gets the message through that server, live, "
                  "and can be stopped there. Model is "
                  "provider/model (list_models); effort is the model's variant (for example minimal, high, max). A TUI with "
                  "no port: nothing can be handed to it from here."),
@@ -26,8 +26,8 @@ NOTES = {
 def guide(adapters):
     lines = ["## How the sessions work",
              "States in the index and in read_session: idle (nothing runs it; a message resumes it), running (I run it "
-             "now), running-terminal (busy in a terminal or app on this PC), open-terminal (open there, idle), running? "
-             "(its record is being written by something I cannot see: treated as busy). A session he started at a terminal "
+             "now), running-terminal (busy in a terminal or app on this machine), open-terminal (open there, idle), running? "
+             "(its record is being written by something I cannot see: treated as busy). A session the caller started at a terminal "
              "and one I started are the same to me: listed, digested and read alike. During the call every active "
              "session's replies, edits, commits, failures, background results and turn ends come to me as updates "
              "(the line reads their transcripts; they never know about the call).",
@@ -35,5 +35,5 @@ def guide(adapters):
     for name, a in adapters.items():
         eff = ", ".join(a.efforts) if a.efforts else "the model's variant name"
         lines.append(f"- {NOTES[name]} Effort: {eff}. Permission modes: {', '.join(a.permissions)}."
-                     + ("" if a.installed() else " Not installed on this PC."))
+                     + ("" if a.installed() else " Not installed on this machine."))
     return "\n".join(lines)

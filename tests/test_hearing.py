@@ -252,7 +252,7 @@ def bare_audio():
     audio.said_log = []
     audio.chunk_secs, audio.placed, audio.placed_end, audio.made = {}, {}, None, {}
     audio.near_voice_at, audio.near_run = -1e9, 0
-    audio.near_him_run, audio.near_paused, audio.near_fired_at, audio.turn_near = 0, False, -1e9, __import__("collections").deque(); audio.near_both_at = -1e9
+    audio.near_caller_run, audio.near_paused, audio.near_fired_at, audio.turn_near = 0, False, -1e9, __import__("collections").deque(); audio.near_both_at = -1e9
     audio.partial_len, audio.partial_job, audio.partial_cost = 0, None, []
     audio.p_frozen, audio.p_seg, audio.p_last, audio.p_last_len = [], 0, "", 0
     audio.cand_at, audio.candidate = 0.0, None

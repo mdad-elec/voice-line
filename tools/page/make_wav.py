@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "audio")
 from line_bench import CLIPS, clip  # noqa: E402
 
 # (clip, seconds of silence before it): long answers, a question, a stop word timed to land in the line's answer
-SCRIPT = [("q_status", 4.0), ("long_think", 9.0), ("cmd_stop", 3.2), ("brief_live_with", 6.0), ("owner_long", 9.0),
+SCRIPT = [("q_status", 4.0), ("long_think", 9.0), ("cmd_stop", 3.2), ("brief_live_with", 6.0), ("long_ask", 9.0),
           ("cmd_stop", 3.2), ("meant_prs", 8.0)]
 
 
@@ -29,11 +29,11 @@ def main(out, script=None):
         t += len(x) / 16000
     parts.append(np.zeros(16000 * 12, np.float32))
     y = soxr.resample(np.concatenate(parts), 16000, 48000)
-    with wave.open(str(out / "his.wav"), "wb") as w:
+    with wave.open(str(out / "caller.wav"), "wb") as w:
         w.setnchannels(1), w.setsampwidth(2), w.setframerate(48000)
         w.writeframes((np.clip(y, -1, 1) * 32767).astype("<i2").tobytes())
     (out / "plan.json").write_text(json.dumps({"total": round(t + 12, 1), "clips": plan}, indent=1))
-    print(out / "his.wav", round(t + 12, 1))
+    print(out / "caller.wav", round(t + 12, 1))
 
 
 if __name__ == "__main__":
