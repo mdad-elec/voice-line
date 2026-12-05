@@ -12,9 +12,11 @@ NOTES = {
     "codex": ("Codex: one process per turn; send_message now on a running turn interrupts it and resumes it with the "
               "message. Permission is the sandbox. Open in a terminal: a message is queued into it with Codex's own queue "
               "(it takes it at its next turn); it cannot be stopped from here."),
-    "opencode": ("OpenCode: one process per turn; now on a running turn interrupts and resumes. Model is "
-                 "provider/model (list_models); effort is the model's variant (for example minimal, high, max). Open in "
-                 "a terminal: nothing can be handed to it from here."),
+    "opencode": ("OpenCode: one process per turn when I run it; now on a running turn interrupts and resumes. A "
+                 "session open in his OpenCode TUI that serves on a port gets the message through that server, live, "
+                 "and can be stopped there. Model is "
+                 "provider/model (list_models); effort is the model's variant (for example minimal, high, max). A TUI with "
+                 "no port: nothing can be handed to it from here."),
     "agy": ("Antigravity: one process per turn; now on a running turn interrupts and resumes. No fork. Its saved "
             "conversations have no folder and no export: read_session shows only turns run from this call. Open in a "
             "terminal: nothing can be handed to it from here."),
