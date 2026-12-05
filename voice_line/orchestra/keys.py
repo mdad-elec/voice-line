@@ -11,25 +11,23 @@ terminal, needs CAP_SYS_ADMIN even when on; this module does not use it."""
 from __future__ import annotations
 
 import os
-import pathlib
 import shutil
 import subprocess
 
+from .. import system
 
 
-def _parent(pid):
+
+def ancestors(pid, limit=12, parents=None):
+    """pid and its parents, up to `limit` (through the platform layer: system.py)."""
     try:
-        raw = pathlib.Path(f"/proc/{pid}/stat").read_text()
-        return int(raw[raw.rfind(")") + 2:].split()[1])
-    except (OSError, ValueError, IndexError):
-        return None
-
-
-def ancestors(pid, limit=12):
+        parents = system.HERE.parents() if parents is None else parents
+    except Exception:  # noqa: BLE001
+        parents = {}
     out = []
     while pid and pid > 1 and len(out) < limit:
         out.append(pid)
-        pid = _parent(pid)
+        pid = parents.get(pid)
     return out
 
 

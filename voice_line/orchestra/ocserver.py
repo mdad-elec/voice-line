@@ -7,85 +7,45 @@ or a shared one); a prompt posted to that server for the session runs a turn the
     Server.prompt(sid, text) POST /session/<id>/prompt_async   (204: taken; the turn runs on the server)
     Server.abort(sid)        POST /session/<id>/abort
 
-Read only until a prompt is posted: the port is found from /proc (the process's sockets and the kernel's listening
-table), and confirmed by GET /session/<id> on loopback. A server that asks for a password answers 401: then this way is
+Read only until a prompt is posted: the port is found through the platform layer (system.py: /proc on Linux, lsof on
+macOS, Get-NetTCPConnection on Windows; nothing where it cannot be told, and then this way is not used), and confirmed
+by GET /session/<id> on loopback. A server that asks for a password answers 401: then this way is
 not used (the line never reads another process's environment or secrets)."""
 from __future__ import annotations
 
 import json
-import os
 import urllib.error
 import urllib.request
 
+from .. import system
+
 TIMEOUT_S = 3.0
-LOOPBACK = {"0100007F", "00000000", "00000000000000000000000001000000", "00000000000000000000000000000000"}
 
 
-def _children(pid):
-    out = []
-    for d in os.listdir("/proc"):
-        if not d.isdigit():
-            continue
-        try:
-            raw = open(f"/proc/{d}/stat").read()
-            if int(raw[raw.rfind(")") + 2:].split()[1]) == pid:
-                out.append(int(d))
-        except (OSError, ValueError, IndexError):
-            continue
-    return out
-
-
-def _socket_inodes(pid):
-    out = set()
-    try:
-        fds = os.listdir(f"/proc/{pid}/fd")
-    except OSError:
-        return out
-    for fd in fds:
-        try:
-            target = os.readlink(f"/proc/{pid}/fd/{fd}")
-        except OSError:
-            continue
-        if target.startswith("socket:["):
-            out.add(target[8:-1])
-    return out
-
-
-def _listening(table="/proc/net/tcp", table6="/proc/net/tcp6"):
-    """inode -> port of every listening TCP socket on loopback or all addresses."""
-    out = {}
-    for path in (table, table6):
-        try:
-            rows = open(path).read().splitlines()[1:]
-        except OSError:
-            continue
-        for row in rows:
-            f = row.split()
-            if len(f) < 10 or f[3] != "0A":             # (0A: LISTEN)
-                continue
-            addr, _, port = f[1].partition(":")
-            if addr in LOOPBACK:
-                out[f[9]] = int(port, 16)
-    return out
+def _plat():
+    return system.HERE
 
 
 def ports(pid, include_children=True):
-    pids = [pid] + (_children(pid) if include_children else [])
-    inodes = set().union(*(_socket_inodes(p) for p in pids))
-    table = _listening()
-    return sorted({table[i] for i in inodes if i in table})
+    """The loopback ports process `pid` (and its children) listen on, through the platform layer (system.py)."""
+    plat = _plat()
+    pids = [pid]
+    if include_children:
+        pids += [c for c, parent in plat.parents().items() if parent == pid]
+    out = set()
+    for p in pids:
+        try:
+            out.update(plat.listening_ports(p))
+        except Exception:  # noqa: BLE001
+            continue
+    return sorted(out)
 
 
 def _opencode_pids():
-    out = []
-    for d in os.listdir("/proc"):
-        if d.isdigit():
-            try:
-                if b"opencode" in open(f"/proc/{d}/cmdline", "rb").read():
-                    out.append(int(d))
-            except OSError:
-                continue
-    return out
+    try:
+        return [pid for pid, cmd in _plat().processes() if "opencode" in cmd]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 class Server:

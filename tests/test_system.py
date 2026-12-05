@@ -358,3 +358,39 @@ class Live_on_Linux(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Parents_and_listening_ports(unittest.TestCase):
+    """The orchestra's way to an OpenCode TUI's own server (ocserver.py) and to the tmux pane a CLI runs in (keys.py) ask
+    the platform for parents and listening ports: never /proc outside Linux."""
+
+    def test_linux_from_a_folder_shaped_like_proc(self):
+        proc = fake_proc({4321: ("opencode", 1, "opencode -s ses_a", {3: "socket:[777]", 4: "socket:[778]"}),
+                          4400: ("bun", 1, "bun", {})})
+        (proc / "4400" / "stat").write_text(stat_line(4400, "bun", 1).replace(" S 1 ", " S 4321 ", 1))
+        (proc / "net").mkdir()
+        head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+        (proc / "net" / "tcp").write_text(head
+                                          + "   0: 0100007F:B2B5 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 777\n"
+                                          + "   1: 0A000001:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 778\n")
+        linux = P.Linux(proc)
+        self.assertEqual(linux.listening_ports(4321), [0xB2B5])          # (loopback only: not the 10.0.0.1 one)
+        self.assertEqual(linux.parents().get(4400), 4321)
+        self.assertEqual(linux.listening_ports(9999), [])
+
+    def test_macos_from_lsof_and_ps(self):
+        outs = {"lsof": "p4321\nf12\nn127.0.0.1:45813\nf13\nn*:4096\nf14\nn10.0.0.2:8080\n", "ps": "  4321     1\n  4400  4321\n"}
+        mac = P.MacOS(kinfo=lambda pid: b"", run=lambda argv, timeout=10: outs.get(argv[0], ""))
+        self.assertEqual(mac.listening_ports(4321), [4096, 45813])
+        self.assertEqual(mac.parents(), {4321: 1, 4400: 4321})
+
+    def test_windows_from_get_nettcpconnection(self):
+        text = "127.0.0.1\t45813\n10.0.0.2\t8080\n::1\t4096\n"
+        win = P.Windows(creation_time=lambda pid: None, run=lambda argv, timeout=10: text, env={})
+        self.assertEqual(win.listening_ports(4321), [4096, 45813])
+        self.assertEqual(P.Windows(creation_time=lambda pid: None, run=lambda argv, timeout=10: "4400\t4321\n", env={}).parents(),
+                         {4400: 4321})
+
+    def test_a_system_that_cannot_tell(self):
+        self.assertEqual(P.Unknown("plan9").listening_ports(1), [])
+        self.assertEqual(P.Unknown("plan9").parents(), {})

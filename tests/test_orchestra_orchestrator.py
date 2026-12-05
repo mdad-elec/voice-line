@@ -43,7 +43,7 @@ class Base(unittest.TestCase):
         adapters = {c: C.adapter(c, self.bins[c]) for c in C.CLIS}
         return O.Orchestrator(state or self.dir / "state", stores=stores, adapters=adapters,
                               on_update=self.updates.append, inbox_post=lambda sid, t: (self.posts.append((sid, t)) or (True, "")),
-                              typer=lambda pid: None)
+                              typer=lambda pid: None, oc_find=lambda pid, sid: None)
 
     def tearDown(self):
         self.orch.close()
