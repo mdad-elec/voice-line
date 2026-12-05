@@ -1,0 +1,364 @@
+"""Digests of the active and recent sessions, from their own transcripts, kept warm; and whole-transcript reading
+(docs/orchestrator.md, §5). Deterministic extraction: no model, no tokens.
+
+    Digester(orch, hours)        follows every session active in the last `hours` (all CLIs that keep a transcript)
+      .refresh()                 parses only what was appended since the last look; new events also queue for watch()
+      .render(since, budget)     the seed's digest part: each session active since `since`, newest and most consequential
+                                 first, within `budget` tokens
+      .watch()                   -> update lines for what changed since the last watch (during a call)
+    read(orch, cli, sid, ...)    read_session's text: a page of the full transcript by time or turns
+"""
+from __future__ import annotations
+
+import os
+import threading
+import time
+
+from . import index as ix
+from . import transcript as X
+
+PER_SESSION = 8             # a session's newest consequential lines in its digest
+BIG = ("pr", "commit", "push", "merge", "deploy")
+RESULT_CUT = 300            # a tool result in a page of read_session
+TURN_CUT = 4000             # ... in one whole turn (at=)
+
+
+def _short(path):
+    return ix._short(path)
+
+
+def _base(p):
+    return os.path.basename(str(p).rstrip("/")) or str(p)
+
+
+def counts(evs, turns_):
+    tools = [e for e in evs if e["k"] == "tool"]
+    results = {e["id"]: e for e in evs if e["k"] == "result"}
+    edited = list(dict.fromkeys(_base(e["path"]) for e in tools if e["kind"] == "edit" and e["path"]))
+    c = {k: sum(1 for e in tools if e["kind"] == k) for k in ("command", "agent") + BIG}
+    c["failures"] = sum(1 for e in tools if results.get(e["id"], {}).get("error"))
+    c["bg"] = sum(1 for e in evs if e["k"] == "bg")
+    c["exchanges"] = sum(1 for t in turns_ if X.is_exchange(t))
+    parts = [f"{c['exchanges']} exchanges"]
+    if edited:
+        parts.append(f"{len(edited)} files edited ({', '.join(edited[:3])}{', …' if len(edited) > 3 else ''})")
+    for k, word in (("command", "commands"), ("commit", "commits"), ("push", "pushes"), ("merge", "merges"),
+                    ("pr", "PR actions"), ("deploy", "deploys/restarts"), ("agent", "subagents started"),
+                    ("failures", "failed tool calls"), ("bg", "background results")):
+        if c[k]:
+            parts.append(f"{c[k]} {word}")
+    return c, ", ".join(parts)
+
+
+def items(evs, tools_by_id=None):
+    """(at, weight, line) for the digest: consequential calls, failures (at the failed result; its call looked up in
+    `tools_by_id` when it came in an earlier look), background results, his prompts, its replies."""
+    tools = dict(tools_by_id or {})
+    tools.update({e["id"]: e for e in evs if e["k"] == "tool"})
+    failed = {e["id"] for e in evs if e["k"] == "result" and e["error"]}
+    out = []
+    for e in evs:
+        if e["k"] == "tool" and e["id"] not in failed:
+            if e["kind"] in BIG:
+                out.append((e["at"], 3, f"{e['kind']}: {X.clip(e['cmd'] or e['what'], 160)}"))
+            elif e["kind"] == "agent":
+                out.append((e["at"], 2, f"started a subagent: {X.clip(e['what'], 140)}"))
+        elif e["k"] == "result" and e["error"]:
+            t = tools.get(e["id"])
+            what = f"{t['name']} ({t['what']})" if t else "a tool call"
+            out.append((e["at"], 3, f"failed: {what} — {X.clip(e['text'], 160)}"))
+        elif e["k"] == "bg":
+            out.append((e["at"], 3, f"background {e['status']}: {X.clip(e['summary'], 140)}"
+                        + (f" — {X.clip(e['result'], 200)}" if e["result"] else "")))
+        elif e["k"] == "he":
+            out.append((e["at"], 2, f"he asked «{X.clip(e['text'], 140)}»"))
+        elif e["k"] == "said":
+            out.append((e["at"], 1, f"wrote «{X.clip(e['text'], 200)}»"))
+    return out
+
+
+class Digester:
+    def __init__(self, orch, hours=24.0):
+        self.orch, self.hours = orch, hours
+        self.followers = {}             # (cli, id) -> transcript.Follower
+        self.opencode = {}              # id -> (updated, events)
+        self.unseen = {}                # (cli, id) -> [events] not yet given by watch()
+        self.warmed = None              # when the last refresh ended (None: never; the first pass is the slow one)
+        self.mu = threading.Lock()
+
+    def floor(self, now=None):
+        return (self.orch.clock() if now is None else now) - self.hours * 3600
+
+    def refresh(self, now=None):
+        floor = self.floor(now)
+        with self.mu:
+            live = set()
+            for cli in ("claude", "codex"):
+                if cli not in self.orch.clis:
+                    continue
+                st = self.orch.stores[cli]
+                try:
+                    recent = [s for s in st.list(400) if s.last >= floor and s.path] if st.available() else []
+                except Exception:  # noqa: BLE001
+                    recent = []
+                for s in recent:
+                    key = (cli, s.id)
+                    live.add(key)
+                    f = self.followers.get(key)
+                    try:
+                        if f is None or f.path != str(s.path):
+                            f = self.followers[key] = X.Follower(cli, s.path, floor)
+                            if self.warmed is not None:     # (became active since the last look: what is new of it)
+                                new = [e for e in f.events if e["at"] >= self.warmed - 1]
+                                if new:
+                                    self.unseen.setdefault(key, []).extend(new)
+                            continue
+                        new = f.poll()
+                        f.trim(floor)
+                    except OSError:
+                        continue
+                    if new:
+                        self.unseen.setdefault(key, []).extend(new)
+            if "opencode" in self.orch.clis:
+                self._opencode(floor, live)
+            for key in [k for k in self.followers if k not in live]:
+                del self.followers[key]
+            self.warmed = self.orch.clock() if now is None else now
+
+    def _opencode(self, floor, live):
+        st = self.orch.stores["opencode"]
+        try:
+            recent = [s for s in st.list() if s.last >= floor] if st.available() else []
+        except Exception:  # noqa: BLE001
+            return
+        for s in recent:
+            key = ("opencode", s.id)
+            live.add(key)
+            old = self.opencode.get(s.id)
+            if old and old[0] == s.last:
+                continue
+            exp = st.export(s.id)
+            evs = X.opencode_events(exp) if isinstance(exp, dict) else []
+            if old:
+                seen = len(old[1])
+                self.unseen.setdefault(key, []).extend(evs[seen:])
+            self.opencode[s.id] = (s.last, evs)
+
+    def events(self, key):
+        if key[0] == "opencode":
+            return list(self.opencode.get(key[1], (0, []))[1])
+        f = self.followers.get(key)
+        return list(f.events) if f else []
+
+    def keys(self):
+        return list(self.followers) + [("opencode", sid) for sid in self.opencode]
+
+    def meta(self, key):
+        try:
+            return self.orch.stores[key[0]].find(key[1])
+        except Exception:  # noqa: BLE001
+            return None
+
+    # ------------------------------------------------------------------------------------------- the seed's digests
+    def digest(self, key, since, now):
+        """-> (weight, last activity, lines) or None when nothing happened in it since `since` and it is not running."""
+        all_evs = self.events(key)
+        evs = [e for e in all_evs if e["at"] >= since]
+        run = X.running(all_evs, now)
+        if not evs and not run:
+            return None
+        cli, sid = key
+        s = self.meta(key)
+        h = self.orch.handle(cli, sid)
+        state, w = self.orch.state_of(cli, sid, meta=s)
+        where = {"running": "running here", "running-terminal": "running in a terminal or app",
+                 "open-terminal": "open in a terminal or app", "running?": "seems busy"}.get(state, "")
+        title = s.name() if s else sid
+        head = f'{h} {cli} "{X.clip(title, 70)}" ({_short(s.folder) if s else "?"})' + (f", {where}" if where else "")
+        lines = [head]
+        if run:
+            lines.append(f"  {run}")
+        aim = s.first if s and s.first and s.first != s.title else ""
+        prompts = [e["text"] for e in evs if e["k"] == "he"]
+        if aim or prompts:
+            lines.append("  " + " · ".join(x for x in (f"aim: «{X.clip(aim, 120)}»" if aim else "",
+                                                         f"lately: «{X.clip(prompts[-1], 120)}»" if prompts else "") if x))
+        c, said = counts(evs, X.turns(evs))
+        lines.append(f"  since {X.hm(since)}: {said}")
+        known = {e["id"]: e for e in all_evs if e["k"] == "tool"}
+        its = sorted(items(evs, known), key=lambda i: (-i[1], -i[0]))[:PER_SESSION]
+        lines += [f"  [{X.hm(at)}] {text}" for at, _w, text in sorted(its, key=lambda i: -i[0])]
+        if len(items(evs, known)) > PER_SESSION:
+            lines.append(f"  … more: read_session {h} since={X.iso(since)}")
+        weight = (3 if run else 0) + (2 if any(c[k] for k in BIG) or c["failures"] else 0) + (1 if c["bg"] else 0)
+        last = max([e["at"] for e in evs] or [s.last if s else 0])
+        return weight, last, lines
+
+    def render(self, since, budget_tokens=4000, now=None):
+        now = self.orch.clock() if now is None else now
+        with self.mu:
+            ds = [d for d in (self.digest(k, since, now) for k in self.keys()) if d]
+        ds.sort(key=lambda d: (-d[0], -d[1]))
+        out = [f"## Active and recent sessions: what each did since the last call ({X.hm(since)}; now {X.hm(now)})",
+               "From each session's own transcript, running and most consequential first. read_session for the whole "
+               "story (since=, full=true)."]
+        budget, used, shown = budget_tokens * 4, 0, 0
+        used = sum(len(x) + 1 for x in out)
+        for _w, _last, lines in ds:
+            block = sum(len(x) + 1 for x in lines)
+            if used + block > budget:
+                room = []
+                for ln in lines:
+                    if used + len(ln) + 1 > budget - 60:
+                        break
+                    room.append(ln)
+                    used += len(ln) + 1
+                if room:
+                    out += room + ["  … (read_session for more)"]
+                    shown += 1
+                break
+            out += lines
+            used += block
+            shown += 1
+        if shown < len(ds):
+            out.append(f"{len(ds) - shown} more sessions were active (their index lines; read_session).")
+        if not ds:
+            out.append("No session did anything since then.")
+        return "\n".join(out)
+
+    def start_call(self):
+        """A call starts: what is queued for watch() is in the seed already."""
+        with self.mu:
+            self.unseen.clear()
+
+    # ------------------------------------------------------------------------------------------- during a call
+    def watch(self):
+        """-> update lines for what the sessions (not those the line runs: their runs report) did since the last look."""
+        self.refresh()
+        with self.mu:
+            unseen, self.unseen = self.unseen, {}
+        with self.orch.mu:
+            mine = set(self.orch.runs)
+        out = []
+        for key, evs in unseen.items():
+            if key in mine:
+                continue
+            h = self.orch.handle(*key)
+            known = {e["id"]: e for e in self.events(key) if e["k"] == "tool"}
+            lines = [text for _at, w, text in items(evs, known) if w >= 1]
+            ends = [e for e in evs if e["k"] == "end"]
+            for text in lines:
+                out.append(f"{h}: {text}")
+            if ends:
+                out.append(f"{h}: its turn ended.")
+        return out
+
+
+# --------------------------------------------------------------------------------------------------- read_session
+READ_WINDOWS = (2 * 86400, 14 * 86400)      # a read by turns looks back this far, then this far for too few
+
+
+def session_events(orch, cli, sid, since):
+    if cli == "opencode":
+        exp = orch.stores["opencode"].export(sid)
+        return [e for e in X.opencode_events(exp) if e["at"] >= since] if isinstance(exp, dict) else None
+    s = orch.stores[cli].find(sid)
+    if s is None or not s.path:
+        return None
+    return X.events(cli, s.path, since)
+
+
+def read(orch, cli, sid, turns=6, since=None, before=None, full=False, at=None):
+    now = orch.clock()
+    start = X.since_arg(since, now) if since else None
+    end = X.since_arg(before, now) if before else None
+    one = X.since_arg(at, now) if at else None
+    for name, val, raw in (("since", start, since), ("before", end, before), ("at", one, at)):
+        if raw and val is None:
+            raise LookupError(f"{name} must be like 3h, 40m, 1d or an ISO time, not «{raw}»")
+    windows = [start] if start is not None else [one - 60] if one is not None else [now - w for w in READ_WINDOWS]
+    for w in windows:
+        evs = session_events(orch, cli, sid, w)
+        if evs is None:
+            raise LookupError(f"{cli}:{sid} has no transcript in {orch.adapters[cli].label}'s store")
+        ex = [t for t in X.turns(evs) if X.is_exchange(t) and (end is None or t["at"] < end)]
+        if start is not None or one is not None or len(ex) >= turns:
+            break
+    all_turns = X.turns(evs)
+    out = []
+    run = X.running(evs, now)
+    out.append(run or "its last turn has ended")
+    if one is not None:
+        hit = next((t for t in all_turns if abs(t["at"] - one) < 1.0), None) or \
+            next((t for t in all_turns if t["at"] >= one), None)
+        if hit is None:
+            return out + [f"no turn at {X.iso(one)}"]
+        return out + _turn(hit, full=True, cut=TURN_CUT)
+    ex = [t for t in all_turns if X.is_exchange(t) and (end is None or t["at"] < end)]
+    total = len(ex)
+    page = ex if start is not None and end is None and len(ex) <= turns * 4 else ex[-turns:]
+    quiet = sum(1 for t in all_turns if not X.is_exchange(t) and (not page or t["at"] >= page[0]["at"]))
+    out.append(f"{len(page)} of {total} exchanges in this window" + (f"; {quiet} turns of notices only, not shown" if quiet
+                                                                      else ""))
+    for t in page:
+        out += _turn(t, full=full, cut=RESULT_CUT)
+    if page and (total > len(page) or start is None):
+        out.append(f"earlier: read_session before={X.iso(page[0]['at'])}; one turn whole: at=<its time>; "
+                   "tool calls and results: full=true")
+    return out
+
+
+def _turn(t, full, cut):
+    out = [f"[{X.iso(t['at'])}] " + (f"he: {X.clip(t['he'], 600 if cut <= RESULT_CUT else 4000)}" if t["he"]
+                                      else "(it went on by itself)")]
+    for e in t["bg"]:
+        out.append(f"  background {e['status']}: {X.clip(e['summary'], 200)}" + (f" — {X.clip(e['result'], cut)}"
+                                                                                 if e["result"] else ""))
+    if full:
+        for e in t["tools"]:
+            r = t["results"].get(e["id"])
+            out.append(f"  → {e['name']}: {X.clip(e['cmd'] or e['path'] or e['what'], 300)}")
+            if r is not None:
+                text = " ".join((r["text"] or "").split())
+                more = f" (+{len(text) - cut} chars: at={X.iso(t['at'])})" if len(text) > cut else ""
+                out.append(f"    ← {'FAILED ' if r['error'] else ''}{text[:cut]}{more}")
+    elif t["tools"]:
+        c, said = counts([*t["tools"], *t["results"].values()], [])
+        out.append(f"  [{len(t['tools'])} tool calls: {said.split(', ', 1)[1] if ', ' in said else 'reads and lookups'}]")
+    if t["said"]:
+        said = "\n".join(t["said"])
+        out.append(f"  it: {X.clip(said, 600) if cut <= RESULT_CUT else said[:8000]}")
+    if not t["ended"]:
+        out.append("  (turn not ended)")
+    return out
+
+
+class Warm:
+    """Keeps the digester warm in the background, and during a call gives the talker what changed (watch)."""
+
+    def __init__(self, digester, on_update, in_call, every_s=30.0, watch_s=20.0):
+        self.d, self.on_update, self.in_call = digester, on_update, in_call
+        self.every_s, self.watch_s = every_s, watch_s
+        self._stop = threading.Event()
+
+    def start(self):
+        def loop():
+            last = 0.0
+            while not self._stop.wait(1.0):
+                now = time.monotonic()
+                try:
+                    if self.in_call():
+                        if now - last >= self.watch_s:
+                            last = now
+                            for line in self.d.watch():
+                                self.on_update(line)
+                    elif now - last >= self.every_s:
+                        last = now
+                        self.d.refresh()
+                except Exception:  # noqa: BLE001
+                    pass
+        threading.Thread(target=loop, daemon=True).start()
+        return self
+
+    def close(self):
+        self._stop.set()

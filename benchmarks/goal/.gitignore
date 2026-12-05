@@ -1,0 +1,7 @@
+# What a goal run writes or needs locally stays out of git (see README.md, "Run").
+home/
+runtime/
+scratch/
+results/raw/
+results/logs/
+__pycache__/

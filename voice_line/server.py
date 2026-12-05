@@ -1,0 +1,661 @@
+"""The server. The line on its port: the page socket (the protocol the WebRTC leg and the phone page already speak), the audio
+shell of the open call, the door into the working session and the follower of its record. It wires the shells to the core and
+decides nothing. Its settings are the [line], [session] and [copy] sections of the configuration (config.py); nothing here
+names a machine, a person or a session. session.provider, session.id and copy.model are required (see talker_settings)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import pathlib
+import shlex
+import sys
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect  # noqa: E402
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response  # noqa: E402
+
+from . import config  # noqa: E402
+from . import core as C  # noqa: E402
+from . import door as doors  # noqa: E402
+from . import handoff as handoffs  # noqa: E402
+from . import system  # noqa: E402
+from . import key  # noqa: E402
+from . import line as runtime  # noqa: E402
+from . import page_state  # noqa: E402
+from . import working_sound  # noqa: E402
+from .cue import RTC_CUE_OUT as rtc_cue_out  # noqa: E402
+from . import record as records  # noqa: E402
+from .providers import claude  # noqa: E402
+
+CFG = config.settings()
+STATE = pathlib.Path(CFG.line.state_dir)
+TOKEN = pathlib.Path(CFG.line.key_file)
+PORT = CFG.line.port
+SESSION = CFG.session.id
+ORCHESTRA = CFG.orchestra.on        # the talker as orchestrator of the CLI sessions (docs/orchestrator.md): no working session
+DOOR_POLL_S = CFG.session.poll_s    # the session record is read this often
+HELD_TICK_S = 0.02                  # a held sentence of mine starts within this of his quiet time being up
+NO_AUDIO = CFG.line.no_audio
+PROVIDER_NAMES = {"claude": "Claude Code", "codex": "Codex"}
+PREFIXES = tuple(dict.fromkeys(("", CFG.line.path.rstrip("/"))))   # (served at the root and under line.path)
+HEARTBEAT_S = CFG.line.heartbeat_s
+NUMBERS_S = 1.0                     # the call's numbers go to the pages at most this often, and only when they changed
+
+
+_KEY = {}
+
+
+def page_key():
+    """The page key: the output of line.key_command (run once), else the key file, read on every request."""
+    if CFG.line.key_command:
+        if "v" not in _KEY:
+            _KEY["v"] = config.secret("", CFG.line.key_command)
+        return _KEY["v"]
+    return TOKEN.read_text().strip()
+
+
+def page_title(name, cfg):
+    """The name at the top of the call page: the working session's own name, else line.title, else the CLI's name."""
+    for x in (name, cfg.line.title, PROVIDER_NAMES.get(cfg.session.provider), cfg.line.label):
+        if x and str(x).strip():
+            return " ".join(str(x).split())[:120]
+    return ""
+
+
+def rtc_page_url(query):
+    """The leg's call page under rtc.path, with the query given; "" when there is none to send a page under line.path to
+    (no rtc.path, or the same path)."""
+    rtc, line = CFG.rtc.path.rstrip("/"), CFG.line.path.rstrip("/")
+    if not rtc or rtc == line:
+        return ""
+    return rtc + "/" + ("?" + query if query else "")
+
+
+def page_html():
+    """The call page with line.path and rtc.path put in (the leg serves the same page the same way)."""
+    return ((HERE / "web" / "page.html").read_text(encoding="utf-8")
+            .replace("__LINE_PATH__", CFG.line.path).replace("__RTC_PATH__", CFG.rtc.path))
+
+
+def log(*a):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), *a, flush=True)
+
+
+class Page:
+    def __init__(self, ws):
+        self.ws, self.q, self.closed = ws, asyncio.Queue(), False
+
+    def post(self, m):
+        if not self.closed:
+            self.q.put_nowait(m)
+
+    async def pump(self):
+        try:
+            while True:
+                m = await self.q.get()
+                if isinstance(m, (bytes, bytearray)):
+                    await self.ws.send_bytes(bytes(m))
+                else:
+                    await self.ws.send_text(json.dumps(m))
+        except Exception:  # noqa: BLE001
+            self.closed = True
+
+
+class ProtocolAudio:
+    """No sound: explicit protocol receipts, for protocol-only tests."""
+
+    def __init__(self, post, emit):
+        self.post, self.emit, self.pending = post, emit, set()
+
+    async def feed(self, data):
+        return None
+
+    def say(self, effect):
+        self.pending.add(effect.pid)
+        self.post({"type": "protocol_speech", "pid": effect.pid, "text": effect.text})
+
+    def on_page(self, message):
+        pid = message.get("pid")
+        if pid in self.pending and message.get("type") == "playing":
+            self.emit(C.PiecePlaying(pid))
+        elif pid in self.pending and message.get("type") == "played":
+            self.pending.remove(pid)
+            self.emit(C.PiecePlayed(pid))
+
+    def close(self, turn):
+        return None
+
+    def cut(self):
+        self.pending.clear()
+
+    def duck(self, on):
+        return None
+
+    async def end(self):
+        self.pending.clear()
+
+
+class Lease:
+    """The call lease (K's semantics, in memory): one call at a time; a generation fences callbacks of an older page or audio task;
+    a page that stops answering loses the call at the next heartbeat."""
+
+    def __init__(self):
+        self.generation, self.call, self.page = 0, None, None
+
+    def attach(self, call, page):
+        self.generation += 1
+        self.call, self.page = call, page
+        return self.generation
+
+    def current(self, call, page, generation):
+        return bool(call and call == self.call and page is self.page and generation == self.generation and not page.closed)
+
+    def detach(self):
+        self.call, self.page = None, None
+
+
+PROVIDERS = ("claude", "codex")
+EX_CONFIG = config.EX_CONFIG        # the exit status of a start refused for a missing setting (the unit does not restart on it)
+NO_TALKER = ("The line cannot start without its talker: set session.provider (claude or codex) and copy.model (the model "
+             "the copy of the working session answers the caller on). See voice-line.example.toml.")
+NO_SESSION = ("The line cannot start without its working session: set session.id (the id of the {cli} working session). "
+              "See voice-line.example.toml.")
+
+
+class Refused(SystemExit):
+    """A start refused for a missing setting: one message, exit EX_CONFIG, never a fallback."""
+
+
+def talker_settings(cfg):
+    """-> (provider, model) from the configuration, or SystemExit with one message naming the settings. There is no line
+    without a talker and nothing to fall back to."""
+    provider = cfg.session.provider.strip()
+    model = cfg.copy.model.strip()
+    if provider not in PROVIDERS or not model:
+        raise Refused(NO_TALKER)
+    return provider, model
+
+
+class Server:
+    def __init__(self):
+        # TESTS ONLY (exists only with test.door_dir): a stand-in for the fork (tests/fake_fork.py), no model, no seat
+        stand_in = CFG.test.talker_command.strip() if CFG.test.door_dir else ""
+        provider, model = ("", "") if stand_in else talker_settings(CFG)
+        try:                # the working sounds: decoded, and (with audio) checked against the voice detector
+            tops = working_sound.load(check=not NO_AUDIO)
+            if tops:
+                log("working sounds: " + ", ".join(f"{s} {working_sound.length_s(s):.2f} s, voice confidence "
+                                                   f"{t:.2f}" if t is not None else s for s, t in tops.items()))
+        except working_sound.SoundError as e:
+            raise Refused(str(e)) from None
+        STATE.mkdir(parents=True, exist_ok=True)
+        os.chmod(STATE, 0o700)
+        facts_fn = None
+        self.orch = self.bridge = None
+        if ORCHESTRA and not stand_in:  # (no working session: the talker runs the sessions itself)
+            if not system.HERE.has_unix_sockets:
+                raise Refused(f"orchestra mode is not built for {system.HERE.name}: its tools reach the line over a Unix "
+                              "socket (set orchestra.on = false)")
+            from .orchestra import talker as orchestra
+            self.door = orchestra.NoDoor()
+        elif CFG.session.provider.strip() == "codex":    # (the door into a Codex CLI working session)
+            from .providers import codex
+            if not SESSION.strip():
+                raise Refused(NO_SESSION.format(cli="Codex"))
+            self.door, facts_fn = codex.CodexDoor(SESSION), codex.facts
+        elif CFG.test.door_dir:        # (tests only: a folder; posts go to a session-shaped file, no session)
+            self.door = doors.FileDoor(CFG.test.door_dir)
+        elif not SESSION.strip():
+            raise Refused(NO_SESSION.format(cli="Claude Code"))
+        else:
+            self.door = doors.ClaudeCodeDoor(SESSION)
+        if stand_in:
+            talker = claude.TalkerConfig(command=lambda call: shlex.split(stand_in), calls_dir=STATE / "calls",
+                                           wake=lambda: self.loop.call_soon_threadsafe(self.line.pump))
+        elif ORCHESTRA:
+            self.orch, self.bridge, talker = orchestra.setup(
+                CFG, STATE, provider, model, wake=self.wake, on_update=lambda text: self.line.add_update(text), log=log,
+                inbox_post=self.orchestra_post,
+                in_call=lambda: getattr(self, "line", None) is not None and self.line.call_rec is not None)
+        elif provider == "codex":
+            prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
+            text = (prompt.read_text() if prompt.exists() else "") + codex.CODEX_NOTE
+            parent, cwd = SESSION, CFG.session.working_dir or None
+
+            def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag):
+                return codex.CodexForkTalker(parent, model, text, on_sentence, on_end, log=lg, on_tool=on_tool,
+                                               on_usage=on_usage, on_tag=on_tag, cwd=cwd)
+            talker = claude.TalkerConfig(command=None, calls_dir=STATE / "calls", make=make, presence=codex.presence_point,
+                                           wake=lambda: self.loop.call_soon_threadsafe(self.line.pump))
+        else:
+            # (design rule) a fork of the working session per call answers him; his words do not go into the working
+            # session; the talker's flag posts a content-free marker through the door
+            prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
+            talker = claude.TalkerConfig(
+                command=lambda call: claude.fork_command(SESSION, model, prompt_file=prompt if prompt.exists() else None),
+                calls_dir=STATE / "calls", wake=lambda: self.loop.call_soon_threadsafe(self.line.pump))
+        self.handoff_session, handoff = self.make_handoff(stand_in, provider)
+        self.line = runtime.Line(runtime.Transcript(STATE / "thread.jsonl"), self.door, records.Follower(self.door.record, facts_fn), log=log,
+                                talker=talker, handoff=handoff, handoff_markers=not (ORCHESTRA and not stand_in))
+        self.line.on_view = self.changed
+        self.pages, self.lease, self.audio, self.view_due = set(), Lease(), None, False
+        self.ready = {"audio": False, "protocol": False}
+        self.numbers_sent, self.numbers_at = 0, 0.0
+        self.title = page_title(None, CFG)
+        self.readiness_sent, self.ready_call, self.tools_sent = None, None, 0
+        self.sound_on, self.sound = False, None
+
+    def make_handoff(self, stand_in, provider):
+        """-> (the session the hand-off carries to, handoff.Handoffs or None: the door itself). docs/handoff.md. With the
+        test door: the door itself unless a driver is named. In orchestra mode: only for session.id, when it is set (the
+        talker's messages to that session while it is open in a terminal); never the line's own markers."""
+        sid = CFG.session.id.strip()
+        if CFG.test.door_dir and not CFG.handoff.driver:
+            return None, None
+        orch = ORCHESTRA and not stand_in
+        if orch:
+            if not sid:
+                return None, None
+            if provider == "codex":
+                from .providers import codex
+                door = codex.CodexDoor(sid)
+            else:
+                door = doors.ClaudeCodeDoor(sid)
+        else:
+            door = self.door
+        try:
+            h = handoffs.build(CFG, door, sid, door.record, harness=provider or "claude", log=log, follow=not orch)
+        except ValueError as e:
+            raise Refused(f"the hand-off cannot start: {e}") from None
+        log(f"hand-off: {h.mode}" + (f" (now: {h.chosen()})" if h.mode == "auto" else "") +
+            (f"; watch {h.watch_s:g} s" if h.watch_s > 0 else "; no watch") + ("; for session.id only (orchestra)" if orch else ""))
+        return sid, h
+
+    def orchestra_post(self, sid, text):
+        """(orchestra mode, the bridge's thread) A message for a Claude Code session open in a terminal: through the hand-off
+        when it is session.id's, else its inbox (orchestrator.Orchestrator's default)."""
+        if sid == self.handoff_session and self.handoff_session:
+            return self.line.send_to_session(text)
+        return doors.ClaudeCodeDoor(sid).post(text)
+
+    def wake(self):
+        """(any thread) Something arrived for the line: it pumps on its loop (before the loop runs: nothing to do)."""
+        loop = getattr(self, "loop", None)
+        if loop is not None:
+            loop.call_soon_threadsafe(self.line.pump)
+
+    def changed(self):
+        """After every input the line took: the view, the page's readiness and tool lines, the working sound."""
+        self.view_soon()
+        try:                            # (what the page shows beside the call never breaks the call)
+            self.page_state()
+            self.sound_check()
+        except Exception as e:  # noqa: BLE001
+            log(f"page state: {type(e).__name__}: {e}")
+
+    def readiness(self):
+        """Level: the line's readiness as the page shows it (page_state.readiness), from what is true now."""
+        ln, core = self.line, self.line.core
+        call = core.call
+        r = page_state.readiness(
+            models="ready" if (self.ready["audio"] or self.ready["protocol"]) else "loading",
+            there=core.there, there_why=ln.there_why, call=call,
+            media_wait=ln.media_wait is not None and ln.media_wait == call,
+            copy=ln.copy_state, pickup=ln.pickup, latched=bool(call) and self.ready_call == call)
+        if call and r["ready"]:
+            self.ready_call = call      # (a call that was ready once stays ready: the loading never comes back mid-call)
+        return {"type": "ready", **r}
+
+    def tools_message(self):
+        """The working session's latest tool calls (page_state.tool_line), each with how long ago the line saw it."""
+        now = time.monotonic()
+        return {"type": "tools", "rows": [{"id": t["id"], "kind": t["kind"], "text": t["text"], "age_s": round(now - t["seen"], 1)}
+                                          for t in self.line.tools]}
+
+    def page_state(self):
+        """Level: the readiness and the tool lines go to every page when they changed."""
+        r = self.readiness()
+        if r != self.readiness_sent:
+            self.readiness_sent = r
+            for p in list(self.pages):
+                p.post(r)
+        if self.line.tools_n != self.tools_sent:
+            self.tools_sent = self.line.tools_n
+            m = self.tools_message()
+            for p in list(self.pages):
+                p.post(m)
+
+    def sound_check(self):
+        """The working sounds (working_sound.Conductor): a play or a stop, told to the call's page (the WebRTC leg on a
+        WebRTC call) when it is due. Run at every input the line takes, at every voice window of his (Audio.on_voice) and
+        every poll."""
+        a, page = self.audio, self.lease.page
+        if not (self.sound and page is not None and hasattr(a, "audible") and self.line.call_rec is not None):
+            return
+        now = time.monotonic()
+        core = self.line.core
+        speaking = a.audible() or bool(core.pieces)
+        his_at = max(getattr(a, "raw_voice_at", -1e9), getattr(a, "near_voice_at", -1e9))
+        reading = (a.reader_busy or not a.readings.empty()) and not a.det.open     # (his voice ended, his words being read)
+        quiet = working_sound.allowed(floor_open=bool(core.call) and core.floor == C.OPEN and not core.pieces,
+                                      speaking=speaking, his_open=a.det.open, his_quiet_s=now - his_at)
+        act = self.sound.step(now, quiet=quiet, hearing=reading, tool_starts=self.line.tool_starts,
+                              tools_running=self.line.tools_running(now), thinking=self.line.thinking(now))
+        if act:
+            do, name = act
+            log(f"{name} sound {do}")
+            page.post({"type": "working_sound", "do": do, "slot": name, "pid": working_sound.pid(name)})
+        self.sound_on = self.sound.sounding(now)
+
+    def numbers(self, now):
+        """Level, from the door loop: the call's numbers (telemetry) to every page when they changed, at most every NUMBERS_S."""
+        tm = self.line.telemetry
+        if tm.version == self.numbers_sent or now - self.numbers_at < NUMBERS_S:
+            return False
+        self.numbers_sent, self.numbers_at = tm.version, now
+        snap = tm.snapshot()
+        for p in list(self.pages):
+            p.post(snap)
+        return True
+
+    def view_soon(self):
+        if not self.view_due:
+            self.view_due = True
+            asyncio.get_running_loop().call_later(0.12, self._view)
+
+    def _view(self):
+        self.view_due = False
+        v = self.line.core.screen(tail=40)
+        for p in list(self.pages):
+            p.post(v)
+
+    async def refresh_title(self):
+        """The working session's own name as its CLI records it (door.session_name, read only), else the fallbacks."""
+        try:
+            name = await asyncio.get_running_loop().run_in_executor(None, self.door.session_name)
+        except Exception as e:  # noqa: BLE001
+            log(f"session name: {type(e).__name__}")
+            name = None
+        self.title = page_title(name, CFG)
+        return self.title
+
+    def hello(self):
+        return {"type": "hello", "chat": {"title": self.title, "label": CFG.line.label, "ready": True, "error": None}, "rows": [],
+                "view": self.line.core.screen(tail=40), "ready": self.ready["audio"], "protocol_only": NO_AUDIO,
+                "readiness": self.readiness(), "tools": self.tools_message()}
+
+    def current_call(self, page):
+        return self.lease.current(self.line.core.call, page, self.lease.generation)
+
+    async def start_call(self, page, info):
+        if self.line.core.call:
+            return False
+        call = f"c{time.time_ns():x}"
+        generation = self.lease.attach(call, page)
+
+        def emit(event):
+            if self.lease.current(self.line.core.call, page, generation):   # (an old audio task never mutates the next call)
+                self.line.feed(event)
+
+        if NO_AUDIO:
+            self.audio = ProtocolAudio(page.post, emit)
+        else:
+            from . import audio as audio_shell
+            self.audio = audio_shell.Audio(page.post, emit, info, log=log)
+            self.audio.on_voice = self.sound_check
+            if info.get("out") != rtc_cue_out:
+                # (a call on the page's own socket: the page plays the working sounds; each slot's sound, sent once)
+                import struct
+                for name in working_sound.names():
+                    page.post(struct.pack("<IIII", audio_shell.CHUNK_MAGIC, working_sound.pid(name), 0, working_sound.RATE)
+                              + working_sound.sample(name).tobytes())
+            asyncio.get_running_loop().run_in_executor(None, audio_shell.rewarm, log)     # (cold recognisers after idle)
+        self.line.mouth = self.audio
+        self.sound_on = False
+        plan = working_sound.plan()
+        self.sound = working_sound.Conductor.of(plan, plan.lengths()) if plan.sounds else None
+        log(f"call {call} started: {json.dumps(info)[:300]}")
+        self.line.feed(C.CallStart(call), media_pending=info.get("media") == "pending")
+        asyncio.ensure_future(self.post_title())        # (beside the call's start, never in its way)
+        return call
+
+    async def post_title(self):
+        title = await self.refresh_title()
+        for p in list(self.pages):
+            p.post({"type": "title", "title": title})
+
+    async def end_call(self, why):
+        if not self.line.core.call:
+            return
+        log(f"call {self.line.core.call} ended: {why}")
+        self.line.feed(C.CallEnd(why))
+        audio, self.audio, self.line.mouth = self.audio, None, None
+        self.lease.detach()
+        self.sound_on = False
+        self.page_state()
+        if audio is not None:
+            await audio.end()
+
+    async def held_loop(self):
+        """A sentence of mine held only by his quiet time starts when that time is up, not at the next poll of the session."""
+        while True:
+            await asyncio.sleep(HELD_TICK_S)
+            try:
+                due = self.line.core.held_until()
+                if due is not None and self.line.clock() >= due:
+                    self.line.feed(C.Tick())
+            except Exception as x:  # noqa: BLE001 (the poll's own Tick still starts it)
+                log(f"held tick: {type(x).__name__}")
+
+    async def door_loop(self):
+        loop = asyncio.get_running_loop()
+        heartbeat = 0.0
+        while True:
+            await asyncio.sleep(DOOR_POLL_S)
+            try:
+                now = time.monotonic()
+                if self.lease.page is not None and now - heartbeat >= HEARTBEAT_S:
+                    heartbeat = now
+                    if self.lease.page.closed:
+                        await self.end_call("the call page stopped answering")
+                p = await loop.run_in_executor(None, self.door.present)
+                self.line.observe(p, await loop.run_in_executor(None, self.line.follower.poll))
+                self.numbers(time.monotonic())
+                self.page_state()
+                self.sound_check()
+            except Exception as e:  # noqa: BLE001
+                log(f"door: {type(e).__name__}: {e}")
+
+    async def boot(self):
+        self.loop = asyncio.get_running_loop()
+        if self.line.core.call:
+            self.line.feed(C.CallEnd("the line restarted"))
+        self.line.boot()                    # (on the loop: it feeds the core, which posts the view)
+        asyncio.ensure_future(self.door_loop())
+        asyncio.ensure_future(self.held_loop())
+        if NO_AUDIO:
+            self.ready["protocol"] = True
+            self.page_state()
+            return
+        from . import audio as audio_shell
+        if await warm_or_stop(audio_shell.warm):
+            self.ready["audio"] = True
+            self.page_state()
+
+
+def _stop(status):
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(status)
+
+
+async def warm_or_stop(warm, stop=_stop):
+    """Load the speech models; a model that does not load stops the line at once with one message naming it (stderr and
+    the log) and exit status 78: the line never sits there refusing calls without saying why."""
+    try:
+        await asyncio.get_running_loop().run_in_executor(None, warm, log)
+        return True
+    except Exception as e:  # noqa: BLE001
+        why = str(e) if type(e).__name__ == "ModelNotLoaded" else f"the line cannot start: the speech models did not load ({type(e).__name__}: {e})"
+        log(why)
+        print(why, file=sys.stderr, flush=True)
+        stop(EX_CONFIG)
+        return False
+
+
+def make_app():
+    from contextlib import asynccontextmanager
+    srv = Server()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        boot = asyncio.ensure_future(srv.boot())
+        yield
+        boot.cancel()
+        await srv.end_call("the line is stopping")
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.srv = srv
+
+    def ok(q):
+        try:
+            token = page_key()
+        except OSError:
+            return False
+        return key.matches(q.get("k") or "", token)
+
+    def need(request):
+        if not ok(request.query_params):
+            raise HTTPException(403, "missing or wrong key")
+
+    async def page(request: Request):
+        need(request)
+        if not request.url.path.endswith("/"):
+            return RedirectResponse(request.url.path.rsplit("/", 1)[-1] + "/?" + request.url.query)
+        return HTMLResponse(page_html(), headers={"cache-control": "no-store"})
+
+    async def page_moved(request: Request):
+        """The page under line.path: one link for the call, the leg's page under rtc.path (the call over WebRTC, which goes
+        on behind another app; a call on this page's socket stopped there on iOS). The query (the key) goes with it. The
+        line's API and socket stay under line.path: the page under rtc.path talks to the line there."""
+        need(request)
+        return RedirectResponse(rtc_page_url(request.url.query), status_code=307,
+                                headers={"cache-control": "no-store"})
+
+    async def capture_script():
+        return Response((HERE / "web" / "capture.js").read_text(encoding="utf-8"),
+                        media_type="application/javascript", headers={"cache-control": "no-store"})
+
+    async def state(request: Request):
+        need(request)
+        core = srv.line.core
+        r = srv.readiness()
+        return JSONResponse({"title": srv.title, "label": CFG.line.label, "audio_ready": srv.ready["audio"], "protocol_ready": srv.ready["protocol"],
+                             "call": core.call, "floor": core.floor, "there": core.there, "lines": len(core.entries),
+                             "ready": r["ready"], "steps": r["steps"], "working_sound": srv.sound_on})
+
+    async def test_heard(request: Request):
+        """TESTS ONLY (exists only with test.door_dir): his utterance with two differing readings, as the audio shell would
+        hand it over, so the page check can see an unsure row without depending on a recogniser disagreeing."""
+        need(request)
+        j = await request.json()
+        srv.line.feed(C.HisTurnEnd(str(j["text"]), str(j["other"]), evidence={"lexical_uncertain": True}))
+        return JSONResponse({"ok": True})
+
+    async def ws(websocket: WebSocket):
+        if not ok(websocket.query_params):
+            await websocket.close(code=4403)
+            return
+        await websocket.accept()
+        pg = Page(websocket)
+        srv.pages.add(pg)
+        pump = asyncio.ensure_future(pg.pump())
+        mine = False
+        await srv.refresh_title()
+        pg.post(srv.hello())
+        try:
+            while True:
+                m = await websocket.receive()
+                if m["type"] == "websocket.disconnect":
+                    break
+                if m.get("bytes") is not None:
+                    if mine and srv.audio is not None and srv.current_call(pg):
+                        await srv.audio.feed(m["bytes"])
+                    continue
+                try:
+                    j = json.loads(m.get("text") or "")
+                except ValueError:
+                    continue
+                if not isinstance(j, dict):
+                    continue
+                t = j.get("type")
+                if t == "call_start":
+                    if not (srv.ready["audio"] or srv.ready["protocol"]):
+                        pg.post({"type": "call", "state": "refused", "why": "the line is still loading its voice; try again in a moment"})
+                        continue
+                    info = {k: j.get(k) for k in ("ua", "ctx_rate", "track", "out", "capture", "mode", "media") if k in j}
+                    call = await srv.start_call(pg, info)
+                    if not call:
+                        pg.post({"type": "call", "state": "refused", "why": "another call is already open; end it first"})
+                        continue
+                    mine = True
+                    pg.post({"type": "call", "state": "on", "mode": "default", "call": call, "generation": srv.lease.generation})
+                elif t == "call_end":
+                    if mine and pg is srv.lease.page:
+                        await srv.end_call("he ended it")
+                        mine = False
+                    pg.post({"type": "call", "state": "off"})
+                elif t in ("playing", "played", "sched", "cut_at", "duck_at"):
+                    if mine and srv.audio is not None and srv.current_call(pg):
+                        srv.audio.on_page(j)
+                elif t == "text" and str(j.get("text") or "").strip():
+                    if mine and srv.current_call(pg):
+                        srv.line.feed(C.Typed(str(j["text"])[:8000]))
+                    else:
+                        pg.post({"type": "notice", "text": "Start or reconnect the call to send a message."})
+                elif t == "media" and j.get("state") == "connected":
+                    if mine and srv.current_call(pg):
+                        log(f"call {srv.line.core.call}: its sound connected")
+                        srv.line.media_connected()
+                elif t == "net":                # (the WebRTC leg's reading of this call leg: the call's numbers)
+                    if mine and srv.current_call(pg):
+                        srv.line.telemetry.net(j)
+                elif t == "client":
+                    log("page:", str(j.get("text"))[:300])
+        except WebSocketDisconnect:
+            pass
+        except Exception as e:  # noqa: BLE001
+            log(f"page socket: {type(e).__name__}: {e}")
+        finally:
+            pg.closed = True
+            srv.pages.discard(pg)
+            pump.cancel()
+            if mine and pg is srv.lease.page:
+                await srv.end_call("the line to the phone dropped")
+
+    for base in PREFIXES:
+        shown = page_moved if base and rtc_page_url("") else page   # (under line.path: to the leg's page under rtc.path)
+        app.add_api_route(base + "/", shown, methods=["GET"])
+        if base:
+            app.add_api_route(base, shown, methods=["GET"])
+        app.add_api_route(base + "/capture.js", capture_script, methods=["GET"])
+        app.add_api_route(base + "/api/state", state, methods=["GET"])
+        if CFG.test.door_dir:
+            app.add_api_route(base + "/api/test/heard", test_heard, methods=["POST"])
+        app.add_api_websocket_route(base + "/ws", ws)
+    return app
+
+
+async def main():
+    import uvicorn
+    try:
+        app = make_app()
+    except Refused as e:
+        print(e.code, file=sys.stderr, flush=True)
+        raise SystemExit(EX_CONFIG) from None
+    log(f"voice line pid {os.getpid()} on loopback:{PORT}; state {STATE}; talker {CFG.session.provider}")
+    await uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="warning", ws_max_size=8 * 1024 * 1024)).serve()
+

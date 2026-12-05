@@ -1,0 +1,1348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="/">
+<script>/* line.path and rtc.path of the configuration, put in by the server that serves this page */
+var VOICE_LINE_PATHS = { line: '__LINE_PATH__'.replace(/\/+$/, ''), rtc: '__RTC_PATH__'.replace(/\/+$/, '') };
+(function(){var p=location.pathname.replace(/\/+$/,'');if(p&&p===VOICE_LINE_PATHS.rtc)p=VOICE_LINE_PATHS.line;if(p&&p===VOICE_LINE_PATHS.line)document.querySelector('base').href=p+'/';})();
+/* Where the call's sound goes: the leg's base path (WebRTC to the leg under rtc.path), or null (the page's own socket).
+   On the public routes it is always the leg: iOS keeps a WebRTC microphone and voice going with the page behind another
+   app, and suspends a socket call's audio context there (the voice stops, his microphone gives no frames). The public page
+   is the one under rtc.path (the line sends a page request under line.path there); ?rtc= has no effect on either route.
+   Only on the line's own port (under /: local runs and tests) is the socket the default, and ?rtc=1 or ?rtc=0 decides. */
+function voiceLineRtcLeg(pathname, search) {
+	var p = String(pathname || '').replace(/\/+$/, ''), P = VOICE_LINE_PATHS, q = new URLSearchParams(search || '');
+	if (P.rtc && (p === P.rtc || (P.line && p === P.line))) return P.rtc;
+	return q.get('rtc') === '1' ? p : null;
+}
+</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<title>Voice line</title>
+<script>(function(){var q=location.search,d=/[?&]theme=light/.test(q)?false:/[?&]theme=dark/.test(q)?true:!(window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches);if(d)document.documentElement.classList.add('dark');})();</script>
+<style>
+/* The call page: the conversation, THE STAGE (what the voice pins while it talks about it; he closes it by tap), images
+   and bare links in answers. The conversation is the screen, one orb floats over it with nothing on or around it, one quiet line under it, and the
+   only call control is the Call button in the composer's own row. */
+:root {
+	color-scheme: light;
+	--ct-font-sans: 'Inter Variable', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+	--ct-font-mono: ui-monospace, 'SF Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+	--ct-control-radius: 0.5rem; --ct-chat-max: 46rem; --ct-gutter: 1.25rem;
+	--ct-background: oklch(99.2% 0 0); --ct-foreground: #18181b; --ct-card: #fff; --ct-primary: oklch(0.488 0.217 264);
+	--ct-muted: #fafafa; --ct-muted-foreground: #71717a; --ct-secondary-label: #71717a; --ct-icon-muted: #71717a;
+	--ct-accent: #f4f4f5; --ct-border: #e4e4e7; --ct-input: #d4d4d8;
+	--ct-message-surface: color-mix(in srgb, #e4e4e7 55%, #f4f4f5);
+	--ct-composer-surface: #fff; --ct-composer-outline: rgb(0 0 0 / 8%); --ct-shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
+	--ct-danger: #b42318;
+}
+:root.dark {
+	color-scheme: dark;
+	--ct-background: #000; --ct-foreground: #f5f5f5; --ct-card: color-mix(in srgb, #0a0a0a 97%, #fff); --ct-primary: oklch(0.571 0.21 264);
+	--ct-muted: rgb(255 255 255 / 3%); --ct-muted-foreground: #a3a3a3; --ct-secondary-label: #a3a3a3; --ct-icon-muted: #a3a3a3;
+	--ct-accent: rgb(255 255 255 / 4%); --ct-border: rgb(255 255 255 / 8%); --ct-input: rgb(255 255 255 / 11%);
+	--ct-message-surface: color-mix(in srgb, #0a0a0a 92%, #fff);
+	--ct-composer-surface: color-mix(in srgb, #0a0a0a 97%, #fff); --ct-composer-outline: color-mix(in srgb, #fff 5%, transparent);
+	--ct-shadow-composer: 0 14px 32px -18px rgb(0 0 0 / 75%);
+	--ct-danger: #f97066;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--ct-background); color: var(--ct-foreground); font-family: var(--ct-font-sans); font-size: 16px; line-height: 1.5; -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:focus-visible, textarea:focus-visible { outline: 2px solid color-mix(in srgb, var(--ct-primary) 70%, transparent); outline-offset: 2px; }
+
+.ct-app { position: fixed; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--ct-background); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.ct-topbar { height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 var(--ct-gutter); }
+.ct-crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; }
+.ct-crumbs .agent { color: var(--ct-muted-foreground); display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.ct-crumbs .sep { color: var(--ct-muted-foreground); opacity: 0.6; }
+.ct-crumbs .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-avatar { width: 16px; height: 16px; border-radius: 4px; flex: none; display: grid; place-items: center; font: 700 9px/1 var(--ct-font-sans); color: #fff; background: var(--ct-primary); }
+.ct-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ct-scroller { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.ct-scroller::-webkit-scrollbar { display: none; }
+.ct-column { max-width: var(--ct-chat-max); margin: 0 auto; padding: 8px var(--ct-gutter) 20px; display: flex; flex-direction: column; gap: 14px; transition: padding-bottom 500ms cubic-bezier(0.32, 0.72, 0, 1); }
+.ct-row { animation: ct-row-in 260ms ease-out both; }
+@keyframes ct-row-in { from { opacity: 0; transform: translateY(4px); } }
+.ct-u-wrap { display: flex; flex-direction: column; align-items: flex-end; }
+.ct-bubble { max-width: 80%; background: var(--ct-message-surface); border-radius: 16px; padding: 12px; font-size: 14px; line-height: 1.625; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ct-wl-row { display: flex; align-items: center; gap: 6px; min-height: 24px; border-radius: 6px; padding: 2px; font-size: 14px; line-height: 1.625; color: var(--ct-secondary-label); }
+.ct-wl-ic { width: 24px; height: 24px; flex: none; display: grid; place-items: center; color: var(--ct-icon-muted); }
+.ct-wl-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-wl-trail { font-size: 12px; color: var(--ct-muted-foreground); flex: none; padding-right: 4px; }
+.ct-wl-row.failed .ct-wl-trail { color: var(--ct-danger); }
+.mark { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; overflow: hidden; flex: none; font: 700 9px/1 var(--ct-font-sans); background: var(--ct-foreground); color: var(--ct-background); }
+.mark img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.mark.logo { background: #fff; box-shadow: 0 0 0 1px var(--ct-border); }
+.ct-shine { color: transparent; background-image: linear-gradient(to right, transparent, var(--ct-foreground), transparent), linear-gradient(var(--ct-secondary-label), var(--ct-secondary-label)); background-size: 4.5rem 100%, 100% 100%; background-repeat: no-repeat; -webkit-background-clip: text; background-clip: text; animation: ct-shine 1.6s linear infinite; }
+@keyframes ct-shine { from { background-position: -4.5rem 0, 0 0; } to { background-position: calc(100% + 4.5rem) 0, 0 0; } }
+.ct-asst { padding: 2px 4px; }
+/* My sentences ahead of the voice (design rule): shown as soon as they are written, gray; each word takes its
+   colour as the voice reaches it. A sentence that never sounded stays gray and says so: "not said" (the record's "I did not
+   say") or "cut off" (the record's "I was cut before saying"). */
+.ct-asst.rd .w { color: color-mix(in srgb, var(--ct-foreground) 34%, transparent); transition: color 140ms linear; }
+.ct-asst.rd .w.on { color: color-mix(in srgb, var(--ct-foreground) 90%, transparent); }
+.ct-asst.gone .ct-md { color: color-mix(in srgb, var(--ct-foreground) 34%, transparent); }
+.ct-asst .rd-mark { display: none; margin-left: 6px; font-size: 11px; color: var(--ct-muted-foreground); border: 1px solid var(--ct-border); border-radius: 999px; padding: 0 6px; white-space: nowrap; }
+.ct-asst.gone .rd-mark { display: inline-block; }
+.ct-md { font-size: 14px; line-height: 1.625; color: color-mix(in srgb, var(--ct-foreground) 90%, transparent); overflow-wrap: anywhere; }
+.ct-md p { margin: 0 0 10px; }
+.ct-md h1, .ct-md h2, .ct-md h3, .ct-md h4 { font-size: 15px; font-weight: 600; margin: 14px 0 6px; color: var(--ct-foreground); }
+.ct-md ol, .ct-md ul { margin: 0 0 10px; padding-left: 20px; }
+.ct-md li { margin: 3px 0; }
+.ct-md b, .ct-md strong { color: var(--ct-foreground); font-weight: 600; }
+.ct-md code { font: 12.5px/1.5 var(--ct-font-mono); background: var(--ct-accent); border-radius: 4px; padding: 1px 4px; }
+.ct-md pre { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; background: var(--ct-accent); border: 1px solid var(--ct-border); overflow-x: auto; }
+.ct-md pre code { background: none; padding: 0; }
+.ct-md a { color: var(--ct-primary); text-decoration: none; overflow-wrap: anywhere; }
+.ct-md img { max-width: 100%; border-radius: 8px; display: block; margin: 0 0 10px; }
+.h5-stage { display: none; flex: none; max-height: 46%; overflow: auto; margin: 0 auto; width: 100%; max-width: var(--ct-chat-max); padding: 10px var(--ct-gutter) 12px; border-bottom: 1px solid var(--ct-border); background: var(--ct-card); box-sizing: border-box; }
+.h5-stage.on { display: block; }
+.h5-stage .hd { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ct-muted-foreground); margin-bottom: 6px; }
+.h5-stage .hd .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.h5-stage .hd button { border: 1px solid var(--ct-border); background: transparent; color: var(--ct-foreground); border-radius: 999px; font: inherit; padding: 6px 12px; min-height: 32px; cursor: pointer; }
+.ct-md .tw { overflow-x: auto; margin: 0 0 10px; }
+.ct-md table { border-collapse: collapse; font-size: 13px; }
+.ct-md th, .ct-md td { border-bottom: 1px solid var(--ct-border); padding: 5px 10px 5px 0; text-align: left; vertical-align: top; }
+.ct-md th { font-weight: 600; color: var(--ct-foreground); }
+.ct-md > :last-child { margin-bottom: 0; }
+.ct-shot { margin: 0 4px; max-width: min(100%, 24rem); }
+.ct-shot-thumb { display: block; border: 1px solid var(--ct-border); border-radius: 12px; background: var(--ct-muted); overflow: hidden; }
+.ct-shot-thumb img { display: block; width: 100%; height: auto; }
+.ct-note { font-size: 12px; color: var(--ct-muted-foreground); padding: 0 4px; }
+.ct-card { border: 1px solid var(--ct-border); border-radius: 14px; background: var(--ct-card); padding: 12px 14px; font-size: 14px; display: flex; flex-direction: column; gap: 8px; }
+.ct-card .k { font-size: 12px; color: var(--ct-muted-foreground); }
+.ct-card .t { font-weight: 600; }
+.ct-card pre { margin: 0; font: 12px/1.5 var(--ct-font-mono); background: var(--ct-accent); border-radius: 8px; padding: 8px 10px; overflow: auto; max-height: 180px; white-space: pre-wrap; }
+.ct-card .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.ct-card .btns button { height: 34px; padding: 0 14px; border-radius: 999px; font-size: 14px; font-weight: 500; background: var(--ct-foreground); color: var(--ct-background); }
+.ct-card .btns button.deny { background: none; color: var(--ct-foreground); box-shadow: inset 0 0 0 1px var(--ct-input); }
+.ct-card .btns button:disabled { opacity: 0.5; }
+.ct-card.closed { opacity: 0.7; }
+
+.ct-dock { flex: none; padding: 0 var(--ct-gutter) calc(12px + env(safe-area-inset-bottom)); }
+.ct-shell { max-width: var(--ct-chat-max); margin: 0 auto; }
+.ct-composer { border-radius: 16px; background: var(--ct-composer-surface); box-shadow: var(--ct-shadow-composer), inset 0 0 0 1px var(--ct-composer-outline); }
+.ct-editor { display: block; width: 100%; min-height: 46px; max-height: 160px; resize: none; border: 0; outline: 0; background: none; font: 16px/1.5 var(--ct-font-sans); padding: 12px 16px 4px; color: var(--ct-foreground); }
+.ct-editor::placeholder { color: var(--ct-muted-foreground); }
+.ct-controls { display: flex; align-items: center; gap: 2px; padding: 4px 8px 8px; min-width: 0; }
+.ct-controls .right { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
+.ct-ctl { position: relative; height: 32px; min-width: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 8px; border-radius: var(--ct-control-radius); font-size: 14px; font-weight: 500; color: color-mix(in srgb, var(--ct-foreground) 80%, transparent); white-space: nowrap; }
+.ct-ctl.model { color: var(--ct-muted-foreground); font-weight: 400; }
+.ct-ctl.call .x { display: none; }
+.in-call .ct-ctl.call { background: var(--ct-foreground); color: var(--ct-background); border-radius: 999px; }
+.in-call .ct-ctl.call .w { display: none; }
+.in-call .ct-ctl.call .x { display: block; }
+.ct-ctl.call[aria-busy='true'] { opacity: 0.6; }
+.ct-ctl.call:disabled { opacity: 0.35; cursor: default; }
+.ct-ctl.hold { display: none; border: 1px solid color-mix(in srgb, var(--ct-foreground) 25%, transparent); border-radius: 999px; padding: 0 12px; }
+.in-call .ct-ctl.hold { display: inline-flex; }
+.ct-ctl.hold[aria-pressed='true'] { background: #b45309; border-color: #b45309; color: #fff; }
+.ct-banner { display: none; margin: 0 0 8px; padding: 8px 12px; border-radius: 10px; font-size: 14px; line-height: 1.35; background: #b45309; color: #fff; }
+.ct-banner.on { display: block; }
+.ct-banner.pause { background: #1d4ed8; }
+.ct-send { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--ct-foreground) 12%, transparent); color: var(--ct-muted-foreground); }
+.ct-send.ready { background: var(--ct-foreground); color: var(--ct-background); }
+
+/* The call: one orb over the conversation, one quiet line under it. Nothing else. */
+.in-call .ct-column { padding-bottom: 150px; }
+.in-call .ct-scroller { -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 210px), rgb(0 0 0 / 20%) calc(100% - 84px), transparent calc(100% - 34px)); mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 210px), rgb(0 0 0 / 20%) calc(100% - 84px), transparent calc(100% - 34px)); }
+.vo { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: 216px; pointer-events: none; }
+.vo canvas { position: absolute; left: 50%; bottom: 20px; width: 196px; height: 196px; margin-left: -98px; }
+.vo-status { position: absolute; left: 0; right: 0; bottom: 8px; height: 24px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; font-size: 14px; color: var(--ct-secondary-label); opacity: 0; transition: opacity 240ms; }
+.vo-status.show { opacity: 1; }
+.vo-status span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vo-status .mark { display: none; }
+/* Under the orb: the working session's tool calls (drawTools). The orb rises by the height of the rows. */
+.vo { height: calc(216px + var(--work-h, 0px)); transition: height 200ms; }
+.vo canvas { bottom: calc(20px + var(--work-h, 0px)); transition: bottom 200ms; }
+.vo-work { position: absolute; left: 50%; bottom: 34px; width: min(440px, calc(100% - 32px)); transform: translateX(-50%); display: flex; flex-direction: column; }
+.in-call .ct-column { padding-bottom: calc(150px + var(--work-h, 0px)); }
+.ct-app:not(.in-call) .vo-work { display: none; }
+.vo-status.has-mark .mark { display: grid; }
+.dbg { display: none; position: absolute; left: 8px; top: 4px; right: 8px; font: 11px/1.4 var(--ct-font-mono); color: var(--ct-muted-foreground); pointer-events: none; white-space: pre-wrap; }
+.show-dbg .dbg { display: block; }
+/* The call's numbers (2026-11-29): where the old ?t=1 numbers were (top left of the call's stage, small mono, muted), but in
+   the flow, so they push the conversation down and never cover his live words, the orb or the call button. Tap: one line / all. */
+/* Design rule: the numbers panel and the loading steps sit over
+   the top of the stage with no background and no border, BEHIND the conversation (the text scrolls over them), and take no
+   room: they push nothing down and cover nothing. Taps go to the conversation, so the panel no longer folds on a tap. */
+.tele { display: none; position: absolute; z-index: 0; top: 0; left: 0; right: 0; padding: 4px 8px 6px; font: 11px/1.4 var(--ct-font-mono); color: var(--ct-muted-foreground); opacity: 0.75; pointer-events: none; background: transparent; }
+.ct-scroller { position: relative; z-index: 1; }
+.tele.on { display: grid; grid-template-columns: max-content 1fr; column-gap: 10px; }
+.tele .k { opacity: 0.7; }
+.tele .v { overflow-wrap: anywhere; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+/* Loading (design rule): until the line is really ready, no orb and no text. The top of the stage shows, in the
+   numbers panel's terminal style, the line's own preparation steps as they really happen (from the line: the readiness
+   message); a step that fails says so. Ready: the loading gives way to the conversation and, in a call, the orb. */
+.ld { display: none; position: absolute; z-index: 0; top: 0; left: 0; right: 0; padding: 6px 10px 8px; font: 12px/1.6 var(--ct-font-mono); color: var(--ct-muted-foreground); background: transparent; pointer-events: none; }
+.not-ready .ld { display: block; }
+.not-ready .ct-scroller, .not-ready .vo, .not-ready .tele, .not-ready .h5-stage { display: none !important; }
+.ld .r { display: grid; grid-template-columns: 1.4em minmax(0, 13em) 1fr; column-gap: 6px; }
+.ld .r .g { text-align: center; }
+.ld .r.done .g { color: #16a34a; }
+.ld .r.working, .ld .r.working .g { color: var(--ct-foreground); }
+.ld .r.failed, .ld .r.failed .g { color: var(--ct-danger); }
+.ld .r .n { overflow-wrap: anywhere; }
+/* The working session's tool calls under the orb: an icon for the kind of tool and the command
+   itself, one line each, newest first, older ones fainter, each fading away TOOL_FADE_S after it came. */
+.vo-work .tl { display: flex; align-items: center; gap: 6px; height: 22px; font: 12px/22px var(--ct-font-mono); color: var(--ct-secondary-label); transition: opacity 900ms; }
+.vo-work .tl .ic { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--ct-icon-muted); }
+.vo-work .tl .ic svg { width: 14px; height: 14px; }
+.vo-work .tl .c { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+	.ct-topbar, .ct-column, .ct-dock { --ct-gutter: 0.75rem; }
+	.ct-bubble { max-width: 88%; }
+	.ct-ctl.model { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+	.ct-shine { color: var(--ct-secondary-label); background: none; }
+}
+.ct-partial .ct-bubble { font-style: italic; outline: 1.5px dashed rgba(0,0,0,.3); }
+</style>
+</head>
+<body>
+<div class="ct-app not-ready" id="app">
+	<header class="ct-topbar"><div class="ct-crumbs"><span class="agent"><span class="ct-avatar" id="labelMark">V</span><span id="label">Voice line</span></span><span class="sep">/</span><span class="title" id="title"></span></div></header>
+	<div class="ct-stage">
+		<div class="ld" id="loading" role="status" aria-live="polite" aria-label="Getting ready"></div>
+		<div class="tele" id="tele" role="status" aria-label="Call numbers"></div>
+		<div class="h5-stage" id="stage"><div class="hd"><span class="t" id="stageTitle"></span><button id="stageClose" type="button">Close</button></div><div class="ct-md" id="stageBody"></div></div>
+		<div class="ct-scroller" id="scroller"><div class="ct-column" id="column" aria-live="polite"></div></div>
+		<div class="vo" aria-hidden="true"><canvas id="orb"></canvas><div class="vo-work" id="work"></div><div class="vo-status" id="status"><span class="mark" id="statusMark"></span><span class="t ct-shine" id="statusText"></span></div></div>
+		<div class="dbg" id="dbg"></div>
+	</div>
+	<div class="ct-dock"><div class="ct-shell"><div class="ct-banner" id="banner" role="status" aria-live="assertive"></div><div class="ct-composer">
+		<textarea class="ct-editor" id="editor" rows="1" placeholder="Type to the orchestrator" autocomplete="off"></textarea>
+		<div class="ct-controls">
+			<span class="ct-ctl model" id="model"></span>
+			<div class="right">
+				<button class="ct-ctl hold" id="mute" type="button" aria-pressed="false">Mute</button>
+				<button class="ct-ctl hold" id="pause" type="button" aria-pressed="false" style="display:none">Pause</button>
+				<button class="ct-ctl call" id="call" type="button" aria-label="Start voice call" aria-pressed="false">
+					<svg class="w" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></svg>
+					<svg class="x" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+				</button>
+				<button class="ct-send" id="send" type="button" aria-label="Send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+			</div>
+		</div>
+	</div></div></div>
+</div>
+<audio id="voice" playsinline></audio>
+<script src="capture.js"></script>
+<script>
+(function () {
+'use strict';
+var Q = new URLSearchParams(location.search), KEY = Q.get('k') || '';
+var WANT_MODE = Q.get('mode') || 'default';
+/* The call's sound goes over WebRTC to the line's leg (rtc.path), through our own relay when nothing more direct works:
+   Safari keeps a WebRTC microphone and voice going with the page behind another app, which the socket call could not.
+   The chat (rows, work, stage) still comes on this page's own socket; during a call the leg also forwards it over the
+   call's data channel, so the screen stays right while the socket is down. The public page (under rtc.path; a page request
+   under line.path is sent there) always calls over WebRTC; only the line's own port (under /) calls on the socket
+   (voiceLineRtcLeg). */
+var RTC_BASE = location.pathname.replace(/\/+$/, ''), RTC_ROUTE = !!RTC_BASE && RTC_BASE === VOICE_LINE_PATHS.rtc;
+var RTC_LEG = voiceLineRtcLeg(location.pathname, location.search), RTC = RTC_LEG !== null;
+var $ = function (id) { return document.getElementById(id); };
+var app = $('app'), column = $('column'), scroller = $('scroller');
+var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (Q.get('t') === '1' || Q.get('debug') === '1') app.classList.add('show-dbg');
+function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+/* ---------- markdown, small and safe: everything is escaped first; only these shapes become tags ---------- */
+function inline(s) {
+	s = esc(s);
+	s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+	s = s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
+	s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, '<img src="$2" alt="$1" loading="lazy" referrerpolicy="no-referrer">');
+	s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+	s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:])/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+	return s;
+}
+function md(text) {
+	var lines = String(text || '').replace(/\r/g, '').split('\n'), out = [], i = 0, para = [];
+	function flush() { if (para.length) { out.push('<p>' + inline(para.join(' ')) + '</p>'); para = []; } }
+	while (i < lines.length) {
+		var ln = lines[i];
+		if (/^\s*```/.test(ln)) { flush(); var code = []; i++; while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]); i++; out.push('<pre><code>' + esc(code.join('\n')) + '</code></pre>'); continue; }
+		var h = /^(#{1,4})\s+(.*)$/.exec(ln);
+		if (h) { flush(); out.push('<h3>' + inline(h[2]) + '</h3>'); i++; continue; }
+		if (/^\s*\|.*\|\s*$/.test(ln) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+			flush();
+			var cells = function (r) { return r.trim().replace(/^\||\|$/g, '').split('|').map(function (c) { return c.trim(); }); };
+			var t = '<div class="tw"><table><thead><tr>' + cells(ln).map(function (c) { return '<th>' + inline(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
+			i += 2;
+			while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { t += '<tr>' + cells(lines[i]).map(function (c) { return '<td>' + inline(c) + '</td>'; }).join('') + '</tr>'; i++; }
+			out.push(t + '</tbody></table></div>'); continue;
+		}
+		var ul = /^\s*[-*]\s+(.*)$/.exec(ln), ol = /^\s*\d+[.)]\s+(.*)$/.exec(ln);
+		if (ul || ol) {
+			flush(); var tag = ul ? 'ul' : 'ol', re = ul ? /^\s*[-*]\s+(.*)$/ : /^\s*\d+[.)]\s+(.*)$/, items = [];
+			while (i < lines.length) { var m = re.exec(lines[i]); if (m) { items.push(m[1]); i++; } else if (/^\s{2,}\S/.test(lines[i]) && items.length) { items[items.length - 1] += ' ' + lines[i].trim(); i++; } else break; }
+			out.push('<' + tag + '>' + items.map(function (x) { return '<li>' + inline(x) + '</li>'; }).join('') + '</' + tag + '>'); continue;
+		}
+		if (!ln.trim()) { flush(); i++; continue; }
+		para.push(ln.trim()); i++;
+	}
+	flush();
+	return out.join('');
+}
+
+/* ---------- the chat: rows, each drawn once and updated in place ---------- */
+var rowEls = new Map(), follow = true;
+scroller.addEventListener('scroll', function () { follow = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120; });
+function toBottom() { if (follow) scroller.scrollTop = scroller.scrollHeight; }
+function markEl(connector) {
+	var m = el('span', 'mark');
+	if (connector && connector.logo) { var img = new Image(); img.alt = ''; img.referrerPolicy = 'no-referrer'; img.onerror = function () { m.classList.remove('logo'); m.textContent = initials(connector.name); }; img.src = connector.logo; m.classList.add('logo'); m.appendChild(img); if (connector.hex) m.style.background = '#fff'; }
+	else if (connector && connector.kind === 'platform') m.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>';
+	else m.textContent = initials(connector && connector.name);
+	return m;
+}
+function initials(name) { var w = String(name || '').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/); return ((w[0] || '?')[0] + (w[1] ? w[1][0] : '')).toUpperCase(); }
+var WORDS = { once: 'Allow once', conversation: 'Allow for this conversation', session: 'Allow in this session', deny: 'Deny' };
+function drawCard(d, c) {
+	d.replaceChildren(); d.classList.toggle('closed', !c.open);
+	var kind = c.kind === 'question' ? 'Question' : c.kind === 'plan' ? 'Plan' : 'Approval';
+	d.append(el('div', 'k', kind + (c.open ? ' waiting on you' : ' answered')), el('div', 't', c.title || ''));
+	if (c.summary && c.summary !== c.title) d.append(el('div', 'k', c.summary));
+	if (c.arguments != null) d.append(el('pre', '', JSON.stringify(c.arguments, null, 2).slice(0, 2000)));
+	if (c.markdown) { var mdv = el('div', 'ct-md'); mdv.innerHTML = md(String(c.markdown).slice(0, 6000)); d.append(mdv); }
+	var btns = el('div', 'btns');
+	function tap(extra) { return function () { if (!send(Object.assign({ type: 'card_answer', id: c.id }, extra))) return; btns.querySelectorAll('button').forEach(function (b) { b.disabled = true; }); }; }
+	if (c.open && c.kind === 'approval') {
+		var opts = (c.options || ['once', 'deny']).filter(function (o) { return WORDS[o]; });
+		if (opts.indexOf('deny') < 0) opts.push('deny');
+		opts.forEach(function (o) { var b = el('button', o === 'deny' ? 'deny' : '', WORDS[o]); b.onclick = tap({ answer: o }); btns.append(b); });
+	} else if (c.open && c.kind === 'question') {
+		(c.questions || []).forEach(function (q) {
+			if (c.questions.length > 1) btns.append(el('div', 'k', q.question || ''));
+			(q.options || []).forEach(function (o) { var b = el('button', '', o.label); var a = {}; a[q.id] = o.label; b.onclick = tap({ answers: a }); btns.append(b); });
+		});
+		var skip = el('button', 'deny', 'Skip'); skip.onclick = tap({ answer: 'cancel' }); btns.append(skip);
+	} else if (c.open && c.kind === 'plan') {
+		var go = el('button', '', 'Implement'); go.onclick = tap({ choice: 'implement' });
+		var no = el('button', 'deny', 'Set aside'); no.onclick = tap({ choice: 'cancel' }); btns.append(go, no);
+	}
+	if (btns.childNodes.length) d.append(btns);
+	var r = c.resolution;
+	if (!c.open && r) d.append(el('div', 'k', 'Answered' + (c.by ? ' by ' + c.by : '') + ': ' + (r.answer || r.decision || (r.answers ? Object.values(r.answers).join(', ') : r.kind || ''))));
+}
+/* ---------- my sentences ahead of the voice, and the reading highlight ---------- */
+var SAID_MARK = { cut: 'cut off', unsaid: 'not said' };
+var reading = new Map(), SPC0 = 0.065, spcS = 0, spcC = 0;   /* pid -> how much of it has gone out; seconds per character learned */
+function drawSaid(e, r) {
+	var said = r.said || 'said', key = said + '|' + r.text;
+	if (e.dataset.key === key) return;
+	var was = e.dataset.said; e.dataset.key = key; e.dataset.said = said; if (r.pid != null) e.dataset.pid = r.pid;
+	var md0 = e.firstChild;
+	e.classList.toggle('rd', said === 'ahead' || said === 'playing');
+	e.classList.toggle('gone', said === 'cut' || said === 'unsaid');
+	if (said === 'ahead' || said === 'playing') {
+		if (was === 'ahead' || was === 'playing') return;        /* (already drawn word by word: its progress is kept) */
+		var html = '', n = 0;
+		String(r.text).split(/(\s+)/).forEach(function (w) { if (!w) return; if (/^\s+$/.test(w)) { html += w; n += w.length; return; }
+			html += '<span class="w" data-at="' + n + '">' + esc(w) + '</span>'; n += w.length; });
+		md0.innerHTML = '<p>' + html + '</p>'; e._chars = n; e._f = 0;
+	} else if (said === 'said') { md0.innerHTML = md(r.text); }
+	else { md0.innerHTML = '<p>' + esc(r.text) + '<span class="rd-mark">' + SAID_MARK[said] + '</span></p>'; }
+}
+function onReading(j) {
+	var r = reading.get(j.pid) || {};
+	r.played = +j.played_s || 0; r.known = +j.known_s || 0; r.last = !!j.last; r.at = performance.now();
+	reading.set(j.pid, r);
+	if (r.last && r.played >= r.known - 0.001 && !r.learned) {         /* (a sentence gone out whole: its seconds per character) */
+		r.learned = true; var e = rowEls.get('j:p' + j.pid);
+		if (e && e._chars > 0 && r.known > 0) { spcS += r.known; spcC += e._chars; }
+		if (reading.size > 64) reading.delete(reading.keys().next().value);
+	}
+}
+function socketReading() {
+	/* the socket call: the page plays the chunks itself; what has gone out is what its own audio clock has passed */
+	if (!call.ctx || call.rtc) return;
+	var now = call.ctx.currentTime;
+	for (var pid in call.streams) { var st = call.streams[pid]; if (!st.sched) continue;
+		var played = 0, known = 0; st.sched.forEach(function (x) { known += x[1]; played += Math.max(0, Math.min(x[1], now - x[0])); });
+		onReading({ pid: +pid, played_s: played, known_s: known, last: st.ended }); }
+}
+function drawReading() {
+	socketReading();
+	var now = performance.now(), spc = spcC > 0 ? spcS / spcC : SPC0;
+	column.querySelectorAll('.ct-asst.rd').forEach(function (e) {
+		var r = reading.get(+e.dataset.pid);
+		if (!r || !e._chars) return;
+		/* the share of the sentence's sound that has gone out; while it is still being made its length is not known yet, so
+		   it is taken as at least its characters at this call's measured seconds per character. Between two messages the
+		   sweep runs on for at most 0.15 s, never past what was made. Never backwards. */
+		var est = r.last ? r.known : Math.max(r.known, e._chars * spc);
+		var played = Math.min(r.known, r.played + Math.min(0.15, (now - r.at) / 1000));
+		var f = est > 0 ? Math.min(1, played / est) : 0;
+		if (f <= (e._f || 0)) return;
+		e._f = f;
+		var upto = f * e._chars;
+		e.querySelectorAll('.w').forEach(function (w) { if (+w.dataset.at < upto) w.classList.add('on'); });
+	});
+}
+function drawRow(r, live) {
+	var e = rowEls.get(r.id), fresh = !e;
+	if (r.kind === 'skip') return;
+	if (r.kind === 'user') {
+		if (fresh) { e = el('div', (live ? 'ct-row ' : '') + 'ct-u-wrap'); e.appendChild(el('div', 'ct-bubble')); }
+		e.firstChild.textContent = r.text;
+	} else if (r.kind === 'text') {
+		if (!String(r.text || '').trim() && fresh) return;
+		if (fresh) { e = el('div', (live ? 'ct-row ' : '') + 'ct-asst'); e.appendChild(el('div', 'ct-md')); }
+		drawSaid(e, r);
+		if (live && !firstAnswerText && String(r.text || '').trim()) { firstAnswerText = performance.now(); }
+	} else if (r.kind === 'tool') {
+		if (fresh) { e = el('div', (live ? 'ct-row ' : '') + 'ct-wl-row'); var ic = el('span', 'ct-wl-ic'); ic.appendChild(markEl(r.connector)); e.append(ic, el('span', 'ct-wl-label'), el('span', 'ct-wl-trail')); }
+		var running = r.status === 'running';
+		e.children[1].textContent = r.title || 'Working';
+		e.children[1].classList.toggle('ct-shine', running && !reduce);
+		var bad = /fail|error|denied|refused/i.test(r.status || '');
+		e.classList.toggle('failed', bad);
+		e.children[2].textContent = running ? '' : bad ? r.status : '';
+	} else if (r.kind === 'image') {
+		if (fresh) { e = el('figure', (live ? 'ct-row ' : '') + 'ct-shot'); var th = el('span', 'ct-shot-thumb'), img = new Image(); img.alt = r.alt || 'Image from the agent'; img.loading = 'lazy'; if (r.w && r.h) { img.width = r.w; img.height = r.h; }
+			img.onload = toBottom; img.src = r.src + '&k=' + encodeURIComponent(KEY); th.appendChild(img); e.appendChild(th); }
+	} else if (r.kind === 'card') {
+		if (fresh) e = el('div', (live ? 'ct-row ' : '') + 'ct-card');
+		drawCard(e, r.card);
+	} else if (r.kind === 'note') {
+		if (fresh) e = el('div', (live ? 'ct-row ' : '') + 'ct-note');
+		e.textContent = r.text;
+	} else return;
+	if (fresh) { rowEls.set(r.id, e); column.appendChild(e); }
+	toBottom();
+}
+function localNote(text, id) { drawRow({ id: id || 'local-' + Math.random().toString(36).slice(2), kind: 'note', text: text }, true); }
+
+/* ---------- the socket: the chat is live whether or not a call is on ---------- */
+var ws = null, wsTry = 0, hello = null, firstAnswerText = 0;
+/* The top line: the product label (line.label) and the connected working session's own name (or the line's fallback),
+   from the line at page load (hello) and at call start (title). */
+function showName(label, name) {
+	if (label) { $('label').textContent = label; $('labelMark').textContent = label.trim().charAt(0).toUpperCase(); }
+	if (name != null) $('title').textContent = name;
+	document.title = [$('label').textContent, $('title').textContent].filter(Boolean).join(' · ');
+}
+var base = Q.get('linebase') || (RTC_ROUTE ? VOICE_LINE_PATHS.line + '/' : (RTC_BASE ? RTC_BASE + '/' : '/')), LINE_HOST = Q.get('linehost') || location.host;
+function send(obj) {
+	if (obj.type === 'text') {
+		if (!call.on) { localNote('Start your call to send a message.', 'local-text'); return false; }
+		if (call.rtc) {
+			if (call.id && dcSend(Object.assign({}, obj, { call: call.id, generation: call.generation }))) return true;
+			localNote('Your call is not connected yet. Try again when it reconnects.', 'local-text'); return false;
+		}
+	}
+	if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
+	if (obj.type === 'stage_close' && dcSend(obj)) return true;
+	localNote('Not connected. Reconnecting…', 'local-conn'); return false;
+}
+/* What happened to this page, in its own words, for the server's log: hidden / shown, frozen, the audio context's state, the
+   microphone track muted or ended, the socket closing. Kept while the socket is down and sent when it is back, so a call that
+   dropped says WHY (2026-11-16: three calls ended "the page disconnected" with nothing recorded about the page). */
+var lifeLog = [], pageT0 = Date.now();
+function life(text) {
+	try { console.log('[life] ' + text); } catch (e) {}
+	var line = '[life +' + ((Date.now() - pageT0) / 1000).toFixed(1) + ' s] ' + text;
+	if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'client', text: line })); else { lifeLog.push(line); if (lifeLog.length > 200) lifeLog.shift(); }   /* (200: a failed call's rtcdiag lines fit while the socket is down) */
+}
+function flushLife() { while (lifeLog.length && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'client', text: lifeLog.shift() })); }
+/* THE CALL SURVIVES ITS SOCKET. When the socket closes during a call (the screen locked, another app or tab came to the
+   front, the network changed) the call is NOT torn down: the microphone, the audio context and the call's state stay, the
+   socket is reopened at once and the page REJOINS the same call (the server keeps it for two minutes and goes on from the
+   sentence it was cut at). Only if the server no longer has the call does the page start a new one, on the same conversation. */
+var wsTimer = null;
+function connect() {
+	clearTimeout(wsTimer);
+	if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+	var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+	ws = new WebSocket(proto + '//' + LINE_HOST + base + 'ws?k=' + encodeURIComponent(KEY)); ws.binaryType = 'arraybuffer';
+	ws.onopen = function () {
+		wsTry = 0; wsState = 'open'; drawReady(); var n = rowEls.get('local-conn'); if (n) { n.remove(); rowEls.delete('local-conn'); }
+		flushLife();
+		if (call.on && call.startMsg && !call.rtc) { life('socket open again: rejoining call ' + (call.id || '?')); ws.send(JSON.stringify(Object.assign({}, call.startMsg, { type: 'call_resume', call: call.id, ctx_rate: call.ctx ? call.ctx.sampleRate : call.startMsg.ctx_rate }))); }
+	};
+	ws.onmessage = function (e) { if (typeof e.data === 'string') onMessage(JSON.parse(e.data)); else onAudio(e.data); };
+	ws.onclose = function (e) {
+		rtcDiagWsClose = { code: e.code, t: performance.now() }; wsState = 'closed'; drawReady();
+		life('socket closed (code ' + e.code + (e.wasClean ? ', clean' : ', not clean') + ', page ' + document.visibilityState + ')');
+		if (e.code === 4403) { if (call.on) endCall(true); localNote('This link is missing its key.', 'local-conn'); return; }
+		if (call.on && !call.rtc) { stopSources(false); localNote('Connection lost. Rejoining the call…', 'local-conn'); }
+		wsTry++; wsTimer = setTimeout(connect, call.on ? Math.min(3000, 250 * wsTry) : Math.min(8000, 400 * wsTry));
+	};
+}
+function drawStage(j) {
+	var st = $('stage');
+	if (!j || !j.id) { st.classList.remove('on'); return; }
+	$('stageTitle').textContent = j.title || ''; $('stageBody').innerHTML = md(String(j.md || '').slice(0, 20000)); st.classList.add('on'); st.scrollTop = 0;
+}
+$('stageClose').addEventListener('click', function () { $('stage').classList.remove('on'); send({ type: 'stage_close' }); });
+window.addEventListener('online', function () { life('network online'); connect(); });
+
+/* ---------- J: the screen is a pure view of the line's state. One message carries all of it: the last lines as they are (what he
+   said, what I said as it was played, what I read, what I gave the agent, the agent's word), the items still open, the reads in
+   flight. Nothing is kept here beyond drawing it: a row exists exactly as long as the view holds it. ---------- */
+var ITEM_STATUS = { posted: 'Awaiting acceptance', accepted: 'Accepted', working: 'Working', 'needs-you': 'Needs you',
+	done: 'Completed', failed: 'Failed', cancelled: 'Withdrawn' };
+/* Round 4: his words while he speaks. One dimmed bubble, updated with each partial reading; removed when the view brings a
+   newer row of his (the final reading). */
+var partialEl = null, partialBase = null, lastHeId = null;
+/* Round 6: timings the page check reads (in memory only): partials, the final reading, the line's turn end, his mic onsets. */
+window.voiceLineMetrics = [];
+function metric(k, extra) { window.voiceLineMetrics.push(Object.assign({ k: k, t: performance.now() }, extra || {})); }
+function showPartial(text) {
+	if (!text) return;
+	metric('partial', { words: text.split(/\s+/).length });
+	if (!partialEl) { partialBase = lastHeId; partialEl = el('div', 'ct-u-wrap ct-partial'); partialEl.appendChild(el('div', 'ct-bubble')); column.appendChild(partialEl); }
+	partialEl.firstChild.textContent = text + ' …';
+	toBottom();
+}
+function dropPartial() { if (partialEl) { partialEl.remove(); partialEl = null; } }
+function drawView(v) {
+	var seen = new Set();
+	(v.rows || []).forEach(function (r, i) {
+		var id = 'j:' + (r.id == null ? (v.base || 0) + i : r.id);
+		seen.add(id);
+		if (r.who === 'he') {
+			if (!rowEls.has(id) && partialEl && lastHeId === partialBase) {
+				/* round 6: his final reading takes the live bubble's place: same spot, no new row */
+				rowEls.set(id, partialEl); partialEl.classList.remove('ct-partial'); partialEl = null; metric('final');
+			}
+			drawRow({ id: id, kind: 'user', text: r.text + (r.unsure ? '  · unsure' : '') }, true); lastHeId = id;
+		}
+		else if (r.who === 'me') drawRow({ id: id, kind: 'text', text: r.text, said: r.said, pid: /^p\d+$/.test(String(r.id)) ? +String(r.id).slice(1) : null }, true);
+		else if (r.who === 'read') drawRow({ id: id, kind: 'tool', title: 'Check', status: r.ok ? 'done' : 'failed' }, true);
+		else if (r.who === 'give') drawRow({ id: id, kind: 'tool', title: 'Request recorded (not an acceptance)', status: 'done' }, true);
+		else if (r.who === 'agent') drawRow({ id: id, kind: 'note', text: (ITEM_STATUS[r.state] || 'Updated') + (r.text ? ': ' + r.text : '') }, true);
+		else drawRow({ id: id, kind: 'note', text: r.text }, true);
+	});
+	rowEls.forEach(function (e, id) { if (id.startsWith('j:') && !seen.has(id)) { e.remove(); rowEls.delete(id); } });
+	if (partialEl && lastHeId !== partialBase) dropPartial();
+	else if (partialEl) column.appendChild(partialEl);
+	chatState.working = !!v.thinking;
+	chatState.activity = null;
+	chatState.connector = null;
+}
+
+/* ---------- readiness: the loading at the top until the line is really ready (the line's own steps, never a fake bar) ---------- */
+var srvReady = null, wsState = 'connecting', SPIN = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏', spinAt = 0;
+var LD_WORD = { waiting: 'waiting', working: 'loading', done: 'ready', failed: 'failed', away: 'away' };
+var LD_GLYPH = { waiting: '·', done: '✓', failed: '✗', away: '–' };
+function isReady() {
+	if (wsState !== 'open' && !call.rtc) return false;
+	if (!srvReady || !srvReady.ready) return false;
+	if (call.on || call.starting) return !!call.id && srvReady.call === call.id;
+	return true;
+}
+function drawReady() {
+	var ready = isReady(), box = $('loading');
+	app.classList.toggle('not-ready', !ready);
+	callBtn.disabled = !call.on && !call.starting && !(srvReady && srvReady.steps && srvReady.steps[0] && srvReady.steps[0].state === 'done');
+	if (ready) { if (box.childNodes.length) box.replaceChildren(); return; }
+	var steps = [];
+	if (wsState !== 'open' && !call.rtc) steps.push({ label: 'the line', state: wsState === 'closed' ? 'failed' : 'working', note: wsState === 'closed' ? 'not reachable; trying again' : '' });
+	(srvReady && srvReady.steps || []).forEach(function (x) { steps.push(x); });
+	if ((call.on || call.starting) && !(srvReady && srvReady.call)) steps.push({ label: 'call', state: 'working', note: '' });   /* (pressed; the line has no call yet) */
+	var spin = SPIN.charAt(Math.floor(performance.now() / 100) % SPIN.length);
+	box.replaceChildren();
+	steps.forEach(function (x) {
+		var r = el('div', 'r ' + x.state);
+		r.append(el('span', 'g', x.state === 'working' ? (reduce ? '…' : spin) : LD_GLYPH[x.state] || ''), el('span', 'l', x.label),
+			el('span', 'n', (LD_WORD[x.state] || x.state) + (x.note ? ': ' + x.note : '')));
+		box.appendChild(r);
+	});
+}
+setInterval(drawReady, 100);        /* (level: the call's own state changes it too, without a message) */
+
+/* ---------- the working session's tool calls under the orb: icon + command, newest first ---------- */
+var TOOL_SHOWN = 4, TOOL_FADE_S = 20, TOOL_RANK = [1, 0.6, 0.35, 0.18];
+var TOOL_ICON = {
+	shell: '<path d="M5 7l5 5-5 5M12 18h7"/>',
+	read: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+	edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
+	search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
+	web: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.7 2.6 2.7 13.4 0 16M12 4c-2.7 2.6-2.7 13.4 0 16"/>',
+	agent: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v3a4 4 0 0 0 4 4h5.5"/>',
+	other: '<rect x="6" y="6" width="12" height="12" rx="2"/>'
+};
+var toolSeen = new Map(), toolRows = [];
+function onTools(rows) {
+	var now = performance.now();
+	toolRows = (rows || []).slice();
+	toolRows.forEach(function (r) { if (!toolSeen.has(r.id)) toolSeen.set(r.id, now - (+r.age_s || 0) * 1000); });
+	drawTools();
+}
+function drawTools() {
+	var box = $('work'), now = performance.now();
+	var live = toolRows.filter(function (r) { return now - (toolSeen.get(r.id) || now) < TOOL_FADE_S * 1000; }).slice(-TOOL_SHOWN).reverse();
+	box.replaceChildren();
+	live.forEach(function (r, i) {
+		var e = el('div', 'tl'), ic = el('span', 'ic');
+		ic.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (TOOL_ICON[r.kind] || TOOL_ICON.other) + '</svg>';
+		e.dataset.kind = r.kind;
+		e.append(ic, el('span', 'c', r.text));
+		var left = TOOL_FADE_S * 1000 - (now - (toolSeen.get(r.id) || now));
+		e.style.opacity = left < 1000 ? 0 : TOOL_RANK[i];
+		box.appendChild(e);
+	});
+	document.documentElement.style.setProperty('--work-h', (call.on ? live.length * 22 : 0) + 'px');
+}
+setInterval(function () { if (toolRows.length) drawTools(); }, 1000);
+
+var chatState = { working: false, activity: null, connector: null, queued: 0, card: false };
+function onMessage(j) {
+	if (j.type === 'title') { showName(null, j.title); return; }
+	if (j.type === 'hello') {
+		hello = j; showName(j.chat.label, j.chat.title);
+		rowEls.forEach(function (e) { e.remove(); }); rowEls.clear();
+		(j.rows || []).forEach(function (r) { drawRow(r, false); });
+		if (j.chat.error) localNote('The platform chat is not open: ' + j.chat.error);
+		chatState = j.state || chatState; follow = true; toBottom();
+		drawStage(j.stage); if (j.view) drawView(j.view);
+		if (j.readiness) { srvReady = j.readiness; drawReady(); }
+		if (j.tools) onTools(j.tools.rows);
+	} else if (j.type === 'ready') { srvReady = j; drawReady();
+	} else if (j.type === 'tools') { onTools(j.rows);
+	} else if (j.type === 'view') { drawView(j);
+	} else if (j.type === 'stage') { drawStage(j);
+	} else if (j.type === 'rows') { (j.rows || []).forEach(function (r) { drawRow(r, true); }); }
+	else if (j.type === 'state') { chatState = j; }
+	else if (j.type === 'call') {
+		if (call.rtc) { if (j.state === 'refused' || j.state === 'off' || j.state === 'gone') { if (j.why) localNote(j.why); endCall(true); } else if (j.state === 'on' && j.call) { call.id = j.call; call.generation = j.generation; } else if (j.state === 'paused' || j.state === 'resumed') holdState(j); return; }
+		if (j.state === 'refused') { localNote(j.why); endCall(true); }
+		else if (j.state === 'gone') { life('the server no longer has that call: starting a new one on the same conversation'); call.id = null; if (call.on && call.startMsg) send(call.startMsg); }
+		else if (j.state === 'on') { call.mode = j.mode || 'default'; if (j.call) call.id = j.call; if (j.resumed) { call.rejoins = (call.rejoins || 0) + 1; life('rejoined call ' + j.call); } if (j.note && WANT_MODE === 'best') localNote('This call runs in the default mode: ' + j.note); dbg(); }
+	} else if (j.type === 'partial') { call.partial = j.text; showPartial(j.text); dbg(); }
+	else if (j.type === 'vad') { call.userSpeaking = !!j.speaking; if (j.speaking) call.interruptedUntil = 0; metric(j.speaking ? 'vad_on' : 'turn_end'); }
+	else if (j.type === 'volume') { call.vol = +j.gain || 1; if (call.outGain && call.ctx) call.outGain.gain.setValueAtTime(call.vol, call.ctx.currentTime); }
+	else if (j.type === 'cut') { cutPlayback(); call.duck = 1; call.interruptedUntil = performance.now() + 900; }
+	else if (j.type === 'pause_voice') { pauseVoice(); }
+	else if (j.type === 'working_sound') { workingSound(j); }
+	else if (j.type === 'resume_voice') { resumeVoice(); }
+	else if (j.type === 'duck' || j.type === 'unduck') { duckTo(j.type === 'duck' ? (+j.gain || 0.18) : 1, j.type === 'duck' ? 0.02 : 0.08); }
+	else if (j.type === 'say') { call.said[j.pid] = j; metric('say', { pid: j.pid, text: String(j.text || '').slice(0, 40) }); }
+	else if (j.type === 'piece_failed') { failPiece(j.pid); }
+	else if (j.type === 'notice' && j.text) { localNote(j.text, 'local-text'); }
+	else if (j.type === 'reading') { onReading(j); }
+	else if (j.type === 'didnt_catch') { /* the voice says it; nothing is drawn */ }
+	else if (j.type === 'latency') { dbgLat(j); }
+	else if (j.type === 'telemetry') { tele = j; drawTele(); }
+	else if (j.type === 'capture') { call.captureProblems = j.problems || []; dbg(); }
+}
+
+/* ---------- typing: the composer never goes away ---------- */
+var editor = $('editor'), sendBtn = $('send');
+function fit() { editor.style.height = 'auto'; editor.style.height = Math.min(160, editor.scrollHeight) + 'px'; sendBtn.classList.toggle('ready', !!editor.value.trim()); }
+editor.addEventListener('input', fit);
+function sendTyped() { var t = editor.value.trim(); if (!t) return; if (send({ type: 'text', text: t })) { editor.value = ''; fit(); follow = true; } }
+sendBtn.addEventListener('click', sendTyped);
+editor.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendTyped(); } });
+
+/* ---------- the call ---------- */
+var call = { on: false, starting: false, stream: null, ctx: null, cap: null, outNode: null, outGain: null, analyser: null, micLevel: 0, outLevel: 0,
+	userSpeaking: false, interruptedUntil: 0, queue: [], sources: [], streams: {}, failedPieces: new Set(), mode: 'default', partial: '', lastCutAt: 0, playLog: [], nextT: 0, said: {}, playing: 0, dropUntil: 0, captureProblems: [], frames: 0 };
+var audioEl = $('voice'), callBtn = $('call');
+callBtn.addEventListener('click', function () { if (call.starting) return; if (call.on) endCall(false); else (RTC ? startRtc() : startCall()).catch(function (e) { call.starting = false; callBtn.removeAttribute('aria-busy'); life('the call could not start: ' + (e && (e.message || e.name))); if (call.rtc) rtcTeardown(true); else teardown(); localNote(micError(e)); }); });
+function micError(e) {
+	var n = e && e.name;
+	if (n === 'NotAllowedError' || n === 'SecurityError') return 'The microphone is blocked for this page. Allow it in the browser’s site settings, then press Call again.';
+	if (n === 'NotFoundError') return 'No microphone was found on this device.';
+	return 'The call could not start: ' + (e && (e.message || e.name) || e);
+}
+async function startCall(rejoinId) {
+	if (!ws || ws.readyState !== 1) { localNote('Not connected yet. Try again in a moment.', 'local-conn'); return; }
+	call.starting = true; callBtn.setAttribute('aria-busy', 'true');
+	var stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+	call.stream = stream;
+	var track = stream.getAudioTracks()[0], st = (track.getSettings && track.getSettings()) || {};
+	// One audio context for mic and speaker, made AFTER the mic is granted (WebKit gives silence to one made before).
+	// It runs at the microphone's own rate when the browser reports one, so the browser does not have to convert the
+	// mic into a context running at another rate (the state the failed iPhone calls were in: a 44.1 kHz context).
+	// ?ctxrate=default keeps the browser's own choice; ?ctxrate=48000 forces one.
+	var want = Q.get('ctxrate'), opts = {};
+	if (want && want !== 'default') opts.sampleRate = +want;
+	else if (!want && st.sampleRate >= 8000 && st.sampleRate <= 96000) opts.sampleRate = st.sampleRate;
+	var AC = window.AudioContext || window.webkitAudioContext, ctx;
+	try { ctx = new AC(opts); } catch (e) { ctx = new AC(); }
+	call.ctx = ctx; await ctx.resume();
+	// The voice plays through an <audio> element fed by a MediaStream: WebKit's echo canceller only references media-element
+	// playback, so plain WebAudio output leaks back into the mic on iPhones (seen 2026-11-09).
+	var outMode;
+	try { var dest = ctx.createMediaStreamDestination(); audioEl.srcObject = dest.stream; audioEl.muted = false; await audioEl.play(); call.outNode = dest; outMode = 'audio-element'; }
+	catch (e) { call.outNode = ctx.destination; outMode = 'webaudio (' + (e && e.name) + ')'; }
+	call.outGain = ctx.createGain(); call.analyser = ctx.createAnalyser(); call.analyser.fftSize = 512;
+	call.outGain.connect(call.analyser); call.outGain.connect(call.outNode);
+	call.frames = 0;
+	call.cap = makeCapture(stream, ctx);
+	call.bcGain = ctx.createGain(); call.bcGain.gain.value = 0.7; call.bcGain.connect(call.outNode);
+	call.startMsg = { type: 'call_start', ua: navigator.userAgent, ctx_rate: ctx.sampleRate, out: outMode, mode: WANT_MODE, bc: Q.get('bc') || undefined, cue: Q.get('cue') || undefined,
+		talker: Q.get('talker') || undefined,
+		track: { label: track.label, sampleRate: st.sampleRate, channelCount: st.channelCount, echoCancellation: st.echoCancellation, noiseSuppression: st.noiseSuppression, autoGainControl: st.autoGainControl } };
+	if (rejoinId) { call.id = rejoinId; send(Object.assign({}, call.startMsg, { type: 'call_resume', call: rejoinId })); } else { call.id = null; send(call.startMsg); }
+	ctx.onstatechange = function () {
+		life('audio context ' + ctx.state);
+		if (ctx.state !== 'running') { call.ctxWasDown = ctx.state; return; }
+		if (call.ctxWasDown) { var was = call.ctxWasDown; call.ctxWasDown = null; life('microphone as the context runs again: ' + micState()); micAgain('the audio context came back from ' + was); }
+	};
+	watchTrack(track);
+	call.on = true; call.starting = false; callBtn.removeAttribute('aria-busy');
+	await call.cap.start();
+	app.classList.add('in-call'); callBtn.setAttribute('aria-pressed', 'true'); callBtn.setAttribute('aria-label', 'End voice call');
+	if (hello && hello.notice && !rowEls.get('local-notice')) localNote(hello.notice, 'local-notice');
+	follow = true; toBottom(); if (!raf) raf = requestAnimationFrame(tick);
+	await keepAwake();
+}
+/* The screen is kept on for the length of the call (a locked iPhone suspends the page: no microphone, no socket, no sound).
+   The lock is the browser's to give, and it is taken away whenever the page is hidden: asked again each time it is shown. */
+async function keepAwake() {
+	if (!navigator.wakeLock) { life('no screen wake lock in this browser: the screen may lock during the call'); return; }
+	try { call.wake = await navigator.wakeLock.request('screen'); life('screen wake lock held'); call.wake.addEventListener('release', function () { life('screen wake lock released'); }); }
+	catch (e) { life('screen wake lock refused (' + (e && e.name) + ')'); }
+}
+/* The microphone, taken again. After an iPhone audio interruption (a call, Siri, another app's sound) or the page coming
+   back, the old track can stay "live" yet give silence, or stop feeding the capture: the line then hears nothing while he
+   speaks (seen on a call: 22 s of his speech lost after "audio context interrupted"). So whenever the context runs again
+   after being down, or the page is shown again, the microphone is asked for again and put on the capture path, whatever
+   the old track's state says. Log lines only: nothing is said or shown to him. */
+function makeCapture(stream, ctx) {
+	return new LabECapture({ stream: stream, ctx: ctx, prefer: Q.get('cap') || 'auto',
+		onFrame: function (ab, level) { call.frames++; call.micLevel = level; if (ws && ws.readyState === 1 && call.on) ws.send(ab); },
+		onNote: function (t) { send({ type: 'client', text: t }); } });
+}
+function watchTrack(track) {
+	track.onmute = function () { life('microphone muted by the system'); }; track.onunmute = function () { life('microphone unmuted'); };
+	track.onended = function () { life('microphone track ended'); };
+}
+function micState() {
+	var tr = call.stream && call.stream.getAudioTracks()[0];
+	var frames = call.cap && call.cap.frames !== undefined ? call.cap.frames : call.frames;
+	return 'track ' + (tr ? tr.readyState : 'none') + ', muted ' + (tr ? tr.muted : '-') + ', enabled ' + (tr ? tr.enabled : '-') +
+		', capture frames ' + frames + ', context ' + (call.ctx ? call.ctx.state : 'none');
+}
+async function micAgain(why) {
+	if (!call.on || call.micAgainBusy) return;
+	call.micAgainBusy = true;
+	try {
+		life('taking the microphone again (' + why + '): ' + micState());
+		var s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+		var nt = s.getAudioTracks()[0], old = call.stream;
+		nt.enabled = !call.muted && !call.paused;           /* (his Mute or Pause stays as he set it) */
+		if (call.rtc) {
+			var snd = call.pc && call.pc.getSenders().find(function (x) { return x.track && x.track.kind === 'audio'; });
+			if (snd) await snd.replaceTrack(nt);
+			if (call.ctx && call.micAn) { try { call.ctx.createMediaStreamSource(s).connect(call.micAn); } catch (e) {} }
+		} else {
+			if (call.ctx && call.ctx.state !== 'running') { try { await call.ctx.resume(); } catch (e) {} }
+			try { call.cap && call.cap.stop(); } catch (e) {}
+			call.cap = makeCapture(s, call.ctx);
+			await call.cap.start();
+		}
+		call.stream = s; watchTrack(nt);
+		if (old) old.getTracks().forEach(function (t) { if (t !== nt) try { t.stop(); } catch (e) {} });
+		life('microphone taken again: ' + micState());
+	} catch (e) { life('the microphone could not be taken again (' + (e && e.name) + '): ' + micState()); }
+	finally { call.micAgainBusy = false; }
+}
+function teardown() {
+	try { call.cap && call.cap.stop(); } catch (e) {}
+	try { call.stream && call.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+	stopSources(false);
+	try { audioEl.pause(); audioEl.srcObject = null; } catch (e) {}
+	try { call.ctx && call.ctx.close(); } catch (e) {}
+	try { call.wake && call.wake.release(); } catch (e) {}
+	call.cap = call.stream = call.ctx = call.outNode = call.outGain = call.bcGain = call.analyser = call.wake = null; call.streams = {}; call.failedPieces.clear(); call.partial = '';
+	workingHush(); call.wsBufs = null;
+	call.queue = []; call.nextT = 0; call.said = {}; call.held = null; call.playing = 0; call.userSpeaking = false; call.micLevel = call.outLevel = 0;
+}
+function endCall(silent) {
+	if (!call.on && !call.starting) return;
+	call.on = false; call.starting = false;
+	if (call.rtc) rtcTeardown(silent);
+	else { if (!silent) send({ type: 'call_end' }); teardown(); }
+	app.classList.remove('in-call'); callBtn.setAttribute('aria-pressed', 'false'); callBtn.setAttribute('aria-label', 'Start voice call'); callBtn.removeAttribute('aria-busy');
+}
+/* THE PAGE IS HIDDEN (another tab or app, the screen locked). iOS suspends a hidden page's audio context mid-buffer and its
+   media element then repeats the last piece (seen 11-16: the voice stuck in a repeat loop). So on hide the page
+   stops what is playing at once, pauses the element, and tells the server, which keeps what it was saying at its cut sentence
+   and sends nothing more. On show: audio back on, the wake lock asked again, the server told; it goes on from that sentence.
+   If the microphone was taken away meanwhile, the call's audio is set up again on the same call. */
+function pageHidden() {
+	life('page hidden'); if (!call.on || call.rtc) return;      /* (a WebRTC call goes on behind another app: nothing is stopped) */
+	call.hidden = true; send({ type: 'page', state: 'hidden' });
+	stopSources(false); try { audioEl.pause(); } catch (e) {}
+}
+async function pageShown() {
+	life('page shown'); if (!call.on) return;
+	if (call.rtc) { try { if (call.ctx && call.ctx.state !== 'running') await call.ctx.resume(); } catch (e) {} try { await audioEl.play(); } catch (e) {} await keepAwake(); if (!ws || ws.readyState !== 1) connect(); await micAgain('the page was shown again'); return; }
+	call.hidden = false;
+	try { if (call.ctx && call.ctx.state !== 'running') await call.ctx.resume(); } catch (e) { life('audio context would not resume (' + (e && e.name) + ')'); }
+	try { if (call.outNode && call.outNode !== call.ctx.destination) await audioEl.play(); } catch (e) { life('the audio element would not play (' + (e && e.name) + '): tap the page'); }
+	await keepAwake();
+	var tr = call.stream && call.stream.getAudioTracks()[0];
+	if (!tr || tr.readyState === 'ended') { life('the microphone was taken away while hidden: setting the call audio up again'); var keep = call.id; teardown(); call.on = false; try { await startCall(keep); } catch (e) { localNote(micError(e)); } return; }
+	if (!ws || ws.readyState !== 1) connect(); else send({ type: 'page', state: 'visible' });
+	await micAgain('the page was shown again');     /* (a "live" track can give silence after the page was hidden) */
+}
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') pageShown(); else pageHidden(); });
+window.addEventListener('pagehide', function () { life('pagehide'); });
+window.addEventListener('pageshow', function (e) { life('pageshow' + (e.persisted ? ' (from the back-forward cache)' : '')); });
+document.addEventListener('freeze', function () { life('page frozen by the browser'); });
+document.addEventListener('resume', function () { life('page resumed by the browser'); });
+
+/* ---------- the WebRTC call (H10) ---------- */
+/* Call-path DIAGNOSTICS (11-29: five calls in a row offered zero ICE candidates). Log only, never drawn: one "rtcdiag <fact>"
+   line each, through life(). No address is logged whole: a candidate keeps its type, protocol and family (IPv4: the first two
+   octets at most); URLs lose any user part. The helpers between the diag markers are pure (tests run them in node). */
+/*rtcdiag:begin*/
+function rtcDiagFamily(a) {
+	a = String(a == null ? '' : a);
+	if (!a) return 'none';
+	if (/\.local$/i.test(a)) return 'mdns';
+	if (a.indexOf(':') >= 0) return 'v6';
+	if (/^\d{1,3}(\.\d{1,3}){3}$/.test(a)) return 'v4';
+	return 'name';
+}
+function rtcDiagCand(c) {
+	var m = /candidate:\S+ \d+ (\S+) \d+ (\S+) \d+ typ (\S+)/i.exec(String(c || ''));
+	if (!m) return 'unparsed';
+	var f = rtcDiagFamily(m[2]);
+	return m[3].toLowerCase() + '/' + m[1].toLowerCase() + '/' + (f === 'v4' ? 'v4 ' + m[2].split('.').slice(0, 2).join('.') + '.x.x' : f);
+}
+function rtcDiagOffer(sdp) {
+	var n = {}, lines = String(sdp || '').split(/\r?\n/), mlines = 0, eoc = 0;
+	lines.forEach(function (l) {
+		if (/^m=/.test(l)) mlines++;
+		else if (/^a=end-of-candidates/.test(l)) eoc++;
+		else if (/^a=candidate:/.test(l)) { var k = rtcDiagCand(l).replace(/ \d+\.\d+\.x\.x$/, ''); n[k] = (n[k] || 0) + 1; }
+	});
+	return 'cands ' + (JSON.stringify(n) === '{}' ? 'none' : Object.keys(n).sort().map(function (k) { return k + 'x' + n[k]; }).join(',')) + ' m-lines ' + mlines + ' end-of-candidates ' + eoc;
+}
+function rtcDiagUrl(u) {
+	u = String(u || ''); var m = /^(\w+):(?:[^@]*@)?(\[[^\]]*\]|[^:?\/]+)(?::(\d+))?(?:\?transport=(\w+))?/.exec(u);
+	if (!m) return u ? 'unparsed' : 'none';
+	var h = m[2].replace(/^\[|\]$/g, ''), f = rtcDiagFamily(h);
+	return m[1] + ':' + (f === 'name' ? 'name' : f + '-literal') + ':' + (m[3] || '-') + '/' + (m[4] || 'default');
+}
+function rtcDiagUrls(ice) {
+	var out = [];
+	(Array.isArray(ice) ? ice : []).forEach(function (s) { [].concat((s && (s.urls || s.url)) || []).forEach(function (u) { out.push(rtcDiagUrl(u) + (s.username ? '+cred' : '')); }); });
+	return out.join(',') || 'none';
+}
+/*rtcdiag:end*/
+var rtcDiagPcs = [], rtcDiagStreams = [], rtcDiagRestored = false, rtcDiagLoaded = performance.now(), rtcDiagWsClose = null;
+window.addEventListener('pageshow', function (e) { if (e.persisted) rtcDiagRestored = true; });
+function rtcDiagEnv() {
+	var c = navigator.connection, cs = 'none';
+	if (c) cs = ['type', 'effectiveType', 'downlink', 'downlinkMax', 'rtt', 'saveData'].filter(function (k) { return c[k] != null; }).map(function (k) { return k + '=' + c[k]; }).join(';') || 'empty';
+	return 'online ' + navigator.onLine + ' conn ' + cs + ' page ' + document.visibilityState + ' bfcache ' + rtcDiagRestored + ' age ' + Math.round((performance.now() - rtcDiagLoaded) / 1000) + 's'
+		+ ' socket ' + (ws ? ws.readyState : 'none') + (rtcDiagWsClose ? ' last-close ' + rtcDiagWsClose.code + ' ' + Math.round((performance.now() - rtcDiagWsClose.t) / 1000) + 's-ago' : '');
+}
+function rtcDiagTrack(stream) {
+	var t = stream && stream.getAudioTracks()[0];
+	return t ? 'track ' + t.readyState + ' muted ' + t.muted + ' enabled ' + t.enabled : 'no-track';
+}
+function rtcDiagEarlier() {
+	var pcs = rtcDiagPcs.filter(function (p) { return p !== call.pc && p.signalingState !== 'closed'; }).length;
+	var tracks = 0; rtcDiagStreams.forEach(function (s) { s.getTracks().forEach(function (t) { if (t.readyState === 'live') tracks++; }); });
+	rtcDiagPcs = rtcDiagPcs.filter(function (p) { return p.signalingState !== 'closed'; });
+	rtcDiagStreams = rtcDiagStreams.filter(function (s) { return s.getTracks().some(function (t) { return t.readyState === 'live'; }); });
+	return 'open-peer-connections ' + pcs + ' live-mic-tracks ' + tracks;
+}
+function rtcDiagStats(pc, stream, dg) {
+	pc.getStats().then(function (rep) {
+		var loc = {}, rem = 0, pairs = {};
+		rep.forEach(function (s) {
+			if (s.type === 'local-candidate') { var k = (s.candidateType || '?') + '/' + (s.protocol || '?') + '/' + rtcDiagFamily(s.address || s.ip); loc[k] = (loc[k] || 0) + 1; }
+			else if (s.type === 'remote-candidate') rem++;
+			else if (s.type === 'candidate-pair') pairs[s.state || '?'] = (pairs[s.state || '?'] || 0) + 1;
+		});
+		dg('stats-19s', 'conn ' + pc.connectionState + ' ice ' + pc.iceConnectionState + ' gathering ' + pc.iceGatheringState + ' local ' + (JSON.stringify(loc) === '{}' ? 'none' : JSON.stringify(loc)) + ' remote ' + rem + ' pairs ' + (JSON.stringify(pairs) === '{}' ? 'none' : JSON.stringify(pairs))); dg('stats-19s-env', rtcDiagTrack(stream) + ' ' + rtcDiagEnv());
+	}).catch(function (e) { dg('stats-19s', 'failed ' + (e && e.name)); });
+}
+/* a diagnostic must never break the call: each helper the call path uses returns a note instead of throwing */
+function rtcDiagGuard(f, n) { return function () { try { return f.apply(this, arguments); } catch (e) { return n + '-diag-error ' + (e && e.name); } }; }
+rtcDiagEnv = rtcDiagGuard(rtcDiagEnv, 'env'); rtcDiagTrack = rtcDiagGuard(rtcDiagTrack, 'track'); rtcDiagEarlier = rtcDiagGuard(rtcDiagEarlier, 'earlier');
+rtcDiagOffer = rtcDiagGuard(rtcDiagOffer, 'sdp'); rtcDiagUrls = rtcDiagGuard(rtcDiagUrls, 'urls'); rtcDiagCand = rtcDiagGuard(rtcDiagCand, 'cand');
+rtcDiagUrl = rtcDiagGuard(rtcDiagUrl, 'url'); rtcDiagFamily = rtcDiagGuard(rtcDiagFamily, 'family');
+function dcSend(o) { if (call.dc && call.dc.readyState === 'open') { call.dc.send(JSON.stringify(o)); return true; } return false; }
+async function startRtc() {
+	call.starting = true; callBtn.setAttribute('aria-busy', 'true');
+	var T0 = performance.now(), dgSent = false, dgOffer = [];
+	function dg(k, v) { life('rtcdiag ' + k + ' +' + Math.round(performance.now() - T0) + 'ms' + (v ? ' ' + v : '')); }
+	dg('press', rtcDiagEnv());
+	dg('earlier', rtcDiagEarlier());
+	var stream;
+	try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+	catch (e) { dg('mic', 'failed ' + (e && e.name)); throw e; }
+	dg('mic', 'ok ' + rtcDiagTrack(stream));
+	rtcDiagStreams.push(stream);
+	call.stream = stream; call.rtc = true; call.muted = call.paused = false; holdDraw();
+	var kq = '?k=' + encodeURIComponent(KEY);
+	var ice = [], ft = performance.now(), fst = 'none';
+	try { var ir = await fetch(RTC_LEG + '/ice' + kq); fst = String(ir.status); ice = await ir.json(); }
+	catch (e) { dg('relay-list', 'failed status ' + fst + ' ' + Math.round(performance.now() - ft) + 'ms ' + (e && e.name) + ': ' + String(e && e.message).slice(0, 80) + ' online ' + navigator.onLine); life('no relay list (' + (e && e.name) + '): direct paths only'); }
+	if (fst !== 'none') dg('relay-list', 'status ' + fst + ' ' + Math.round(performance.now() - ft) + 'ms entries ' + (ice && ice.length) + ' urls ' + rtcDiagUrls(ice) + (Array.isArray(ice) && ice.length ? '' : ' (json failed or empty)'));
+	var pc = new RTCPeerConnection({ iceServers: ice, iceTransportPolicy: Q.get('relay') === '1' ? 'relay' : 'all' });
+	call.pc = pc; rtcDiagPcs.push(pc);
+	dg('pc', 'policy ' + (Q.get('relay') === '1' ? 'relay' : 'all') + ' gathering ' + pc.iceGatheringState);
+	pc.addEventListener('icecandidate', function (e) {
+		var c = e.candidate;
+		if (!c || !c.candidate) { dg('cand', 'end-of-candidates' + (dgSent ? ' (after send)' : '')); return; }
+		var d = rtcDiagCand(c.candidate); if (!dgSent) dgOffer.push(d);
+		dg('cand', d + (dgSent ? ' (after send)' : ''));
+	});
+	pc.addEventListener('icecandidateerror', function (e) {
+		dg('cand-error', 'code ' + e.errorCode + ' "' + String(e.errorText || '').slice(0, 80) + '" url ' + rtcDiagUrl(e.url) + ' family ' + rtcDiagFamily(e.address) + ' port ' + (e.port != null ? e.port : '-'));
+	});
+	pc.addEventListener('icegatheringstatechange', function () { dg('gathering', pc.iceGatheringState); });
+	pc.addEventListener('signalingstatechange', function () { dg('signaling', pc.signalingState); });
+	stream.getAudioTracks().forEach(function (t) { pc.addTrack(t, stream); });
+	var AC = window.AudioContext || window.webkitAudioContext;
+	try { call.ctx = new AC(); await call.ctx.resume(); } catch (e) { call.ctx = null; }
+	if (call.ctx) { call.micAn = call.ctx.createAnalyser(); call.micAn.fftSize = 512; call.ctx.createMediaStreamSource(stream).connect(call.micAn); }
+	if (Q.get('metrics') === '1' && call.micAn) {     /* (tests only: his speech onsets on the page's own clock) */
+		var buf = new Float32Array(512), quietSince = performance.now(), loud = false;
+		/* his mic (the fake capture is his voice alone) and my voice as it plays on the page, each with on/off edges:
+		   mic_on/mic_off (300 ms hangover), out_on/out_off (200 ms hangover); mic_onset = a mic_on after >= 0.5 s quiet */
+		var obuf = new Float32Array(512), micOn = false, micLast = 0, outOn = false, outLast = 0;
+		function rms(an, b) { an.getFloatTimeDomainData(b); var e = 0; for (var i = 0; i < b.length; i++) e += b[i] * b[i]; return Math.sqrt(e / b.length); }
+		setInterval(function () { if (!call.micAn) return; var now = performance.now();
+			if (rms(call.micAn, buf) > 0.01) { if (!micOn) { metric('mic_on'); if (now - quietSince > 500) metric('mic_onset'); } micOn = true; micLast = now; }
+			else if (micOn && now - micLast > 300) { micOn = false; quietSince = micLast; metric('mic_off', { at: micLast }); }
+			if (call.analyser) { if (rms(call.analyser, obuf) > 0.005) { if (!outOn) metric('out_on'); outOn = true; outLast = now; }
+				else if (outOn && now - outLast > 200) { outOn = false; metric('out_off', { at: outLast }); } } }, 20);
+	}
+	pc.ontrack = function (e) {
+		var rs = e.streams[0] || new MediaStream([e.track]);
+		audioEl.srcObject = rs; audioEl.muted = false; audioEl.play().catch(function (er) { life('the voice would not play (' + (er && er.name) + '): tap the page'); });
+		if (call.ctx) { call.analyser = call.ctx.createAnalyser(); call.analyser.fftSize = 512; try { call.ctx.createMediaStreamSource(rs).connect(call.analyser); } catch (er) { call.analyser = null; } }
+	};
+	pc.onconnectionstatechange = function () {
+		var s = pc.connectionState; life('call path ' + s);
+		if (s === 'connected') { var n = rowEls.get('local-rtc'); if (n) { n.remove(); rowEls.delete('local-rtc'); } }
+		else if (s === 'disconnected') localNote('The call’s connection is unsteady. It is trying again…', 'local-rtc');
+		else if (s === 'failed' && call.on) { localNote('The call dropped: no path reached the line. Press Call to try again.', 'local-rtc'); endCall(true); }
+	};
+	var dc = pc.createDataChannel('control'); call.dc = dc;
+	dc.onmessage = function (e) { var j; try { j = JSON.parse(e.data); } catch (er) { return; } if (j.type !== 'hello') onMessage(j); };
+	await pc.setLocalDescription(await pc.createOffer());
+	dg('local-description', 'set gathering ' + pc.iceGatheringState);
+	var dgWait = 'already-complete';
+	await new Promise(function (r) { if (pc.iceGatheringState === 'complete') return r(); pc.onicegatheringstatechange = function () { if (pc.iceGatheringState === 'complete') { if (dgWait === 'waiting') dgWait = 'complete'; r(); } }; dgWait = 'waiting'; setTimeout(function () { if (dgWait === 'waiting') dgWait = 'cap-4s'; r(); }, 4000); });
+	(function () { var n = {}; (pc.localDescription.sdp.match(/typ (host|srflx|relay|prflx)/g) || []).forEach(function (m) { var k = m.slice(4); n[k] = (n[k] || 0) + 1; }); life('offer candidates: ' + (JSON.stringify(n) || '{}') + ', relay list ' + ice.length); })();
+	var dgSdp = rtcDiagOffer(pc.localDescription.sdp);
+	dg('send', 'wait ' + dgWait + ' gathering ' + pc.iceGatheringState + ' ice ' + pc.iceConnectionState + ' sdp ' + dgSdp + ' events ' + (dgOffer.join(',') || 'none')); dg('send-env', rtcDiagTrack(stream) + ' ' + rtcDiagEnv());
+	dgSent = true;
+	pc.oniceconnectionstatechange = function () { life('ice ' + pc.iceConnectionState); };
+	var res, ot = performance.now();
+	try { res = await fetch(RTC_LEG + '/offer' + kq, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, ua: navigator.userAgent,
+		diag: ('wait ' + dgWait + ' gathering ' + pc.iceGatheringState + ' events ' + (dgOffer.join(',') || 'none') + ' sdp ' + dgSdp + ' relay-list ' + fst + ' ' + rtcDiagEnv()).slice(0, 900) }) }); }
+	catch (e) { dg('offer-post', 'failed ' + Math.round(performance.now() - ot) + 'ms ' + (e && e.name) + ': ' + String(e && e.message).slice(0, 80) + ' online ' + navigator.onLine + ' page ' + document.visibilityState); throw e; }
+	dg('offer-post', 'status ' + res.status + ' ' + Math.round(performance.now() - ot) + 'ms');
+	setTimeout(function () { if (call.pc === pc && pc.connectionState !== 'connected') rtcDiagStats(pc, stream, dg); }, 19000);
+	if (!res.ok) throw new Error(res.status === 403 ? 'this link is missing its key' : res.status === 504 ? 'the voice line did not confirm startup in time. Press Call to try again.' : res.status === 503 ? 'the voice line refused the call or is unavailable. End any other call and try again.' : 'the line did not take the call (' + res.status + ')');
+	var ans = await res.json(); call.leg = ans.leg; call.id = ans.call || null; call.generation = ans.generation;
+	await pc.setRemoteDescription({ sdp: ans.sdp, type: ans.type });
+	dg('answer', 'set ' + rtcDiagOffer(ans.sdp) + ' gathering ' + pc.iceGatheringState);
+	/* the leg gives up on a call whose sound has not connected after 20 s (and frees the line); the page says so and ends too */
+	setTimeout(function () { if (call.pc === pc && pc.connectionState !== 'connected') { life('call path never connected (' + pc.connectionState + ', ice ' + pc.iceConnectionState + ')'); localNote('The call could not connect: no path reached the line. Press Call to try again.', 'local-rtc'); endCall(false); } }, 20000);
+	call.on = true; call.starting = false; callBtn.removeAttribute('aria-busy');
+	app.classList.add('in-call'); callBtn.setAttribute('aria-pressed', 'true'); callBtn.setAttribute('aria-label', 'End voice call');
+	if (!rowEls.get('local-rtc-tip')) localNote('You can switch to another app: the call goes on. Locking the phone is not proven yet.', 'local-rtc-tip');
+	if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = new MediaMetadata({ title: 'Call with the orchestrator' }); } catch (e) {} }
+	follow = true; toBottom(); if (!raf) raf = requestAnimationFrame(tick);
+	await keepAwake();
+}
+function rtcTeardown(silent) {
+	/* the hang-up goes over the data channel; when that never opened (the call's sound never connected), by the leg's own route */
+	if (!silent && !dcSend({ type: 'call_end' }) && call.leg) { try { fetch(RTC_LEG + '/hangup?k=' + encodeURIComponent(KEY) + '&leg=' + encodeURIComponent(call.leg), { method: 'POST', keepalive: true }); } catch (e) {} }
+	var pc = call.pc; setTimeout(function () { try { pc && pc.close(); } catch (e) {} }, 300);
+	try { call.stream && call.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+	try { audioEl.pause(); audioEl.srcObject = null; } catch (e) {}
+	try { call.ctx && call.ctx.close(); } catch (e) {}
+	try { call.wake && call.wake.release(); } catch (e) {}
+	call.pc = call.dc = call.stream = call.ctx = call.analyser = call.micAn = call.wake = null; call.id = call.generation = null; call.rtc = false; call.playing = 0; call.micLevel = 0;
+	call.muted = call.paused = false; holdDraw();
+}
+var mbuf = null;
+function micLevel() {
+	var a = call.micAn; if (!a || call.muted) return 0;
+	if (!mbuf || mbuf.length !== a.fftSize) mbuf = new Float32Array(a.fftSize);
+	a.getFloatTimeDomainData(mbuf);
+	var s = 0; for (var i = 0; i < mbuf.length; i++) s += mbuf[i] * mbuf[i];
+	return Math.min(1, Math.sqrt(s / mbuf.length) * 5.5);
+}
+/* Mute: the line hears nothing (the microphone track is switched off here AND the leg sends silence); its work and voice go
+   on. Pause: the line itself stops: no hearing acted on, no speaking, nothing new passed on; work already passed on goes on. */
+var muteBtn = $('mute'), pauseBtn = $('pause'), bannerEl = $('banner');
+function holdDraw() {
+	if (call.stream) call.stream.getAudioTracks().forEach(function (track) { track.enabled = !call.muted && !call.paused; });
+	muteBtn.setAttribute('aria-pressed', String(!!call.muted)); muteBtn.textContent = call.muted ? 'Unmute' : 'Mute';
+	pauseBtn.setAttribute('aria-pressed', String(!!call.paused)); pauseBtn.textContent = call.paused ? 'Resume' : 'Pause';
+	bannerEl.className = 'ct-banner' + (call.paused ? ' on pause' : call.muted ? ' on' : '');
+	bannerEl.textContent = call.paused ? 'The line is paused; work already passed on continues. Press Resume to go on.' : call.muted ? 'Muted: the line cannot hear you. Its work and its voice go on.' : '';
+}
+function holdState(j) { if (j.state === 'paused') call.paused = true; else if (j.state === 'resumed') call.paused = false; holdDraw(); }
+function setMute(on) {
+	call.muted = !!on;
+	try { call.stream && call.stream.getAudioTracks().forEach(function (t) { t.enabled = !call.muted; }); } catch (e) {}
+	if (call.rtc) dcSend({ type: 'mute', on: call.muted }); else send({ type: 'mute', on: call.muted });
+	holdDraw();
+}
+function setPause(on) {
+	call.paused = !!on;
+	if (call.rtc) dcSend({ type: 'pause', on: call.paused }); else send({ type: 'pause', on: call.paused });
+	holdDraw();
+}
+muteBtn.addEventListener('click', function () { if (call.on) setMute(!call.muted); });
+pauseBtn.addEventListener('click', function () { if (call.on) setPause(!call.paused); });
+
+/* ---------- playback: pieces in order, reported as they start and end; a cut fades out in 40 ms ---------- */
+function onAudio(buf) {
+	if (!call.on || !call.ctx || buf.byteLength < 12) return;
+	var dv = new DataView(buf), pid = dv.getUint32(0, true), rate = dv.getUint32(8, true);
+	if (pid === 0xFFFFFFFE) { if (buf.byteLength >= 16) onChunk(dv, buf); return; }
+	if (call.failedPieces.has(pid)) return;
+	if (buf.byteLength < 14) return;
+	if (performance.now() < call.dropUntil) return;
+	var i16 = new Int16Array(buf, 12, (buf.byteLength - 12) >> 1), f = new Float32Array(i16.length);
+	for (var j = 0; j < i16.length; j++) f[j] = i16[j] / 32768;
+	var ctx = call.ctx, ab = ctx.createBuffer(1, f.length, rate); ab.copyToChannel(f, 0);
+	var src = ctx.createBufferSource(); src.buffer = ab; src.connect(call.outGain);
+	var t = Math.max(ctx.currentTime + 0.04, call.nextT); src.start(t); call.nextT = t + ab.duration;
+	var item = { pid: pid, src: src, cut: false };
+	call.sources.push(item);
+	item.timer = setTimeout(function () { if (!item.cut) { if (!item.ended) call.playing++; call.playLog.push([performance.now(), pid]); send({ type: 'playing', pid: pid }); item.started = !item.ended; } }, Math.max(0, (t - ctx.currentTime) * 1000));
+	src.onended = function () { item.ended = true; call.sources = call.sources.filter(function (x) { return x !== item; }); if (item.started) call.playing = Math.max(0, call.playing - 1); if (!item.cut) send({ type: 'played', pid: pid }); };
+}
+/* mode=best: one spoken line arrives as a stream of ~80 ms chunks at this context's own rate while the rest is still being
+   made. Each chunk is scheduled right behind the one before; the page tells the server WHEN (on the audio clock the mic
+   frames also carry), so the server's echo canceller knows exactly what was sounding at every moment. */
+function onChunk(dv, buf) {
+	var pid = dv.getUint32(4, true), sq = dv.getUint32(8, true), rate = dv.getUint32(12, true), last = sq >= 0x80000000, seq = sq & 0x7FFFFFFF;
+	var ctx = call.ctx, bc = pid === 0xFFFFFFF0;
+	if (pid >= 0xFFFFFF80 && pid < 0xFFFFFF80 + 32) { workingBuffer(pid, buf, rate); return; }   /* (a working sound) */
+	if (call.failedPieces.has(pid)) return;
+	if (performance.now() < call.dropUntil && !bc) return;
+	var st = bc ? { n: 0, done: 0, ended: true } : (call.streams[pid] || (call.streams[pid] = { n: 0, done: 0, ended: false, cut: false }));
+	if (st.cut) return;
+	function finish() { if (!bc && st.n > 0 && st.ended && st.done >= st.n && !st.cut && !st.reported) { st.reported = true; delete call.streams[pid]; send({ type: 'played', pid: pid }); } }
+	var n = (buf.byteLength - 16) >> 1;
+	if (n > 0) {
+		var i16 = new Int16Array(buf, 16, n), f = new Float32Array(n);
+		for (var j = 0; j < n; j++) f[j] = i16[j] / 32768;
+		var ab = ctx.createBuffer(1, n, rate); ab.copyToChannel(f, 0);
+		if (bc) { var bsrc = ctx.createBufferSource(); bsrc.buffer = ab; bsrc.connect(call.bcGain); var bt = ctx.currentTime + 0.02; bsrc.start(bt);
+			send({ type: 'sched', pid: pid, seq: seq, at: Math.round(bt * 1000 * 100) / 100 }); return; }
+		st.n++;
+		if (call.held) call.held.keep.push({ pid: pid, seq: seq, ab: ab, st: st, offset: 0 });   /* (paused: it waits, as the leg's buffer does) */
+		else scheduleChunk(pid, seq, ab, st, 0);
+	}
+	if (last && !bc) { st.ended = true; st.finish = finish; finish(); }
+	else if (!bc) st.finish = finish;
+}
+/* One chunk of a sentence onto the voice's timeline, from `offset` seconds into it (a resumed chunk). The page tells the line
+   when the chunk's start sounds (for a resumed one, where its start would have been), so the echo reference follows. */
+function scheduleChunk(pid, seq, ab, st, offset) {
+	workingHush();                                                     /* (a sentence takes the sound at once) */
+	var ctx = call.ctx, src = ctx.createBufferSource(); src.buffer = ab; src.connect(call.outGain);
+	var t = Math.max(ctx.currentTime + 0.02, call.nextT), dur = ab.duration - offset;
+	src.start(t, offset); call.nextT = t + dur;
+	send({ type: 'sched', pid: pid, seq: seq, at: Math.round((t - offset) * 1000 * 100) / 100 });
+	var item = { pid: pid, seq: seq, src: src, cut: false, st: st, ab: ab, t: t, offset: offset, dur: dur };
+	(st.sched = st.sched || []).push([t, dur]); item.schedAt = st.sched.length - 1;
+	call.sources.push(item);
+	item.timer = setTimeout(function () { if (item.cut || item.held) return; if (!item.ended) { call.playing++; item.started = true; }   /* a chunk can END before this timer runs (timers run late on a busy or hidden page): counting it then left "playing" stuck */
+		if (!st.started) { st.started = true; call.playLog.push([performance.now(), pid]); send({ type: 'playing', pid: pid }); } }, Math.max(0, (t - ctx.currentTime) * 1000));
+	src.onended = function () { if (item.held) return; item.ended = true; call.sources = call.sources.filter(function (x) { return x !== item; }); if (item.started) call.playing = Math.max(0, call.playing - 1); st.done++; if (st.finish) st.finish(); };
+}
+/* The line pauses its voice IN PLACE the moment a voice may be his (pause_voice), and resumes it from the same sample if it
+   was not (resume_voice); his words make it a cut. The socket call does here what the WebRTC leg does with its buffer: the
+   voice goes silent at once (15 ms fade), what had not sounded is kept (and chunks still arriving wait with it), and the
+   line is told from when nothing more sounded (cut_at). Before 2026-11-30 the page ignored both messages: on a socket call
+   the voice talked on over him until his whole turn had ended. */
+/* The working sounds on a socket call (the WebRTC leg plays them on a WebRTC call). The line sends each working sound
+   once at the call's start (hearing, tool calls, thinking and its steps; each under its own pid) and says when to play one
+   (by pid) and when to stop it; it plays once into the same output as the voice, on its own gain, never while a chunk of
+   voice is scheduled, one at a time, and the page tells the line nothing about it (it is not in the line's echo
+   reference). */
+function workingBuffer(pid, buf, rate) {
+	var n = (buf.byteLength - 16) >> 1; if (n <= 0 || !call.ctx) return;
+	var i16 = new Int16Array(buf, 16, n), f = new Float32Array(n);
+	for (var j = 0; j < n; j++) f[j] = i16[j] / 32768;
+	var ab = call.ctx.createBuffer(1, n, rate); ab.copyToChannel(f, 0);
+	(call.wsBufs = call.wsBufs || {})[pid] = ab;
+}
+function workingSound(j) {
+	if (call.rtc || !call.ctx || !call.outNode) return;
+	if (j.do === 'stop') { workingHush(true); return; }
+	var ab = call.wsBufs && call.wsBufs[j.pid];
+	if (j.do !== 'play' || !ab || call.sources.length || call.held) return;
+	workingHush();                                                     /* (one at a time) */
+	var ctx = call.ctx, g = ctx.createGain(), src = ctx.createBufferSource();
+	src.buffer = ab; src.connect(g); g.connect(call.outNode); if (call.analyser) g.connect(call.analyser); src.start();
+	src.onended = function () { if (call.wsSrc === src) call.wsSrc = call.wsGain = null; };
+	call.wsSrc = src; call.wsGain = g;
+}
+function workingHush(fade) {
+	var src = call.wsSrc, g = call.wsGain; if (!src) return;
+	call.wsSrc = call.wsGain = null;
+	var t = call.ctx ? call.ctx.currentTime : 0, F = fade ? 0.015 : 0;
+	try { if (F) { g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + F); } src.stop(t + F); } catch (e) {}
+	setTimeout(function () { try { g.disconnect(); } catch (e) {} }, 100);
+}
+function pauseVoice() {
+	if (call.rtc || !call.ctx || !call.outGain || call.held) return;   /* (a WebRTC call: the leg pauses it) */
+	var ctx = call.ctx, now = ctx.currentTime, P = now + 0.015, keep = [], stopped = [], g = call.outGain.gain;
+	g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); g.linearRampToValueAtTime(0, P);
+	call.sources.forEach(function (x) {
+		if (x.cut || x.t + x.dur <= P) return;                         /* (ends before the pause: let it end as it is) */
+		x.held = true; clearTimeout(x.timer); stopped.push(x);
+		if (x.started) { call.playing = Math.max(0, call.playing - 1); x.started = false; }
+		var into = Math.max(0, P - x.t);
+		if (x.st && x.st.sched && x.schedAt != null) x.st.sched[x.schedAt] = [x.t, into];   /* (what of it sounded: the reading highlight) */
+		keep.push({ pid: x.pid, seq: x.seq, ab: x.ab, st: x.st, offset: x.offset + into });
+	});
+	call.sources = call.sources.filter(function (x) { return !x.held; });
+	call.held = { keep: keep }; call.nextT = 0;
+	send({ type: 'cut_at', at: Math.round(P * 1000) });
+	setTimeout(function () { stopped.forEach(function (x) { try { x.src.stop(); } catch (e) {} });
+		if (call.outGain && call.ctx) call.outGain.gain.setValueAtTime(call.vol || 1, call.ctx.currentTime); }, 35);
+}
+function resumeVoice() {
+	var h = call.held; if (!h) return;
+	call.held = null; call.nextT = 0;
+	h.keep.forEach(function (k) { if (!k.st.cut) scheduleChunk(k.pid, k.seq, k.ab, k.st, k.offset); });
+}
+function failPiece(pid) {
+	call.failedPieces.add(pid);
+	if (call.held) call.held.keep = call.held.keep.filter(function (k) { return k.pid !== pid; });
+	var st = call.streams[pid];
+	if (st) st.cut = true;
+	call.sources.filter(function (item) { return item.pid === pid; }).forEach(function (item) {
+		item.cut = true; clearTimeout(item.timer);
+		if (item.started) { call.playing = Math.max(0, call.playing - 1); item.started = false; }
+		try { item.src.stop(); } catch (e) {}
+	});
+	call.sources = call.sources.filter(function (item) { return item.pid !== pid; });
+	delete call.streams[pid];
+	delete call.said[pid];
+}
+function stopSources(fade) {
+	if (call.held) { call.held.keep.forEach(function (k) { k.st.cut = true; }); call.held = null; }
+	var old = call.sources; call.sources = []; call.nextT = 0; call.playing = 0;
+	old.forEach(function (x) { x.cut = true; if (x.st) x.st.cut = true; clearTimeout(x.timer); });
+	for (var k in call.streams) call.streams[k].cut = true;
+	call.streams = {};
+	var F = call.mode === 'best' ? 0.015 : 0.04;
+	var kill = function () { old.forEach(function (x) { try { x.src.stop(); } catch (e) {} }); };
+	if (fade && call.outGain && call.ctx) {
+		var g = call.outGain.gain, t = call.ctx.currentTime;
+		g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + F);
+		call.lastCutAt = performance.now() + F * 1000;
+		send({ type: 'cut_at', at: Math.round((t + F) * 1000) });
+		setTimeout(function () { kill(); if (call.outGain && call.ctx) call.outGain.gain.setValueAtTime(call.vol || 1, call.ctx.currentTime); }, F * 1000 + 20);
+	} else kill();
+}
+/* Duck, then decide (design 2026-11-14 §2.3): on a sound over our voice the server first lowers it (-15 dB in 20 ms); it
+   cuts only once the sound is confirmed as him, otherwise it brings the voice back (80 ms). The page reports the moment on
+   its audio clock so the server's echo reference follows what really sounded. */
+function duckTo(g, ramp) {
+	if (!call.outGain || !call.ctx) return;
+	var a = call.outGain.gain, t = call.ctx.currentTime, v = (call.vol || 1) * g;
+	a.cancelScheduledValues(t); a.setValueAtTime(a.value, t); a.linearRampToValueAtTime(v, t + ramp);
+	call.duck = g;
+	send({ type: 'duck_at', at: Math.round((t + ramp / 2) * 1000), gain: g });
+}
+function cutPlayback() { call.dropUntil = performance.now() + (call.mode === 'best' ? 120 : 250); stopSources(true); }
+
+/* ---------- the orb ("Ember", mock v2 B): warm ribbons of light in dark glass, moved by the real audio ---------- */
+var CV = 196, TAU = Math.PI * 2, canvas = $('orb'), g2 = canvas.getContext('2d');
+function DPR() { return Math.min(2, window.devicePixelRatio || 1); }
+canvas.width = CV * DPR(); canvas.height = CV * DPR();
+function bodyPath(ctx, cx, cy, R, t, wob) {
+	ctx.beginPath();
+	for (var i = 0; i <= 72; i++) {
+		var a = i / 72 * TAU;
+		var r = R * (1 + wob * (Math.sin(3 * a + t * 0.0013) + 0.6 * Math.sin(5 * a - t * 0.0019) + 0.4 * Math.sin(2 * a + t * 0.0007)));
+		var x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+		if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+	}
+	ctx.closePath();
+}
+function glow(ctx, x, y, r, rgb, a) {
+	var g = ctx.createRadialGradient(x, y, 0, x, y, r);
+	g.addColorStop(0, 'rgba(' + rgb + ',' + a + ')'); g.addColorStop(0.55, 'rgba(' + rgb + ',' + a * 0.35 + ')'); g.addColorStop(1, 'rgba(' + rgb + ',0)');
+	ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+}
+function sphere(ctx, cx, cy, R) {
+	var night = document.documentElement.classList.contains('dark');
+	var g = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.4, R * 0.02, cx - R * 0.08, cy - R * 0.1, R * 1.3);
+	g.addColorStop(0, 'rgba(255,255,255,0.2)'); g.addColorStop(0.38, 'rgba(255,255,255,0.03)'); g.addColorStop(0.74, 'rgba(8,10,56,0.2)'); g.addColorStop(1, 'rgba(6,8,50,' + (night ? 0.5 : 0.78) + ')');
+	ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = g; ctx.fillRect(cx - R * 1.2, cy - R * 1.2, R * 2.4, R * 2.4);
+	var rim = ctx.createRadialGradient(cx - R * 0.2, cy - R * 0.24, R * 0.86, cx, cy, R * 1.03);
+	rim.addColorStop(0, 'rgba(255,255,255,0)'); rim.addColorStop(0.82, 'rgba(200,222,255,' + (night ? 0.6 : 0.42) + ')'); rim.addColorStop(1, 'rgba(255,255,255,0)');
+	ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = rim; ctx.fillRect(cx - R * 1.2, cy - R * 1.2, R * 2.4, R * 2.4);
+	ctx.save(); ctx.translate(cx - R * 0.3, cy - R * 0.5); ctx.rotate(-0.6); ctx.scale(1.5, 0.62); glow(ctx, 0, 0, R * 0.42, '255,255,255', 0.2); ctx.restore();
+	ctx.globalCompositeOperation = 'source-over';
+}
+var RIBBONS = [
+	{ rgb: '255,150,70', off: -0.28, k: 2.3, s: 0.0011, ph: 0.0, amp: 0.2 },
+	{ rgb: '255,90,150', off: 0.02, k: 1.7, s: -0.0008, ph: 1.9, amp: 0.26 },
+	{ rgb: '110,130,255', off: 0.3, k: 2.9, s: 0.0014, ph: 3.7, amp: 0.18 }
+];
+function drawOrb(ctx, t, p, phase) {
+	var cx = CV / 2, cy = CV / 2;
+	var R = 55 * p.scale * (0.55 + 0.45 * p.presence) * (1 + 0.06 * p.level);
+	ctx.globalAlpha = p.presence;
+	glow(ctx, cx, cy + R * 0.15, R * 1.8, '255,120,70', 0.12 + 0.3 * p.level + 0.06 * p.energy);
+	ctx.save();
+	bodyPath(ctx, cx, cy, R, t, 0.003 + 0.006 * p.level * p.energy);
+	ctx.clip();
+	var b = ctx.createRadialGradient(cx - R * 0.2, cy - R * 0.3, R * 0.1, cx, cy, R * 1.1);
+	b.addColorStop(0, '#4a3a86'); b.addColorStop(0.55, '#211a4d'); b.addColorStop(1, '#0d0b26');
+	ctx.fillStyle = b; ctx.fillRect(cx - R * 1.2, cy - R * 1.2, R * 2.4, R * 2.4);
+	ctx.translate(cx, cy); ctx.rotate(-0.5 + phase * 0.9);
+	ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+	var live = 0.3 + 0.5 * p.energy + 0.9 * p.level;
+	for (var i = 0; i < RIBBONS.length; i++) {
+		var rb = RIBBONS[i];
+		ctx.beginPath();
+		for (var j = 0; j <= 40; j++) {
+			var u = j / 40 * 2 - 1, env = Math.cos(u * Math.PI / 2);
+			var y = R * (rb.off * (1 - 0.5 * p.hush) + rb.amp * live * env * Math.sin(u * rb.k + t * rb.s + rb.ph) + 0.08 * Math.sin(u * 5 + t * 0.0006 + i));
+			if (j) ctx.lineTo(u * R * 1.1, y); else ctx.moveTo(u * R * 1.1, y);
+		}
+		var al = (0.5 + 0.5 * p.energy) * (1 - 0.45 * p.hush);
+		ctx.strokeStyle = 'rgba(' + rb.rgb + ',' + 0.1 * al + ')'; ctx.lineWidth = R * 0.7; ctx.stroke();
+		ctx.strokeStyle = 'rgba(' + rb.rgb + ',' + 0.2 * al + ')'; ctx.lineWidth = R * 0.36; ctx.stroke();
+		ctx.strokeStyle = 'rgba(' + rb.rgb + ',' + 0.42 * al + ')'; ctx.lineWidth = R * 0.14; ctx.stroke();
+		ctx.strokeStyle = 'rgba(255,244,230,' + 0.2 * al + ')'; ctx.lineWidth = R * 0.04; ctx.stroke();
+	}
+	ctx.setTransform(DPR(), 0, 0, DPR(), 0, 0);
+	glow(ctx, cx + R * 0.1, cy + R * 0.55, R * 0.9, '255,110,60', 0.16 + 0.3 * p.level);
+	sphere(ctx, cx, cy, R);
+	ctx.restore();
+	ctx.globalAlpha = 1;
+}
+var TARGET = {
+	off: { presence: 0, scale: 0.8, energy: 0.2, hush: 0, spin: 0 },
+	listening: { presence: 1, scale: 1, energy: 0.35, hush: 0, spin: 0.00012 },
+	thinking: { presence: 1, scale: 0.9, energy: 0.3, hush: 0.2, spin: 0.0016 },
+	speaking: { presence: 1, scale: 1.07, energy: 1, hush: 0, spin: 0.0003 },
+	interrupted: { presence: 1, scale: 0.8, energy: 0.1, hush: 1, spin: 0 }
+};
+var STILL_T = { off: 0, listening: 4000, thinking: 9000, speaking: 15500, interrupted: 2000 }, STILL_L = { off: 0, listening: 0.1, thinking: 0, speaking: 0.7, interrupted: 0 };
+var P = { presence: 0, scale: 0.8, energy: 0.2, hush: 0, level: 0, spin: 0 }, phase = 0, raf = 0, lastT = 0, drawnKey = '', tbuf = null;
+function orbMode() {
+	if (!call.on) return 'off';
+	if (performance.now() < call.interruptedUntil && !call.playing) return 'interrupted';
+	if (call.playing > 0) return 'speaking';
+	if (call.userSpeaking) return 'listening';
+	if (chatState.working) return 'thinking';
+	return 'listening';
+}
+function outLevel() {
+	var a = call.analyser; if (!a) return 0;
+	if (!tbuf || tbuf.length !== a.fftSize) tbuf = new Float32Array(a.fftSize);
+	a.getFloatTimeDomainData(tbuf);
+	var s = 0; for (var i = 0; i < tbuf.length; i++) s += tbuf[i] * tbuf[i];
+	return Math.min(1, Math.sqrt(s / tbuf.length) * 5.5);
+}
+var statusEl = $('status'), statusText = $('statusText'), statusMark = $('statusMark'), statusKey = '';
+function setStatus(mode) {
+	var text = '', conn = null;
+	if (call.on && mode !== 'speaking' && !call.userSpeaking && chatState.working) { text = chatState.activity || 'Thinking'; conn = chatState.activity ? chatState.connector : null; }
+	var key = text + '|' + (conn ? (conn.logo || conn.name || conn.kind) : '');
+	if (key === statusKey) return; statusKey = key;
+	statusEl.classList.toggle('show', !!text); statusEl.classList.toggle('has-mark', !!conn);
+	if (text) statusText.textContent = text;
+	statusMark.replaceChildren(); if (conn) { var m = markEl(conn); statusMark.className = m.className; statusMark.style.background = m.style.background; while (m.firstChild) statusMark.appendChild(m.firstChild); }
+}
+function tick(now) {
+	raf = 0;
+	var dt = Math.min(64, now - (lastT || now)); lastT = now;
+	if (call.rtc) { call.playing = outLevel() > 0.015 ? 1 : 0; call.micLevel = micLevel(); }
+	var mode = orbMode(), tg = TARGET[mode];
+	setStatus(mode);
+	drawReading();
+	var levelGoal = mode === 'speaking' ? outLevel() : (mode === 'listening' ? (call.userSpeaking ? 0.2 + 0.8 * call.micLevel : 0.03 + 0.5 * call.micLevel) : 0.03);
+	if (reduce) levelGoal = STILL_L[mode];
+	var f = reduce ? 1 : 1 - Math.exp(-dt / 170), fl = reduce ? 1 : 1 - Math.exp(-dt / 70);
+	P.presence += (tg.presence - P.presence) * (reduce ? 1 : 1 - Math.exp(-dt / 260));
+	P.scale += (tg.scale - P.scale) * f; P.energy += (tg.energy - P.energy) * f; P.hush += (tg.hush - P.hush) * f; P.spin += (tg.spin - P.spin) * f; P.level += (levelGoal - P.level) * fl;
+	var t = now;
+	if (reduce) { var key = mode + (document.documentElement.classList.contains('dark') ? 'd' : 'l'); if (key !== drawnKey) { drawnKey = key; phase = mode === 'thinking' ? 1.4 : 0; t = STILL_T[mode]; paint(t); } }
+	else { phase += P.spin * dt; paint(t); }
+	if (call.on || P.presence > 0.004) raf = requestAnimationFrame(tick); else { g2.setTransform(1, 0, 0, 1, 0, 0); g2.clearRect(0, 0, canvas.width, canvas.height); lastT = 0; }
+}
+function paint(t) { var d = DPR(); g2.setTransform(d, 0, 0, d, 0, 0); g2.clearRect(0, 0, CV, CV); if (P.presence >= 0.004) drawOrb(g2, t, P, phase); }
+
+/* ---------- the call's numbers: measured on the line and its WebRTC leg, sent here at most once a second; only drawn here ---------- */
+var teleEl = $('tele'), tele = null, teleFold = false, TELE_OFF = Q.get('t') === '0';
+try { teleFold = localStorage.getItem('l-tele-fold') === '1'; } catch (e) { /* (private mode) */ }
+teleEl.addEventListener('click', function () { teleFold = !teleFold; try { localStorage.setItem('l-tele-fold', teleFold ? '1' : '0'); } catch (e) { /* */ } drawTele(); });
+function tSec(x) { return x == null ? '–' : x.toFixed(1) + ' s'; }
+function tMs(x) { return x == null ? '–' : Math.round(x) + ' ms'; }
+function tPct(x) { return x == null ? '–' : x.toFixed(1) + '%'; }
+function tTok(n) { return n == null ? '–' : n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n); }
+function tUse(u) { return u ? tTok(u.input) + ' in, ' + tTok(u.cached) + ' cached, ' + tTok(u.output) + ' out' : '–'; }
+function drawTele() {
+	if (!tele || TELE_OFF) { teleEl.classList.remove('on'); return; }
+	var n = tele.net, t = tele.turn, u = tele.usage || {}, p = tele.pickup || {}, rows = [];
+	var net = n ? 'rtt ' + tMs(n.rtt_ms) + ' · loss in ' + tPct(n.loss_in_pct) + ' out ' + tPct(n.loss_out_pct) + ' · jitter in ' + tMs(n.jitter_in_ms) + ' out ' + tMs(n.jitter_out_ms) + (n.path ? ' · ' + n.path : '') : 'measuring…';
+	var turn = 'no turn yet';
+	if (t) {
+		var b = [t.typed ? 'typed' : 'heard ' + tSec(t.heard_s)];
+		if (t.waited_s != null && t.waited_s >= 0.05) b.push('waited ' + tSec(t.waited_s));
+		if (t.thinking_s != null) b.push('thinking ' + tSec(t.thinking_s));
+		if (t.total_s != null) b.push('speaking ' + tSec(t.speaking_s), 'total ' + tSec(t.total_s)); else b.push('no reply sounded');
+		if (t.tool_first) b.push('look-up before first word');
+		turn = b.join(' · ');
+	}
+	var ups = tele.updates || 0;
+	if (teleFold) rows.push(['numbers', (t && t.total_s != null ? 'last turn ' + tSec(t.total_s) : turn) + ' · rtt ' + tMs(n && n.rtt_ms) + ' · call ' + tTok(u.call && u.call.input) + ' tokens in']);
+	else rows.push(['net', net], ['last turn', turn], ['tokens', 'turn ' + tUse(u.turn) + ' · call ' + tUse(u.call) + ' · ' + ups + ' update' + (ups === 1 ? '' : 's') + ' sent'],
+		['pick-up', 'ready ' + tSec(p.ready_s) + ' · first sound ' + tSec(p.first_sound_s)]);
+	teleEl.textContent = '';
+	rows.forEach(function (r) { teleEl.appendChild(el('span', 'k', r[0])); teleEl.appendChild(el('span', 'v', r[1])); });
+	teleEl.classList.add('on');
+}
+
+/* ---------- numbers, only with ?t=1 ---------- */
+var lastLat = '', latHist = [];
+function dbgLat(j) {
+	if (j.kind === 'turn' && j.mode === 'best') { var p = j.parts || {};
+		lastLat = 'you stopped → first word ' + j.speech_end_to_first_word_s + ' s (' + j.route + ', draft ' + j.draft + ')\n  turn judged over +' + p.end_of_turn_decided_s + ' · draft began +' + p.draft_started_after_speech_end_s + ' · first clause ' + p.talker_first_clause_s + ' · voice ' + p.voice_first_audio_s + ' · to you ' + p.to_the_phone_and_playing_s; }
+	else if (j.kind === 'turn') lastLat = 'you stopped → first word ' + j.speech_end_to_first_word_s + ' s · your words on screen ' + j.speech_end_to_your_words_on_screen_s + ' s (' + j.route + ')';
+	if (j.kind === 'turn' && j.machine) lastLat += j.machine.busy ? '\n⚠ the lab PC was busy on this turn: ' + j.machine.why : '\n  lab PC: load ' + j.machine.load1 + '/' + j.machine.cores + ', stall ' + j.machine.stall_ms + ' ms';
+	if (j.kind === 'post') { var pp = j.parts || {}; latHist.push('you stopped → in the inbox ' + j.speech_end_to_inbox_s + ' s (' + j.turns + ' turn' + (j.turns > 1 ? 's' : '') + '; turn over +' + pp.end_of_turn_decided_s + ' · heard ' + pp.hearing_s + ' · merge wait ' + pp.merge_wait_s + ')'); }
+	else if (j.kind === 'reply') latHist.push('reply seen → first word ' + j.reply_seen_to_first_word_s + ' s');
+	else if (j.kind === 'turn') latHist.push(lastLat.split('\n')[0]);
+	if (latHist.length > 6) latHist.splice(0, latHist.length - 6);
+	if (j.kind === 'post' || j.kind === 'reply' || j.kind === 'turn') lastLat = latHist.join('\n') + (j.kind === 'turn' && j.machine && j.machine.busy ? '\n⚠ the lab PC was busy on this turn: ' + j.machine.why : '');
+	if (j.kind === 'answer') lastLat += '\nanswer: first text ' + (j.speech_end_to_answer_first_text_s != null ? j.speech_end_to_answer_first_text_s + ' s after you stopped' : j.sent_to_first_text_s + ' s after sending') + ' · done ' + j.sent_to_done_s + ' s';
+	dbg();
+}
+function dbg() {
+	if (!app.classList.contains('show-dbg')) return;
+	var c = call.cap ? call.cap.stats() : null;
+	$('dbg').textContent = (call.on ? 'mode ' + (call.mode || '…') + (call.partial ? ' · hearing: ' + call.partial.slice(-60) : '') + '\n' : '') + (c ? 'mic ' + c.path + ' @ ' + c.rate + ' Hz, ' + c.frames + ' frames' : '') + (call.captureProblems.length ? '\n⚠ ' + call.captureProblems.join('; ') : '') + (lastLat ? '\n' + lastLat : '');
+}
+setInterval(dbg, 1000);
+
+window.voiceLine = { reading: reading, startCall: startCall, startRtc: startRtc, endCall: endCall, setMute: setMute, setPause: setPause, call: call, dropSocket: function () { if (ws) ws.close(); }, state: function () { return { on: call.on, id: call.id, rejoins: call.rejoins || 0, hidden: !!call.hidden, rtc: !!call.rtc, path: call.pc ? call.pc.connectionState : null, muted: !!call.muted, paused: !!call.paused, banner: bannerEl.textContent, mode: orbMode(), frames: call.frames, playing: call.playing, rows: rowEls.size, status: statusText.textContent, statusShown: statusEl.classList.contains('show'), working: chatState.working, cap: call.cap ? call.cap.stats() : null }; } };
+fit(); connect();
+if (Q.get('autostart') === '1') setTimeout(function () { (RTC ? startRtc() : startCall()).catch(function (e) { localNote(micError(e)); }); }, 600);
+})();
+</script>
+</body>
+</html>

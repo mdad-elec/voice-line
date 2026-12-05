@@ -1,0 +1,214 @@
+"""What the call page is told beside the conversation, built here as plain data (pure: no I/O, no clock):
+
+  readiness   whether the line is really ready, and the true steps on the way (the page shows a loading panel at its top until
+              it is: no orb, no text). Before a call: the speech models (and the working session's presence, shown, never
+              waited for: the line keeps his words while it is away). During a call: its sound connected, the copy started, the
+              copy's first read of the session (the pick-up) answered. Once a call has been ready it stays ready for that call.
+  tool lines  the working session's tool calls, one line each, as they appear in its record: the kind of tool (the page draws
+              an icon for it) and the command itself (the shell command, the path read or edited, the search pattern, the
+              address). Nothing else: no explanation, no result. Anything that looks like a secret is masked first, then the
+              line is cut to TOOL_CHARS.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+
+TOOL_CHARS = 120            # a tool line is cut to this many characters (the page cuts it again to its width)
+TOOL_KEEP = 6               # tool lines the line keeps and sends (the page shows the newest TOOL_SHOWN of them)
+MASK = "•••"
+
+
+# ------------------------------------------------------------------------------------------------------------ readiness
+def step(sid, label, state, note=""):
+    """state: waiting | working | done | failed | away (away: shown, not waited for)."""
+    return {"id": sid, "label": label, "state": state, "note": note}
+
+
+def readiness(*, models, there, there_why="", call=None, media_wait=False, copy=None, pickup=None, latched=False):
+    """-> {"ready", "call", "steps"}.
+    models      "loading" | "ready"                       the speech models (or the protocol-only start)
+    there       True | False | None                      the working session's presence (None: not looked at yet)
+    call        the open call's id, or None
+    media_wait  the call's sound has not connected yet
+    copy        None (not started yet) | "up" | "failed: <why>"
+    pickup      None (not sent yet) | "reading" | "done" | "failed: <why>"
+    latched     this call was ready once: it stays ready"""
+    steps = [step("models", "speech models", "done" if models == "ready" else "working"),
+             step("session", "working session", "working" if there is None else "done" if there else "away",
+                  "" if there in (None, True) else (there_why or "not running"))]
+    ready = models == "ready"
+    if call:
+        audio = step("audio", "call audio", "working" if media_wait else "done")
+        if media_wait:
+            cp = step("copy", "copy of the session", "waiting")
+        elif copy is None:
+            cp = step("copy", "copy of the session", "working")
+        elif copy == "up":
+            cp = step("copy", "copy of the session", "done")
+        else:
+            cp = step("copy", "copy of the session", "failed", copy.partition(": ")[2] or "did not start")
+        if cp["state"] in ("waiting", "failed") or pickup is None:
+            pk = step("pickup", "reading the session", "waiting" if cp["state"] != "failed" else "failed",
+                      "" if cp["state"] != "failed" else "no copy")
+        elif pickup == "done":
+            pk = step("pickup", "reading the session", "done")
+        elif pickup == "reading":
+            pk = step("pickup", "reading the session", "working")
+        else:
+            pk = step("pickup", "reading the session", "failed", pickup.partition(": ")[2] or "it stopped")
+        steps += [audio, cp, pk]
+        ready = latched or (ready and all(s["state"] == "done" for s in (audio, cp, pk)))
+        if latched:
+            for s in steps:
+                if s["state"] in ("working", "waiting"):
+                    s["state"] = "done"
+    return {"ready": bool(ready), "call": call, "steps": steps}
+
+
+# ------------------------------------------------------------------------------------------------------------ tool lines
+KINDS = ("shell", "read", "edit", "search", "web", "agent", "other")
+_SKIP = {"todowrite", "update_plan", "write_stdin", "bashoutput", "killshell", "killbash", "taskoutput", "exitplanmode", "wait"}
+
+# key = value, key: value, --key value, where the key names a secret
+_KEYED = re.compile(r"(?i)((?:[\w.-]*?(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
+                    r"client[_-]?secret|auth|credential|cookie|session[_-]?key)[\w.-]*)[\"']?\s*(?:=|:\s*|\s+(?=[\"']?\S{6,})))"
+                    r"([\"']?)([^\s\"'&;|]+)")
+_BEARER = re.compile(r"(?i)\b(bearer|basic|token)\s+([A-Za-z0-9._~+/=-]{8,})")
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@]+):([^/\s@]+)@")
+_PREFIXED = re.compile(r"\b(?:sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|"
+                       r"xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|hf_[A-Za-z0-9]{30,}|"
+                       r"eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,})")
+_HEX = re.compile(r"\b[0-9a-fA-F]{32,}\b|\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+_RUN = re.compile(r"[A-Za-z0-9+/=_-]{24,}")
+
+
+def _entropy(s):
+    n = len(s)
+    return -sum(c / n * math.log2(c / n) for c in (s.count(ch) for ch in set(s)))
+
+
+def _random_looking(s):
+    """A long run with upper and lower case letters and digits and the spread of characters of a random key."""
+    return (any(c.isdigit() for c in s) and any(c.islower() for c in s) and any(c.isupper() for c in s)
+            and _entropy(s) >= 4.2)
+
+
+def mask(text):
+    """Anything that looks like a token, key or password -> MASK. Errs on the side of masking."""
+    text = _USERINFO.sub(lambda m: f"{m.group(1)}:{MASK}@", text)
+    text = _BEARER.sub(lambda m: f"{m.group(1)} {MASK}", text)
+    text = _KEYED.sub(lambda m: f"{m.group(1)}{m.group(2)}{MASK}", text)
+    text = _PREFIXED.sub(MASK, text)
+    text = _HEX.sub(MASK, text)
+    return _RUN.sub(lambda m: MASK if _random_looking(m.group(0)) else m.group(0), text)
+
+
+def _home(text):
+    h = os.path.expanduser("~")
+    return text.replace(h + "/", "~/") if h and h != "/" else text
+
+
+def _first_str(d, *keys):
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, str) and v.strip():
+            return v
+        if isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+            return " ".join(v)
+    return ""
+
+
+def _shell_words(v):
+    """Codex gives a command as a list (["bash", "-lc", "<script>"]) or a string."""
+    if isinstance(v, list) and all(isinstance(x, str) for x in v):
+        if len(v) >= 3 and v[0].rsplit("/", 1)[-1] in ("bash", "sh", "zsh") and v[1] in ("-lc", "-c"):
+            return v[2]
+        return " ".join(v)
+    return v if isinstance(v, str) else ""
+
+
+def _patch_paths(patch):
+    return " ".join(re.findall(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", patch or "", re.M))
+
+
+# Codex's code mode: one tool call "exec" whose input is a short script calling tools.<name>({key: "value", ...})
+_CODE_CALL = re.compile(r"\btools\.([A-Za-z_]\w*)\s*\(")
+_CODE_STR = r"""("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`)"""
+_CODE_PAIR = re.compile(r"([A-Za-z_]\w*)\s*:\s*" + _CODE_STR)
+_CODE_FIRST = re.compile(_CODE_STR)
+
+
+def _code_str(lit):
+    q, body = lit[0], lit[1:-1]
+    if q == "`":
+        return body
+    try:
+        return json.loads('"' + (body.replace("\\'", "'") if q == "'" else body) + '"')
+    except ValueError:
+        return body
+
+
+def _code_calls(code):
+    """-> [(tool name, {key: string value})] for each tools.<name>(...) call in a code-mode script, in order."""
+    out, calls = [], list(_CODE_CALL.finditer(code or ""))
+    for i, m in enumerate(calls):
+        body = code[m.end():calls[i + 1].start() if i + 1 < len(calls) else len(code)]
+        args = {}
+        if body.lstrip().startswith("{"):
+            for k, v in _CODE_PAIR.findall(body):
+                args.setdefault(k, _code_str(v))
+        else:
+            first = _CODE_FIRST.match(body.lstrip())
+            if first:
+                args["input"] = _code_str(first.group(1))
+        out.append((m.group(1), args))
+    return out
+
+
+def tool_lines(name, inp):
+    """A tool call of the working session -> its page lines [(kind, command)]: one, none, or for Codex's code mode one per
+    tool the script calls (a script that calls no tool is not shown)."""
+    if (name or "").lower() == "exec" and isinstance(inp, dict) and isinstance(inp.get("input"), str):
+        return [x for x in (tool_line(n, a) for n, a in _code_calls(inp["input"])) if x]
+    one = tool_line(name, inp)
+    return [one] if one else []
+
+
+def tool_line(name, inp):
+    """A tool call of the working session (its name and input, Claude Code or Codex) -> (kind, command) or None (not shown)."""
+    n = (name or "").strip()
+    low = n.lower()
+    inp = inp if isinstance(inp, dict) else {"input": inp}
+    if not n or low in _SKIP:
+        return None
+    if low in ("bash", "shell", "exec_command", "local_shell", "container.exec", "shell_command"):
+        kind, cmd = "shell", _shell_words(inp.get("command") if "command" in inp else inp.get("cmd"))
+    elif low in ("read", "view_image", "notebookread", "ls"):
+        kind, cmd = "read", _first_str(inp, "file_path", "path", "notebook_path")
+    elif low in ("edit", "multiedit", "write", "notebookedit"):
+        kind, cmd = "edit", _first_str(inp, "file_path", "notebook_path", "path")
+    elif low == "apply_patch":
+        kind, cmd = "edit", _patch_paths(_first_str(inp, "input", "patch")) or "patch"
+    elif low in ("grep", "glob", "search", "find"):
+        kind = "search"
+        cmd = " ".join(x for x in (_first_str(inp, "pattern", "query"), _first_str(inp, "path", "glob")) if x)
+    elif low in ("webfetch", "websearch", "web_search", "web_fetch", "fetch", "web__run"):
+        kind = "web"
+        cmd = _first_str(inp, "url", "query", "q") or next((v for v in inp.values() if isinstance(v, str) and v.strip()), "")
+    elif low in ("task", "agent"):
+        kind, cmd = "agent", _first_str(inp, "description", "subagent_type")
+    elif low.startswith("mcp__"):
+        parts = n.split("__")
+        tool = ".".join(p for p in parts[1:] if p)
+        arg = next((v for v in inp.values() if isinstance(v, str) and v.strip()), "")
+        kind, cmd = "other", (tool + (" " + arg if arg else ""))
+    else:
+        arg = next((v for v in inp.values() if isinstance(v, str) and v.strip()), "")
+        kind, cmd = "other", (n + (" " + arg if arg else ""))
+    cmd = " ".join(_home(mask(cmd or n)).split())
+    if len(cmd) > TOOL_CHARS:
+        cmd = cmd[:TOOL_CHARS - 1] + "…"
+    return kind, cmd

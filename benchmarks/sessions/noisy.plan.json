@@ -1,0 +1,250 @@
+{
+ "session": "noisy",
+ "total": 239.68,
+ "reply_sentences": 2,
+ "note": "one sentence per turn, babble or street under the speech at 6 dB below it",
+ "segments": [
+  {
+   "t0": 12.54,
+   "t1": 15.69,
+   "text": "The bright bakery drifted slowly under the stone bridge all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 25.87,
+   "t1": 28.69,
+   "text": "The wooden river seemed calm on the hill late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 38.81,
+   "t1": 41.67,
+   "text": "The gentle boat waited under the stone bridge this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 51.79,
+   "t1": 54.98,
+   "text": "The red blanket rested in the courtyard during the fair.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 65.11,
+   "t1": 68.0,
+   "text": "The quiet lighthouse felt warm near the harbor on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 78.12,
+   "t1": 80.44,
+   "text": "The wooden lighthouse glowed softly in the courtyard on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 90.57,
+   "t1": 93.15,
+   "text": "The bright river rested at the edge of town all afternoon.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 103.28,
+   "t1": 106.41,
+   "text": "The red bakery smelled of cinnamon across the square all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 116.52,
+   "t1": 120.11,
+   "text": "The yellow fountain turned golden along the canal in early spring.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 130.23,
+   "t1": 133.35,
+   "text": "The narrow orchard looked lovely by the old mill in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 143.49,
+   "t1": 145.9,
+   "text": "The tall bicycle seemed calm at the edge of town late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 156.1,
+   "t1": 158.2,
+   "text": "The tall blanket waited in the courtyard all afternoon.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 168.32,
+   "t1": 170.86,
+   "text": "The tall ferry caught the light near the harbor in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 182.01,
+   "t1": 184.98,
+   "text": "The quiet river looked lovely across the square after lunch.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 195.08,
+   "t1": 197.43,
+   "text": "The tall boat seemed calm on the hill late in the evening.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 207.53,
+   "t1": 210.11,
+   "text": "The small market stall turned golden on the hill this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  }
+ ],
+ "trials": [
+  {
+   "id": 0,
+   "kind": "short",
+   "end": 15.69,
+   "start": 12.54,
+   "noise": "babble"
+  },
+  {
+   "id": 1,
+   "kind": "short",
+   "end": 28.69,
+   "start": 25.87,
+   "noise": "street"
+  },
+  {
+   "id": 2,
+   "kind": "short",
+   "end": 41.67,
+   "start": 38.81,
+   "noise": "babble"
+  },
+  {
+   "id": 3,
+   "kind": "short",
+   "end": 54.98,
+   "start": 51.79,
+   "noise": "street"
+  },
+  {
+   "id": 4,
+   "kind": "short",
+   "end": 68.0,
+   "start": 65.11,
+   "noise": "babble"
+  },
+  {
+   "id": 5,
+   "kind": "short",
+   "end": 80.44,
+   "start": 78.12,
+   "noise": "street"
+  },
+  {
+   "id": 6,
+   "kind": "short",
+   "end": 93.15,
+   "start": 90.57,
+   "noise": "babble"
+  },
+  {
+   "id": 7,
+   "kind": "short",
+   "end": 106.41,
+   "start": 103.28,
+   "noise": "street"
+  },
+  {
+   "id": 8,
+   "kind": "short",
+   "end": 120.11,
+   "start": 116.52,
+   "noise": "babble"
+  },
+  {
+   "id": 9,
+   "kind": "short",
+   "end": 133.35,
+   "start": 130.23,
+   "noise": "street"
+  },
+  {
+   "id": 10,
+   "kind": "short",
+   "end": 145.9,
+   "start": 143.49,
+   "noise": "babble"
+  },
+  {
+   "id": 11,
+   "kind": "short",
+   "end": 158.2,
+   "start": 156.1,
+   "noise": "street"
+  },
+  {
+   "id": 12,
+   "kind": "short",
+   "end": 170.86,
+   "start": 168.32,
+   "noise": "babble"
+  },
+  {
+   "id": 13,
+   "kind": "short",
+   "end": 184.98,
+   "start": 182.01,
+   "noise": "street"
+  },
+  {
+   "id": 14,
+   "kind": "short",
+   "end": 197.43,
+   "start": 195.08,
+   "noise": "babble"
+  },
+  {
+   "id": 15,
+   "kind": "short",
+   "end": 210.11,
+   "start": 207.53,
+   "noise": "street"
+  }
+ ]
+}

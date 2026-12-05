@@ -1,0 +1,7 @@
+stack,condition,n,median,p90,worst,unit
+N (ours),silent in a call,1,2.96,,3.41,GB
+N (ours),speaking,1,2.98,,3.04,GB
+LiveKit Agents,silent in a call,1,3.8,,3.8,GB
+LiveKit Agents,speaking,1,3.94,,3.96,GB
+Pipecat,silent in a call,1,2.04,,2.06,GB
+Pipecat,speaking,1,2.18,,2.18,GB

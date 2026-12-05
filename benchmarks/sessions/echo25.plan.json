@@ -1,0 +1,180 @@
+{
+ "session": "echo25",
+ "total": 302.87,
+ "reply_sentences": 5,
+ "note": "a sentence, then the agent's reply (about 16 s); nothing else: the agent's own voice comes back into the mic (set by the caller run)",
+ "segments": [
+  {
+   "t0": 12.05,
+   "t1": 14.76,
+   "text": "The dusty boat smelled of cinnamon on the hill in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 39.21,
+   "t1": 42.41,
+   "text": "The narrow notebook glowed softly in the courtyard in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 66.55,
+   "t1": 69.18,
+   "text": "The old river stood still in the courtyard this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 93.32,
+   "t1": 96.62,
+   "text": "The red kitten felt warm on the hill after lunch.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 120.72,
+   "t1": 124.29,
+   "text": "The yellow market stall seemed calm near the harbor in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 148.39,
+   "t1": 150.79,
+   "text": "The wooden teacher felt warm behind the library during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 174.94,
+   "t1": 177.49,
+   "text": "The gentle ferry glowed softly on the hill during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 201.87,
+   "t1": 204.64,
+   "text": "The tall lantern seemed calm behind the library this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 228.76,
+   "t1": 231.97,
+   "text": "The old lantern turned golden across the square late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 256.09,
+   "t1": 258.8,
+   "text": "The tall violin caught the light in the courtyard during the fair.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  }
+ ],
+ "trials": [
+  {
+   "id": 0,
+   "kind": "noise",
+   "noise": "control",
+   "start": 12.05,
+   "end": 14.76,
+   "n_on": 18.91,
+   "n_off": 21.41
+  },
+  {
+   "id": 1,
+   "kind": "noise",
+   "noise": "control",
+   "start": 39.21,
+   "end": 42.41,
+   "n_on": 46.5,
+   "n_off": 49.0
+  },
+  {
+   "id": 2,
+   "kind": "noise",
+   "noise": "control",
+   "start": 66.55,
+   "end": 69.18,
+   "n_on": 73.27,
+   "n_off": 75.77
+  },
+  {
+   "id": 3,
+   "kind": "noise",
+   "noise": "control",
+   "start": 93.32,
+   "end": 96.62,
+   "n_on": 100.68,
+   "n_off": 103.18
+  },
+  {
+   "id": 4,
+   "kind": "noise",
+   "noise": "control",
+   "start": 120.72,
+   "end": 124.29,
+   "n_on": 128.35,
+   "n_off": 130.85
+  },
+  {
+   "id": 5,
+   "kind": "noise",
+   "noise": "control",
+   "start": 148.39,
+   "end": 150.79,
+   "n_on": 154.88,
+   "n_off": 157.38
+  },
+  {
+   "id": 6,
+   "kind": "noise",
+   "noise": "control",
+   "start": 174.94,
+   "end": 177.49,
+   "n_on": 181.62,
+   "n_off": 184.12
+  },
+  {
+   "id": 7,
+   "kind": "noise",
+   "noise": "control",
+   "start": 201.87,
+   "end": 204.64,
+   "n_on": 208.72,
+   "n_off": 211.22
+  },
+  {
+   "id": 8,
+   "kind": "noise",
+   "noise": "control",
+   "start": 228.76,
+   "end": 231.97,
+   "n_on": 236.04,
+   "n_off": 238.54
+  },
+  {
+   "id": 9,
+   "kind": "noise",
+   "noise": "control",
+   "start": 256.09,
+   "end": 258.8,
+   "n_on": 262.87,
+   "n_off": 265.37
+  }
+ ]
+}

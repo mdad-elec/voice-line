@@ -1,0 +1,325 @@
+"""The four coding CLIs, headless: their command lines and their output, as one small interface per CLI.
+
+    adapter.start_argv(folder, prompt, settings, title, new_id)   a new session's first turn
+    adapter.resume_argv(session, text, settings)                  one more turn of an idle session
+    adapter.fork_argv(session, prompt, settings)                  a new session from an existing one (None: the CLI has none)
+    adapter.parse(line) -> [event]                                one line of the run's output, as events:
+        ("session", id)             the session the run writes (a new one learns its id here)
+        ("text", text)              a whole message the session wrote
+        ("tool", name)              the session started a tool
+        ("end", status, detail)     the turn ended: finished | failed | stopped
+    adapter.prompt_via              "stream": a stream-json user message on stdin (kept open for the turn); "stdin": plain
+                                    text on stdin, then closed; "argv": on the command line
+    adapter.live_input              a message written into a running turn's stdin is taken in by that turn (steer)
+    adapter.user_line(text), adapter.control_line(kind, value)   stream-json lines for the run's stdin (Claude Code)
+
+Every value here is from the CLI's own help (`--help`) or documentation, as named in docs/orchestrator.md, section 3.
+Nothing here starts a process."""
+from __future__ import annotations
+
+import dataclasses as dc
+import json
+import shutil
+import time
+
+from .. import system
+
+CLIS = ("claude", "codex", "opencode", "agy")
+
+
+@dc.dataclass
+class Settings:
+    model: str | None = None
+    effort: str | None = None
+    permission: str | None = None
+
+    def merged(self, other):
+        return Settings(*(getattr(other, f.name) or getattr(self, f.name) for f in dc.fields(self)))
+
+
+class Adapter:
+    name = ""
+    label = ""
+    letter = ""
+    binary = ""
+    prompt_via = "argv"
+    live_input = False
+    efforts: tuple = ()
+    permissions: tuple = ()
+    can_fork = True
+    can_title = False
+
+    def __init__(self, binary=None):
+        self.binary = binary or system.HERE.which(self.binary)     # (Windows: the .exe/.cmd PATH holds; system.py)
+        self._seen = None
+
+    def installed(self):
+        return shutil.which(self.binary) is not None
+
+    def check(self, settings):
+        """-> None, or why a setting cannot be given to this CLI."""
+        if settings.effort and self.efforts and settings.effort not in self.efforts:
+            return f"{self.label} takes effort {', '.join(self.efforts)}"
+        if settings.permission and settings.permission not in self.permissions:
+            return f"{self.label} takes permission {', '.join(self.permissions)}"
+        return None
+
+    def models_argv(self):
+        return None
+
+    def user_line(self, text):
+        return None
+
+    def control_line(self, kind, value=None):
+        return None
+
+    def fork_argv(self, session, prompt, settings, folder=None):
+        return None
+
+
+# --------------------------------------------------------------------------------------------------- Claude Code
+class Claude(Adapter):
+    """`claude -p` with stream-json in and out: the prompt is a user message on stdin, stdin stays open for the turn (a
+    message written into it is taken in at the turn's next step: measured 2026-12-05 on 2.1.332), and is closed when the
+    turn's result comes with nothing more to send. `--permission-prompts none`: nothing can wait for a click."""
+    name, label, letter, binary = "claude", "Claude Code", "c", "claude"
+    prompt_via = "stream"
+    live_input = can_title = True
+    efforts = ("low", "medium", "high", "xhigh", "max")
+    permissions = ("acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")
+
+    def _base(self, settings):
+        cmd = [self.binary, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+               "--permission-prompts", "none"]
+        if settings.model:
+            cmd += ["--model", settings.model]
+        if settings.effort:
+            cmd += ["--effort", settings.effort]
+        if settings.permission:
+            cmd += ["--permission-mode", settings.permission]
+        return cmd
+
+    def start_argv(self, folder, prompt, settings, title=None, new_id=None):
+        return self._base(settings) + (["--session-id", new_id] if new_id else []) + (["-n", title] if title else [])
+
+    def resume_argv(self, session, text, settings, folder=None):
+        return self._base(settings) + ["--resume", session]
+
+    def fork_argv(self, session, prompt, settings, folder=None):
+        return self._base(settings) + ["--resume", session, "--fork-session"]
+
+    def user_line(self, text):
+        return json.dumps({"type": "user", "message": {"role": "user", "content": text}}, ensure_ascii=False)
+
+    def control_line(self, kind, value=None):
+        req = {"interrupt": {"subtype": "interrupt"},
+               "model": {"subtype": "set_model", "model": value},
+               "permission": {"subtype": "set_permission_mode", "mode": value}}.get(kind)
+        if req is None:
+            return None
+        return json.dumps({"type": "control_request", "request_id": f"vl{time.monotonic_ns()}", "request": req})
+
+    def parse(self, line):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            return []
+        t = ev.get("type")
+        out = []
+        if t == "system" and ev.get("subtype") == "init" and ev.get("session_id"):
+            out.append(("session", ev["session_id"]))
+        elif t == "assistant" and not ev.get("parent_tool_use_id"):
+            blocks = (ev.get("message") or {}).get("content") or []
+            text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
+            if text:
+                out.append(("text", text))
+            out += [("tool", b.get("name", "")) for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
+        elif t == "result":
+            ok = ev.get("subtype") == "success" and not ev.get("is_error")
+            detail = "" if ok else (ev.get("result") or ev.get("subtype") or "error")
+            out.append(("end", "finished" if ok else "failed", str(detail)[:300]))
+        return out
+
+    def models_argv(self):
+        return None             # (no list command: the aliases opus, sonnet, haiku, fable, or a full model name)
+
+
+# --------------------------------------------------------------------------------------------------- Codex
+class Codex(Adapter):
+    """`codex exec --json` one process per turn; the prompt on stdin (`-`), so no text is ever read as a flag.
+    Interrupt: SIGINT to the process group."""
+    name, label, letter, binary = "codex", "Codex", "x", "codex"
+    prompt_via = "stdin"
+    efforts = ("minimal", "low", "medium", "high", "xhigh")
+    permissions = ("read-only", "workspace-write", "danger-full-access")
+
+    def _conf(self, settings):
+        cmd = ["--json", "--skip-git-repo-check"]
+        if settings.model:
+            cmd += ["-m", settings.model]
+        if settings.effort:
+            cmd += ["-c", f'model_reasoning_effort="{settings.effort}"']
+        if settings.permission:
+            cmd += ["-c", f'sandbox_mode="{settings.permission}"']
+        return cmd
+
+    def start_argv(self, folder, prompt, settings, title=None, new_id=None):
+        return [self.binary, "exec", *self._conf(settings), "-C", str(folder), "-"]
+
+    def resume_argv(self, session, text, settings, folder=None):
+        return [self.binary, "exec", "resume", *self._conf(settings), session, "-"]
+
+    def fork_argv(self, session, prompt, settings, folder=None):
+        return [self.binary, "exec", "fork", *self._conf(settings), session, "-"]
+
+    def parse(self, line):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            return []
+        t, item = ev.get("type"), ev.get("item") or {}
+        if t == "thread.started" and ev.get("thread_id"):
+            return [("session", ev["thread_id"])]
+        if t == "item.completed" and item.get("type") == "agent_message" and item.get("text"):
+            return [("text", item["text"])]
+        if t == "item.started" and item.get("type") in ("command_execution", "mcp_tool_call", "web_search", "file_change"):
+            return [("tool", item.get("tool") or {"command_execution": "shell"}.get(item["type"], item["type"]))]
+        if t == "turn.completed":
+            return [("end", "finished", "")]
+        if t == "turn.failed":
+            return [("end", "failed", str((ev.get("error") or {}).get("message") or "the turn failed")[:300])]
+        if t == "error":
+            return [("error", str(ev.get("message") or "")[:300])]
+        return []
+
+    def models_argv(self):
+        return [self.binary, "debug", "models"]
+
+
+# --------------------------------------------------------------------------------------------------- OpenCode
+class OpenCode(Adapter):
+    """`opencode run --format json`: one process per turn; its end is the process's end (step_finish only closes a step)."""
+    name, label, letter, binary = "opencode", "OpenCode", "o", "opencode"
+    can_title = True
+    efforts = ()                    # (--variant is provider-specific: high, max, minimal, ...)
+    permissions = ("build", "plan", "auto")
+
+    def _conf(self, settings):
+        cmd = ["--format", "json"]
+        if settings.model:
+            cmd += ["-m", settings.model]
+        if settings.effort:
+            cmd += ["--variant", settings.effort]
+        if settings.permission == "plan":
+            cmd += ["--agent", "plan"]
+        elif settings.permission == "auto":
+            cmd += ["--agent", "build", "--auto"]
+        elif settings.permission == "build":
+            cmd += ["--agent", "build"]
+        return cmd
+
+    def start_argv(self, folder, prompt, settings, title=None, new_id=None):
+        return [self.binary, "run", *self._conf(settings), "--dir", str(folder)] + (["--title", title] if title else []) \
+            + ["--", prompt]
+
+    # (--dir always: OpenCode takes its folder from $PWD, not the process's working folder; a run that inherited the
+    # line's own folder tracked and snapshotted that one instead: measured 2026-12-05, a resume put out nothing for 180 s)
+    def resume_argv(self, session, text, settings, folder=None):
+        return [self.binary, "run", *self._conf(settings), "--session", session] + \
+            (["--dir", str(folder)] if folder else []) + ["--", text]
+
+    def fork_argv(self, session, prompt, settings, folder=None):
+        return [self.binary, "run", *self._conf(settings), "--session", session, "--fork"] + \
+            (["--dir", str(folder)] if folder else []) + ["--", prompt]
+
+    def parse(self, line):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            return []
+        out, part = [], ev.get("part") or {}
+        if ev.get("sessionID") and ev["sessionID"] != self._seen:
+            self._seen = ev["sessionID"]
+            out.append(("session", ev["sessionID"]))
+        t = ev.get("type")
+        if t == "text" and part.get("text", "").strip():
+            out.append(("text", part["text"].strip()))
+        elif t == "tool_use":
+            out.append(("tool", part.get("tool") or "tool"))
+        elif t == "error":
+            err = ev.get("error") or {}
+            out.append(("end", "failed", str((err.get("data") or {}).get("message") or err.get("name") or "error")[:300]))
+        return out
+
+    def models_argv(self):
+        return [self.binary, "models"]
+
+
+# --------------------------------------------------------------------------------------------------- Antigravity
+class Agy(Adapter):
+    """`agy -p <prompt> --output-format stream-json` (documented: antigravity.google/docs/cli/headless). Text comes as
+    `text_delta` pieces of an `agent_response` step, whole when the step is DONE; the turn's end is the `result` event.
+    Resume: `--conversation <id>`. No fork, no title headless."""
+    name, label, letter, binary = "agy", "Antigravity", "a", "agy"
+    can_fork = False
+    efforts = ("low", "medium", "high", "xhigh", "max")
+    permissions = ("default", "accept-edits", "auto", "plan", "bypass")
+
+    def __init__(self, binary=None):
+        super().__init__(binary)
+        self._steps = {}
+
+    def _conf(self, settings):
+        cmd = ["--output-format", "stream-json"]
+        if settings.model:
+            cmd += ["--model", settings.model]
+        if settings.effort:
+            cmd += ["--effort", settings.effort]
+        if settings.permission == "bypass":
+            cmd += ["--dangerously-skip-permissions"]
+        elif settings.permission and settings.permission != "default":
+            cmd += ["--mode", settings.permission]
+        return cmd
+
+    def start_argv(self, folder, prompt, settings, title=None, new_id=None):
+        return [self.binary, "-p", prompt, *self._conf(settings)]
+
+    def resume_argv(self, session, text, settings, folder=None):
+        return [self.binary, "-p", text, "--conversation", session, *self._conf(settings)]
+
+    def parse(self, line):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            return []
+        kind, out = ev.get("event"), []
+        if kind == "init" and ev.get("conversation_id"):
+            out.append(("session", ev["conversation_id"]))
+        elif kind == "step_update":
+            s = ev.get("step_update") or {}
+            if s.get("step_type") == "agent_response":
+                key = s.get("step_index")
+                self._steps[key] = self._steps.get(key, "") + (s.get("text_delta") or "")
+                if s.get("state") == "DONE":
+                    text = self._steps.pop(key, "").strip()
+                    if text:
+                        out.append(("text", text))
+            elif s.get("step_type") == "tool" and s.get("state") == "DONE":
+                out.append(("tool", s.get("tool_name") or "tool"))
+        elif kind == "result":
+            r = ev.get("result") or {}
+            status = r.get("status") or ""
+            mapped = {"SUCCESS": "finished", "INTERRUPTED": "stopped", "CANCELED": "stopped"}.get(status, "failed")
+            out.append(("end", mapped, "" if mapped != "failed" else str(r.get("error") or status)[:300]))
+        return out
+
+    def models_argv(self):
+        return [self.binary, "models"]
+
+
+ADAPTERS = {"claude": Claude, "codex": Codex, "opencode": OpenCode, "agy": Agy}
+BY_LETTER = {cls.letter: name for name, cls in ADAPTERS.items()}
+
+
+def adapter(cli, binary=None):
+    return ADAPTERS[cli](binary)

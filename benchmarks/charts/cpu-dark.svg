@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="331" viewBox="0 0 760 331" font-family='system-ui, -apple-system, "Segoe UI", sans-serif' role="img" aria-label="CPU in a call (cores, whole process tree)">
+<rect width="760" height="331" rx="8" fill="#1a1a19"/>
+<text x="16" y="26" font-size="16" font-weight="600" fill="#f0efec">CPU in a call (cores, whole process tree)</text>
+<text x="16" y="46" font-size="12.5" fill="#c3c2b7">One call per stack; CPU only, no GPU. Lower is better.</text>
+<rect x="16" y="60" width="10" height="10" rx="2" fill="#3987e5"/>
+<text x="31" y="69" font-size="12" fill="#c3c2b7">This line</text>
+<rect x="106.4" y="60" width="10" height="10" rx="2" fill="#d95926"/>
+<text x="121.4" y="69" font-size="12" fill="#c3c2b7">LiveKit Agents</text>
+<rect x="229.8" y="60" width="10" height="10" rx="2" fill="#199e70"/>
+<text x="244.8" y="69" font-size="12" fill="#c3c2b7">Pipecat</text>
+<line x1="210.00" y1="87" x2="210.00" y2="275" stroke="#383835" stroke-width="1"/>
+<text x="210.00" y="291" font-size="11" text-anchor="middle" fill="#898781">0.00</text>
+<line x1="316.80" y1="87" x2="316.80" y2="275" stroke="#2c2c2a" stroke-width="1"/>
+<text x="316.80" y="291" font-size="11" text-anchor="middle" fill="#898781">0.50</text>
+<line x1="423.60" y1="87" x2="423.60" y2="275" stroke="#2c2c2a" stroke-width="1"/>
+<text x="423.60" y="291" font-size="11" text-anchor="middle" fill="#898781">1.00</text>
+<line x1="530.40" y1="87" x2="530.40" y2="275" stroke="#2c2c2a" stroke-width="1"/>
+<text x="530.40" y="291" font-size="11" text-anchor="middle" fill="#898781">1.50</text>
+<line x1="637.20" y1="87" x2="637.20" y2="275" stroke="#2c2c2a" stroke-width="1"/>
+<text x="637.20" y="291" font-size="11" text-anchor="middle" fill="#898781">2.00</text>
+<line x1="744.00" y1="87" x2="744.00" y2="275" stroke="#2c2c2a" stroke-width="1"/>
+<text x="744.00" y="291" font-size="11" text-anchor="middle" fill="#898781">2.50</text>
+<text x="16" y="100" font-size="12.5" font-weight="600" fill="#f0efec">Call open, nobody speaking</text>
+<text x="200" y="122.0" font-size="12" text-anchor="end" fill="#c3c2b7">This line</text>
+<path d="M210,112.0 h32.53 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-32.53 z" fill="#3987e5"/>
+<text x="252.53" y="122.0" font-size="11.5" fill="#c3c2b7">0.17 cores (n=1 call)</text>
+<text x="200" y="144.0" font-size="12" text-anchor="end" fill="#c3c2b7">LiveKit Agents</text>
+<path d="M210,134.0 h29.11 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-29.11 z" fill="#d95926"/>
+<text x="249.11" y="144.0" font-size="11.5" fill="#c3c2b7">0.15 cores (n=1 call)</text>
+<text x="200" y="166.0" font-size="12" text-anchor="end" fill="#c3c2b7">Pipecat</text>
+<path d="M210,156.0 h29.32 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-29.32 z" fill="#199e70"/>
+<text x="249.32" y="166.0" font-size="11.5" fill="#c3c2b7">0.16 cores (n=1 call)</text>
+<text x="16" y="194" font-size="12.5" font-weight="600" fill="#f0efec">While the agent speaks</text>
+<text x="200" y="216.0" font-size="12" text-anchor="end" fill="#c3c2b7">This line</text>
+<path d="M210,206.0 h260.65 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-260.65 z" fill="#3987e5"/>
+<text x="480.65" y="216.0" font-size="11.5" fill="#c3c2b7">1.24 cores (n=1 call)</text>
+<text x="200" y="238.0" font-size="12" text-anchor="end" fill="#c3c2b7">LiveKit Agents</text>
+<path d="M210,228.0 h248.69 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-248.69 z" fill="#d95926"/>
+<text x="468.69" y="238.0" font-size="11.5" fill="#c3c2b7">1.18 cores (n=1 call)</text>
+<text x="200" y="260.0" font-size="12" text-anchor="end" fill="#c3c2b7">Pipecat</text>
+<path d="M210,250.0 h168.38 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-168.38 z" fill="#199e70"/>
+<text x="388.38" y="260.0" font-size="11.5" fill="#c3c2b7">0.81 cores (n=1 call)</text>
+<text x="16" y="309" font-size="11.5" fill="#898781">One measured call per stack (n=1).</text>
+</svg>

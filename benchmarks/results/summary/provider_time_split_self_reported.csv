@@ -1,0 +1,16 @@
+stack,condition,n,median,p90,worst,unit
+N (ours) + claude-opus-5-5,heard,14,1.0,1.17,1.2,s
+N (ours) + claude-opus-5-5,thinking,14,1.2,2.31,2.5,s
+N (ours) + claude-opus-5-5,first_token,9,1.2,2.22,2.3,s
+N (ours) + claude-opus-5-5,speaking,14,0.3,0.4,0.4,s
+N (ours) + claude-opus-5-5,total,14,2.55,3.71,4.0,s
+N (ours) + gpt-6-luna,heard,37,1.0,1.1,1.2,s
+N (ours) + gpt-6-luna,thinking,37,6.0,6.9,8.9,s
+N (ours) + gpt-6-luna,speaking,37,0.3,0.4,4.7,s
+N (ours) + gpt-6-luna,total,37,7.3,8.58,12.0,s
+N (ours) + gpt-6-luna,waited,1,0.1,0.1,0.1,s
+N (ours) + gpt-6.2-sol,heard,35,1.0,1.06,1.1,s
+N (ours) + gpt-6.2-sol,thinking,35,6.8,10.76,11.8,s
+N (ours) + gpt-6.2-sol,speaking,35,0.3,0.3,0.4,s
+N (ours) + gpt-6.2-sol,total,35,8.2,12.12,13.1,s
+N (ours) + gpt-6.2-sol,waited,5,0.2,0.42,0.5,s

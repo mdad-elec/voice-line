@@ -1,0 +1,216 @@
+"""One headless turn of one session: its process, its reader, steering, interrupt, live settings.
+
+A run holds its session's file lock (`flock` on <locks>/<cli>-<id>.lock) for its whole life, so no second line on this
+machine runs the same session at once. Events go to `on_event(run, event)` on the reader thread:
+
+    ("session", id)              the run's session id (a new session learns it here)
+    ("text", text)               a whole message the session wrote
+    ("tool", name)               a tool it started
+    ("done", status, detail)     the run is over: finished | stopped | failed, with why; the lock is released before this
+"""
+from __future__ import annotations
+
+import os
+import pathlib
+import subprocess
+import threading
+import time
+
+from .. import system
+
+
+class Busy(Exception):
+    """The session's lock is held by another process on this machine."""
+
+
+def _lock(path):
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        system.HERE.lock(fd)                # (flock; msvcrt on Windows)
+    except OSError:
+        os.close(fd)
+        raise Busy(str(path)) from None
+    return fd
+
+
+class Run:
+    def __init__(self, adapter, argv, cwd, prompt, on_event, *, locks=None, session=None, quiet_s=180.0, env=None):
+        self.adapter, self.argv, self.cwd, self.prompt = adapter, list(argv), cwd, prompt
+        self.on_event, self.locks, self.quiet_s, self.env = on_event, locks, quiet_s, env
+        self.session_id = session
+        self.p, self.lock_fd = None, None
+        self.cut = False                    # interrupted on purpose: its end is "stopped"
+        self.end = None                     # (status, detail) from the CLI's own end event
+        self.done = threading.Event()
+        self.tools, self.texts = 0, []
+        self.started = time.time()
+        self.last_out = time.monotonic()
+        self._w = threading.Lock()          # (one writer of the run's stdin)
+        self._stdin_open = False
+        self._err = b""
+
+    @property
+    def pid(self):
+        return self.p.pid if self.p is not None else None
+
+    @property
+    def alive(self):
+        return self.p is not None and self.p.poll() is None
+
+    def _take_lock(self, sid):
+        if self.locks is None or self.lock_fd is not None or not sid:
+            return
+        self.lock_fd = _lock(pathlib.Path(self.locks) / f"{self.adapter.name}-{sid}.lock")
+
+    def _release(self):
+        if self.lock_fd is not None:
+            try:
+                os.close(self.lock_fd)
+            except OSError:
+                pass
+            self.lock_fd = None
+
+    def start(self):
+        """Raises Busy (another process holds the session) or OSError (the CLI did not start)."""
+        self._take_lock(self.session_id)
+        via = self.adapter.prompt_via
+        try:
+            self.p = subprocess.Popen(self.argv, cwd=self.cwd, env=self.env, **system.HERE.child_options(),
+                                      stdin=subprocess.PIPE if via in ("stream", "stdin") else subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError:
+            self._release()
+            raise
+        if via == "stream":
+            self._stdin_open = True
+            self._write(self.adapter.user_line(self.prompt))
+        elif via == "stdin":
+            try:
+                self.p.stdin.write(self.prompt.encode())
+                self.p.stdin.close()
+            except OSError:
+                pass
+        threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=self._read_err, daemon=True).start()
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def _write(self, line):
+        with self._w:
+            if not self._stdin_open or line is None:
+                return False
+            try:
+                self.p.stdin.write((line + "\n").encode())
+                self.p.stdin.flush()
+                return True
+            except OSError:
+                self._stdin_open = False
+                return False
+
+    def _close_stdin(self):
+        with self._w:
+            if self._stdin_open:
+                self._stdin_open = False
+                try:
+                    self.p.stdin.close()
+                except OSError:
+                    pass
+
+    # ----------------------------------------------------------------------------------------- acts on the running turn
+    def steer(self, text):
+        """A message into the running turn (only where the CLI takes it in mid-turn). -> True when written."""
+        if not self.adapter.live_input or self.end is not None:
+            return False
+        return self._write(self.adapter.user_line(text))
+
+    def control(self, kind, value):
+        """A setting changed on the running turn (Claude Code: model, permission). -> True when written."""
+        line = self.adapter.control_line(kind, value)
+        return line is not None and self.end is None and self._write(line)
+
+    def interrupt(self):
+        if not self.alive:
+            return
+        self.cut = True
+        if self.adapter.live_input and self._write(self.adapter.control_line("interrupt")):
+            threading.Timer(5.0, self._hard_stop, args=(False,)).start()      # (no end within 5 s: the signal)
+            return
+        self._hard_stop(False)
+
+    def _hard_stop(self, force):
+        """force False: SIGINT to the run's process group (then a kill after 10 s); True: SIGKILL (system.signal_group)."""
+        if self.alive:
+            system.HERE.signal_group(self.p, force=force)
+            if not force:
+                threading.Timer(10.0, self._hard_stop, args=(True,)).start()
+
+    def stop(self):
+        """The line is stopping: interrupt, then kill."""
+        self.interrupt()
+        if self.p is not None:
+            try:
+                self.p.wait(8)
+            except subprocess.TimeoutExpired:
+                self._hard_stop(True)
+
+    # ----------------------------------------------------------------------------------------- reading
+    def _watch(self):
+        while not self.done.is_set() and self.alive:
+            time.sleep(min(1.0, self.quiet_s / 4))
+            if self.alive and time.monotonic() - self.last_out > self.quiet_s:
+                self.end = self.end or ("failed", f"no output for {self.quiet_s:.0f} s")
+                self._hard_stop(True)
+                return
+
+    def _read_err(self):
+        for chunk in iter(lambda: self.p.stderr.read1(4096), b""):
+            self._err = (self._err + chunk)[-4096:]
+        self.p.stderr.close()
+
+    def _read(self):
+        try:
+            for raw in self.p.stdout:
+                self.last_out = time.monotonic()
+                for ev in self.adapter.parse(raw.decode("utf-8", "replace")):
+                    self._event(ev)
+        except Exception as x:  # noqa: BLE001
+            self.end = self.end or ("failed", f"reader: {type(x).__name__}")
+            self._hard_stop(True)
+        self._close_stdin()
+        rc = self.p.wait()
+        self.p.stdout.close()
+        status, detail = self.end or (("stopped", "") if self.cut else ("finished", "") if rc == 0
+                                      else ("failed", f"exit {rc}: {self._err_tail()}"))
+        if self.cut and status != "finished":
+            status, detail = "stopped", ""
+        self._release()
+        self.done.set()
+        self.on_event(self, ("done", status, detail))
+
+    def _err_tail(self):
+        lines = [ln for ln in self._err.decode("utf-8", "replace").splitlines() if ln.strip()]
+        return (lines[-1] if lines else "no error text")[:200]
+
+    def _event(self, ev):
+        kind = ev[0]
+        if kind == "session":
+            if self.session_id is None:
+                self.session_id = ev[1]
+                try:
+                    self._take_lock(ev[1])
+                except Busy:
+                    pass                    # (a new session: nobody else can hold it)
+            self.on_event(self, ev)
+        elif kind == "text":
+            self.texts.append(ev[1])
+            self.on_event(self, ev)
+        elif kind == "tool":
+            self.tools += 1
+            self.on_event(self, ev)
+        elif kind == "end":
+            self.end = (ev[1], ev[2])
+            if self.adapter.prompt_via == "stream":
+                self._close_stdin()         # (the turn is over: the process ends)
+        elif kind == "error" and self.end is None:
+            self._err = (self._err + ev[1].encode())[-4096:]

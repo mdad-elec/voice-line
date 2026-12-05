@@ -1,0 +1,180 @@
+{
+ "session": "echo10",
+ "total": 305.49,
+ "reply_sentences": 5,
+ "note": "a sentence, then the agent's reply (about 16 s); nothing else: the agent's own voice comes back into the mic (set by the caller run)",
+ "segments": [
+  {
+   "t0": 12.04,
+   "t1": 15.12,
+   "text": "The narrow kitten drifted slowly beside the garden wall before the rain.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 39.6,
+   "t1": 42.74,
+   "text": "The yellow violin turned golden near the harbor late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 66.89,
+   "t1": 70.23,
+   "text": "The red bicycle drifted slowly in the courtyard during the fair.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 94.35,
+   "t1": 98.23,
+   "text": "The wooden lighthouse stood still in the courtyard late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 122.4,
+   "t1": 125.21,
+   "text": "The narrow teacher felt warm on the hill before the rain.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 149.32,
+   "t1": 151.88,
+   "text": "The gentle bakery glowed softly in the courtyard all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 176.36,
+   "t1": 178.91,
+   "text": "The wooden lantern stood still along the canal before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 203.52,
+   "t1": 206.73,
+   "text": "The quiet ferry turned golden by the old mill in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 230.88,
+   "t1": 234.14,
+   "text": "The gentle kitten rested by the old mill late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 258.28,
+   "t1": 261.41,
+   "text": "The tall lantern turned golden at the edge of town in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  }
+ ],
+ "trials": [
+  {
+   "id": 0,
+   "kind": "noise",
+   "noise": "control",
+   "start": 12.04,
+   "end": 15.12,
+   "n_on": 19.23,
+   "n_off": 21.73
+  },
+  {
+   "id": 1,
+   "kind": "noise",
+   "noise": "control",
+   "start": 39.6,
+   "end": 42.74,
+   "n_on": 46.85,
+   "n_off": 49.35
+  },
+  {
+   "id": 2,
+   "kind": "noise",
+   "noise": "control",
+   "start": 66.89,
+   "end": 70.23,
+   "n_on": 74.31,
+   "n_off": 76.81
+  },
+  {
+   "id": 3,
+   "kind": "noise",
+   "noise": "control",
+   "start": 94.35,
+   "end": 98.23,
+   "n_on": 102.36,
+   "n_off": 104.86
+  },
+  {
+   "id": 4,
+   "kind": "noise",
+   "noise": "control",
+   "start": 122.4,
+   "end": 125.21,
+   "n_on": 129.28,
+   "n_off": 131.78
+  },
+  {
+   "id": 5,
+   "kind": "noise",
+   "noise": "control",
+   "start": 149.32,
+   "end": 151.88,
+   "n_on": 156.11,
+   "n_off": 158.61
+  },
+  {
+   "id": 6,
+   "kind": "noise",
+   "noise": "control",
+   "start": 176.36,
+   "end": 178.91,
+   "n_on": 183.07,
+   "n_off": 185.57
+  },
+  {
+   "id": 7,
+   "kind": "noise",
+   "noise": "control",
+   "start": 203.52,
+   "end": 206.73,
+   "n_on": 210.81,
+   "n_off": 213.31
+  },
+  {
+   "id": 8,
+   "kind": "noise",
+   "noise": "control",
+   "start": 230.88,
+   "end": 234.14,
+   "n_on": 238.23,
+   "n_off": 240.73
+  },
+  {
+   "id": 9,
+   "kind": "noise",
+   "noise": "control",
+   "start": 258.28,
+   "end": 261.41,
+   "n_on": 265.49,
+   "n_off": 267.99
+  }
+ ]
+}

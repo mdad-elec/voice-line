@@ -1,0 +1,166 @@
+# Voice line: the talker as orchestrator
+
+The second way the line runs (`orchestra.on = true`). The talker no longer is a fork of one working session. It starts
+fresh on every call and is the orchestrator of the coding-CLI sessions on this machine: Claude Code, Codex, OpenCode and
+Antigravity (`agy`). It lists them, reads them, starts them, sends to them, stops them and changes their settings, all
+headless, with each CLI's own commands. The sessions' answers come back into the call as updates.
+
+Scope: this machine only. No other machines, no platform sessions.
+
+## 1. Parts
+
+| Part | Source | Does |
+|---|---|---|
+| CLI adapters | `voice_line/orchestra/clis.py` | Per CLI: the headless command lines (start, resume, fork), the output parser (events), the settings flags, interrupt. |
+| stores | `voice_line/orchestra/stores.py` | Per CLI, read only: list sessions from the CLI's own store, read one session (recent turns, model, effort, folder, mode), and detect a writer (a process holding the session). |
+| runs | `voice_line/orchestra/runs.py` | One headless turn of one session: the process, its reader, steer (Claude), interrupt, live settings (Claude). |
+| orchestrator | `voice_line/orchestra/orchestrator.py` | The talker's tools, the session handles, the lock per session, the queue per session, the events as update lines. |
+| index | `voice_line/orchestra/index.py` | The compact index of recent and historical sessions, within a token budget. |
+| bridge, MCP server | `voice_line/orchestra/bridge.py`, `voice_line/orchestra/mcp_server.py` | The tools reach the talker as an MCP server (stdio, started by the talker's CLI) that forwards each call over a unix socket to the orchestrator in the line's process. |
+| instructions | `voice_line/prompts/orchestra.md` | The talker's phone manner, its tools, and its judgement (urgent or wait, read back or not). |
+
+The orchestrator lives in the line's process, not in the talker's: runs outlive a talker turn (and the Codex talker is
+one process per turn), the lock is held in one place, and the line delivers the runs' events between turns, on the
+floor rules every update follows (design.md, section 4).
+
+## 2. The tools
+
+| Tool | Arguments | Does |
+|---|---|---|
+| `list_sessions` | `cli`, `query`, `folder`, `limit`, `older` | Sessions from the CLIs' own stores, newest first; `older` reaches past the index. |
+| `read_session` | `session`, `turns`, `since`, `before`, `full`, `at` | A page of its full transcript (section 5), its state, model, effort, permission mode, folder, running turn. |
+| `start_session` | `cli`, `folder`, `prompt`, `model`, `effort`, `permission`, `title` | A new session, headless; its first turn runs. |
+| `send_message` | `session`, `text`, `when` = `now` or `after_turn` | Idle: resumed headless with the message. Running here: `now` steers it (see the table), `after_turn` queues it until the turn ends. Open in a terminal: see section 4. |
+| `stop_session` | `session` | Interrupts the running turn (and clears its queue). |
+| `set_model`, `set_effort`, `set_permission` | `session`, value | Applied at once where the CLI allows it on a running turn (Claude Code: model, permission mode), else from the session's next turn. |
+| `fork_session` | `session`, `prompt` | A new session from an existing one, with the CLI's own fork. |
+| `list_models` | `cli` | The models the CLI accepts. |
+
+A session is named by its handle from the index (`c3`, `x12`, `o2`, `a1`: the CLI's letter and a number, fixed for the
+line's life), or by `cli:id`.
+
+## 3. Per CLI
+
+| | Claude Code | Codex | OpenCode | Antigravity (`agy`) |
+|---|---|---|---|---|
+| Store (list) | `~/.claude/projects/*/<id>.jsonl` | `~/.codex/session_index.jsonl` and `~/.codex/sessions/**/rollout-*.jsonl` | `opencode session list --format json` | `agy conversations list --sort age --limit 0` |
+| Read | the session file (its last 2 MB) | the rollout file (its last 2 MB) | `opencode export <id>` | the list row and the line's own record of its runs (no export command) |
+| Start | `claude -p --session-id <new> --input-format stream-json --output-format stream-json`, prompt on stdin, cwd = folder | `codex exec --json -C <folder> <prompt>` | `opencode run --format json --dir <folder> <prompt>` | `agy -p <prompt> --output-format stream-json`, cwd = folder |
+| Resume (send to idle) | `claude -p --resume <id> …stream-json` | `codex exec resume <id> --json <text>` | `opencode run --session <id> --format json <text>` | `agy -p <text> --conversation <id> --output-format stream-json` |
+| Fork | `--resume <id> --fork-session` | `codex exec fork <id> --json <prompt>` | `--session <id> --fork` | none headless |
+| Steer a running turn (`now`) | a user message written into the run's stdin: taken in at the next step of the same turn (measured) | interrupt, then resume with the text | interrupt, then resume with the text | interrupt, then resume with the text |
+| Queue (`after_turn`) | held by the line, sent when the turn ends (after any `now` message, which goes alone first) | same | same | same |
+| Resume settings | what was set here, else the session's own last model, effort and permission mode from its record (a headless resume would take the CLI's defaults) | same (model, effort, sandbox) | the CLI's own | the CLI's own |
+| Interrupt | stream-json `control_request` `interrupt` | SIGINT to the run's process group | SIGINT | SIGINT (`INTERRUPTED` status) |
+| Model | `--model`; on a running turn `control_request` `set_model` | `-m` | `-m provider/model` | `--model` |
+| Effort | `--effort low…max` | `-c model_reasoning_effort="…"` | `--variant …` | `--effort low…max` |
+| Permission | `--permission-mode` (`acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`); on a running turn `control_request` `set_permission_mode`; `--permission-prompts none` always (nothing can wait for a click) | `-c sandbox_mode=` `read-only`, `workspace-write`, `danger-full-access` | `--agent plan` or `build`; `--auto` for `auto` | `--mode accept-edits`, `auto`, `plan`; `--dangerously-skip-permissions` for `bypass` |
+| Title | `-n` | none | `--title` | none |
+| Writer detection | `~/.claude/sessions/<pid>.json` naming the id, pid alive with the same start time (the door's rule) | a live process holding the rollout file open, or naming the id on its command line | a live process naming the id on its command line, or an `opencode` process in the session's folder while its last reply is unfinished | the list's `STATUS active` |
+| Message into a terminal session | the session's own inbox socket (the door's post): the session's own process writes it | `codex queue --thread <id> --message …`: the session's own process takes it at its next turn | refused | refused |
+| Stop a terminal session | `claude stop <id>` for a background session; refused for an interactive one | refused | refused | refused |
+
+Not exposed: interactive-only commands (slash commands, rewind, compact) and anything that needs a person at the
+terminal (sign-in, permission prompts).
+
+## 4. One writer per session
+
+- A lock per session: the orchestrator's own (one run at a time, in this process) and a file lock under the line's
+  state folder (`orchestra/locks/<cli>-<id>.lock`, `flock`) held for the run's life, so a second line on the machine
+  cannot run the same session.
+- A running session not run by this line counts as a writer: a terminal (interactive or background) process, or
+  another orchestrator. It is detected before every send, start-from-fork and stop (section 3, writer detection).
+  Then nothing is resumed: where the CLI has its own way to hand a message to the running process (Claude Code's inbox,
+  `codex queue`), the message goes that way and the session's own process writes it; otherwise the tool refuses and
+  says why ("open in a terminal").
+- `after_turn` to a session open in a terminal with a busy status waits in the queue until its status reads idle.
+
+## 5. Seeding and the index
+
+The talker starts each call with its instructions (`prompts/orchestra.md`), then how each CLI and each tool works
+(`orchestra.guide()`), then the index. Session details are loaded only by `read_session`, as the talk turns to them.
+
+The index, one line per session, newest first:
+
+    c3 claude 12m running-terminal ~/work/app "Fix the login redirect" model=opus
+    x12 codex 3h idle ~/work/api "Add the rate limit" model=gpt-6.2-sol effort=high
+
+handle, CLI, last activity (age), state (`idle`, `running` (here), `running-terminal`, `running?` (seems busy, no
+process seen)), folder (home as `~`), title or first prompt (cut to 60 characters), model and effort when known.
+Sessions of the last `orchestra.recent_days` days first, all of them up to the budget; then older ones, newest first,
+while the budget lasts; the last line says how many more exist (`list_sessions older=true` reaches them).
+The budget is `orchestra.index_tokens` (default 2500 tokens, counted as characters / 4). The line's own talker
+sessions are left out. The index is built off the call path (refreshed in the background every 60 s, files read again
+only when they changed), so a call never waits for it.
+
+### Digests: what the active and recent sessions did
+
+Beside the index the talker is seeded with a digest of every session (all four CLIs, whoever started it) that is
+running now or was active since the previous call ended (at most `orchestra.digest_hours` back, default 24 h).
+Sessions with nothing new keep only their index line. Each digest comes from the session's OWN transcript in its CLI's
+store, nothing else:
+
+    c3 claude "Fix the login redirect" (~/work/app), running in a terminal for 12 min: running Bash (run the tests)
+      aim: «Fix the login redirect» · lately: «and the logout too»
+      since 14:02Z: 4 exchanges, 6 files edited (auth.py, …), 9 commands, 1 commit, 1 PR, 2 failures, 1 background result
+      [15:40Z] PR: gh pr create --title "Fix login redirect"
+      [15:38Z] failed: Bash (pytest) — 2 failed, 31 passed
+      [15:20Z] background completed: Agent "review the diff" — no blocking issues
+      [15:10Z] wrote «The redirect now keeps the next= target …»
+
+- What it is trying to do: its title, its first prompt, and his last prompts in the window.
+- What it did: his prompts and its replies; consequential tool calls: file edits and writes, shell commands, commits,
+  pushes, merges, PRs, deploys and restarts, every failed tool call; subagents it launched and background work whose
+  result came back (task notifications in Claude Code; Codex subagents are their own sessions).
+- Its running turn in one line: what it is doing now and since when.
+- Newest and most consequential first; at most 8 lines per session; all digests within `orchestra.digest_tokens`
+  (default 4000 tokens); the rest by `read_session`.
+
+How: deterministic extraction from the transcript rows, no model: zero tokens, nothing to pay or wait for. Kept warm:
+a digester follows each recent session's file by byte offset and parses only what was appended. The first pass runs in
+the background when the line starts (measured on a busy machine: about 6 s for a day of sessions); after it, the line
+refreshes every 30 s, and at pick-up one incremental refresh and the render take well under a second (measured 0.06 s).
+A call that comes before the first pass ends gets "still being read" and uses `read_session`; the first words never
+wait on a full pass.
+
+**At pick-up, unasked.** The line checks the sessions itself at the start of every call: the pick-up note tells the
+talker to open with the delta, before he asks: a greeting and, from the digests, what the sessions did since the last
+call, most important first (finished, failed, a PR, a commit or deploy, background work that came back, a session
+waiting for him, what is running now), in two or three spoken sentences, then an offer of more; or, briefly, that
+nothing happened.
+
+### Reading a whole session
+
+`read_session` reads the full transcript, not only replies: by time (`since`, `before`) or the last `turns`
+exchanges, with `full=true` for each turn's tool calls and their results (results cut at 300 characters, a turn's
+whole text with `at=<its time>`), background work, and its running turn. Turns of notices only (markers, background
+notices that said nothing) are counted, not shown, and never crowd out real exchanges. Each page ends with how to get
+the one before it.
+
+### During a call: fetched, never pushed
+
+The line only reads. Sessions never write anything for it, have no hooks, and never know a call is on. During a call
+the line re-reads the active sessions every `orchestra.watch_s` (default 20 s) and gives the talker what changed
+since the last look, as updates between turns: their replies, consequential tool calls, failures, background
+results, turn ends. (Sessions the line itself runs report through their runs instead, section 6.)
+
+## 6. Answers back into the call
+
+Every run's events become update lines for the talker, delivered between turns when the floor is free (as the working
+session's updates are in the fork mode): each whole message a session writes (cut at 600 characters, with where to read
+the rest), its turn's end (`finished`, `stopped`, `failed: why`) with the tools it used counted, a queued message sent,
+a message handed to a terminal session. The talker decides what to say (its instructions).
+
+## 7. Failure handling
+
+| Failure | What happens |
+|---|---|
+| CLI not installed | Its sessions are absent from the index; its tools answer "not installed on this machine". |
+| Store unreadable, a session file damaged | That session is skipped; the rest are listed. |
+| A run's process fails to start | The tool answers the error; the lock is released. |
+| A run dies or ends with an error | Update `failed: <why>` (exit status, the CLI's error text cut short); the lock is released; its queue is kept and told. |
+| A run puts out nothing for `copy.silent_turn_s` | Killed as hung; update `failed: no output`. |
+| Unknown handle or id | The tool answers so, and suggests `list_sessions`. |
+| The bridge socket is gone | The MCP server answers each tool call with the error; the talker tells him it cannot reach the sessions. |
+| The call ends | Runs go on (they are the sessions' own work); their later events are not delivered (no talker); the next call's index shows their state. |
+| The line stops | Its runs are stopped (interrupt, then kill) and their locks go with the process. |

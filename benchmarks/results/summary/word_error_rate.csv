@@ -1,0 +1,16 @@
+stack,condition,n,median,p90,worst,unit
+N (ours),long,2869,0.0328,,,share
+N (ours),noisy,176,0.1648,,,share
+N (ours),broken sentences,563,0.0533,,,share
+N (ours),real phone clip,128,0.0,,,share
+N (ours),short,361,0.0083,,,share
+LiveKit Agents,long,2869,0.0164,,,share
+LiveKit Agents,noisy,176,0.142,,,share
+LiveKit Agents,broken sentences,563,0.0391,,,share
+LiveKit Agents,real phone clip,128,0.0,,,share
+LiveKit Agents,short,361,0.0083,,,share
+Pipecat,long,2869,0.0174,,,share
+Pipecat,noisy,176,0.1364,,,share
+Pipecat,broken sentences,563,0.0284,,,share
+Pipecat,real phone clip,128,0.0156,,,share
+Pipecat,short,361,0.0083,,,share

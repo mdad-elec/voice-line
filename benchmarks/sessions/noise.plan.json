@@ -1,0 +1,690 @@
+{
+ "session": "noise",
+ "total": 1122.54,
+ "reply_sentences": 5,
+ "note": "a sentence, then the agent's reply (about 16 s); 4 s after the sentence a noise burst with no speech, or nothing (control)",
+ "segments": [
+  {
+   "t0": 12.03,
+   "t1": 14.73,
+   "text": "The round bicycle turned golden near the harbor after lunch.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 39.2,
+   "t1": 41.91,
+   "text": "The dusty bakery felt warm on the hill during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 66.22,
+   "t1": 69.18,
+   "text": "The old lighthouse looked lovely at the edge of town this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 93.37,
+   "t1": 97.26,
+   "text": "The wooden lantern looked lovely beside the garden wall all afternoon.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 121.36,
+   "t1": 124.55,
+   "text": "The round bakery rested behind the library in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 148.8,
+   "t1": 151.88,
+   "text": "The narrow violin smelled of cinnamon under the stone bridge in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 176.0,
+   "t1": 178.58,
+   "text": "The dusty lantern rested beside the garden wall on Sunday.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 202.73,
+   "t1": 205.77,
+   "text": "The round teacher stood still behind the library late in the evening.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 230.73,
+   "t1": 234.59,
+   "text": "The narrow garden gate seemed calm near the harbor during the fair.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 258.71,
+   "t1": 262.06,
+   "text": "The gentle fountain caught the light beside the garden wall in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 286.18,
+   "t1": 288.5,
+   "text": "The narrow notebook seemed calm beside the garden wall this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 312.61,
+   "t1": 315.05,
+   "text": "The narrow orchard turned golden near the harbor all afternoon.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 339.35,
+   "t1": 341.91,
+   "text": "The bright river turned golden under the stone bridge on Sunday.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 366.92,
+   "t1": 370.07,
+   "text": "The tall boat drifted slowly along the canal late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 394.18,
+   "t1": 397.05,
+   "text": "The round fountain drifted slowly behind the library before the rain.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 421.15,
+   "t1": 423.97,
+   "text": "The yellow orchard smelled of cinnamon under the stone bridge this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 448.44,
+   "t1": 450.96,
+   "text": "The bright blanket waited near the harbor after lunch.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 475.41,
+   "t1": 478.66,
+   "text": "The narrow lantern rested near the harbor late in the evening.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 17
+  },
+  {
+   "t0": 502.75,
+   "t1": 506.7,
+   "text": "The old boat glowed softly behind the library late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 18
+  },
+  {
+   "t0": 530.82,
+   "t1": 534.05,
+   "text": "The tall market stall felt warm at the edge of town before the rain.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 19
+  },
+  {
+   "t0": 558.17,
+   "t1": 560.56,
+   "text": "The yellow orchard felt warm along the canal during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 584.73,
+   "t1": 587.43,
+   "text": "The wooden teacher looked lovely at the edge of town before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 611.58,
+   "t1": 614.63,
+   "text": "The old boat glowed softly by the old mill in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 638.77,
+   "t1": 642.82,
+   "text": "The dusty garden gate smelled of cinnamon near the harbor during the fair.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 23
+  },
+  {
+   "t0": 666.98,
+   "t1": 669.82,
+   "text": "The quiet bakery seemed calm across the square before the rain.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 693.94,
+   "t1": 696.49,
+   "text": "The narrow fountain seemed calm beside the garden wall in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 720.79,
+   "t1": 723.28,
+   "text": "The bright garden gate caught the light at the edge of town during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 747.6,
+   "t1": 750.22,
+   "text": "The quiet kitten sat empty under the stone bridge after lunch.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 775.14,
+   "t1": 778.3,
+   "text": "The quiet lighthouse seemed calm near the harbor before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 802.4,
+   "t1": 804.65,
+   "text": "The bright blanket looked lovely on the hill before the rain.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 828.77,
+   "t1": 831.5,
+   "text": "The yellow fountain turned golden at the edge of town after lunch.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 30
+  },
+  {
+   "t0": 855.92,
+   "t1": 859.06,
+   "text": "The dusty garden gate turned golden in the courtyard on Sunday.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 31
+  },
+  {
+   "t0": 883.19,
+   "t1": 886.68,
+   "text": "The quiet blanket turned golden behind the library on Sunday.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 32
+  },
+  {
+   "t0": 911.92,
+   "t1": 915.49,
+   "text": "The quiet ferry sat empty near the harbor all afternoon.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 33
+  },
+  {
+   "t0": 939.6,
+   "t1": 942.51,
+   "text": "The tall garden gate waited across the square on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 34
+  },
+  {
+   "t0": 966.62,
+   "t1": 969.28,
+   "text": "The wooden garden gate glowed softly on the hill all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 35
+  },
+  {
+   "t0": 993.4,
+   "t1": 996.31,
+   "text": "The round violin seemed calm at the edge of town on Sunday.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 36
+  },
+  {
+   "t0": 1020.76,
+   "t1": 1023.54,
+   "text": "The red boat felt warm under the stone bridge after lunch.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 37
+  },
+  {
+   "t0": 1047.68,
+   "t1": 1051.18,
+   "text": "The dusty river turned golden across the square this morning.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 38
+  },
+  {
+   "t0": 1075.34,
+   "t1": 1078.47,
+   "text": "The small bicycle caught the light under the stone bridge all afternoon.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 39
+  }
+ ],
+ "trials": [
+  {
+   "id": 0,
+   "kind": "noise",
+   "noise": "cough",
+   "start": 12.03,
+   "end": 14.73,
+   "n_on": 18.82,
+   "n_off": 19.59
+  },
+  {
+   "id": 1,
+   "kind": "noise",
+   "noise": "babble",
+   "start": 39.2,
+   "end": 41.91,
+   "n_on": 46.04,
+   "n_off": 48.54
+  },
+  {
+   "id": 2,
+   "kind": "noise",
+   "noise": "keyboard",
+   "start": 66.22,
+   "end": 69.18,
+   "n_on": 73.34,
+   "n_off": 75.82
+  },
+  {
+   "id": 3,
+   "kind": "noise",
+   "noise": "control",
+   "start": 93.37,
+   "end": 97.26,
+   "n_on": 101.32,
+   "n_off": 103.82
+  },
+  {
+   "id": 4,
+   "kind": "noise",
+   "noise": "cough",
+   "start": 121.36,
+   "end": 124.55,
+   "n_on": 128.75,
+   "n_off": 130.07
+  },
+  {
+   "id": 5,
+   "kind": "noise",
+   "noise": "street",
+   "start": 148.8,
+   "end": 151.88,
+   "n_on": 155.95,
+   "n_off": 158.95
+  },
+  {
+   "id": 6,
+   "kind": "noise",
+   "noise": "cough",
+   "start": 176.0,
+   "end": 178.58,
+   "n_on": 182.68,
+   "n_off": 183.69
+  },
+  {
+   "id": 7,
+   "kind": "noise",
+   "noise": "cough",
+   "start": 202.73,
+   "end": 205.77,
+   "n_on": 209.82,
+   "n_off": 210.9
+  },
+  {
+   "id": 8,
+   "kind": "noise",
+   "noise": "keyboard",
+   "start": 230.73,
+   "end": 234.59,
+   "n_on": 238.68,
+   "n_off": 241.15
+  },
+  {
+   "id": 9,
+   "kind": "noise",
+   "noise": "street",
+   "start": 258.71,
+   "end": 262.06,
+   "n_on": 266.14,
+   "n_off": 269.14
+  },
+  {
+   "id": 10,
+   "kind": "noise",
+   "noise": "control",
+   "start": 286.18,
+   "end": 288.5,
+   "n_on": 292.56,
+   "n_off": 295.06
+  },
+  {
+   "id": 11,
+   "kind": "noise",
+   "noise": "street",
+   "start": 312.61,
+   "end": 315.05,
+   "n_on": 319.12,
+   "n_off": 322.11
+  },
+  {
+   "id": 12,
+   "kind": "noise",
+   "noise": "keyboard",
+   "start": 339.35,
+   "end": 341.91,
+   "n_on": 346.02,
+   "n_off": 348.49
+  },
+  {
+   "id": 13,
+   "kind": "noise",
+   "noise": "street",
+   "start": 366.92,
+   "end": 370.07,
+   "n_on": 374.14,
+   "n_off": 377.14
+  },
+  {
+   "id": 14,
+   "kind": "noise",
+   "noise": "street",
+   "start": 394.18,
+   "end": 397.05,
+   "n_on": 401.12,
+   "n_off": 404.11
+  },
+  {
+   "id": 15,
+   "kind": "noise",
+   "noise": "cough",
+   "start": 421.15,
+   "end": 423.97,
+   "n_on": 428.12,
+   "n_off": 428.86
+  },
+  {
+   "id": 16,
+   "kind": "noise",
+   "noise": "babble",
+   "start": 448.44,
+   "end": 450.96,
+   "n_on": 455.07,
+   "n_off": 457.56
+  },
+  {
+   "id": 17,
+   "kind": "noise",
+   "noise": "babble",
+   "start": 475.41,
+   "end": 478.66,
+   "n_on": 482.71,
+   "n_off": 485.21
+  },
+  {
+   "id": 18,
+   "kind": "noise",
+   "noise": "babble",
+   "start": 502.75,
+   "end": 506.7,
+   "n_on": 510.77,
+   "n_off": 513.26
+  },
+  {
+   "id": 19,
+   "kind": "noise",
+   "noise": "control",
+   "start": 530.82,
+   "end": 534.05,
+   "n_on": 538.13,
+   "n_off": 540.63
+  },
+  {
+   "id": 20,
+   "kind": "noise",
+   "noise": "control",
+   "start": 558.17,
+   "end": 560.56,
+   "n_on": 564.69,
+   "n_off": 567.19
+  },
+  {
+   "id": 21,
+   "kind": "noise",
+   "noise": "street",
+   "start": 584.73,
+   "end": 587.43,
+   "n_on": 591.53,
+   "n_off": 594.53
+  },
+  {
+   "id": 22,
+   "kind": "noise",
+   "noise": "keyboard",
+   "start": 611.58,
+   "end": 614.63,
+   "n_on": 618.72,
+   "n_off": 621.18
+  },
+  {
+   "id": 23,
+   "kind": "noise",
+   "noise": "street",
+   "start": 638.77,
+   "end": 642.82,
+   "n_on": 646.89,
+   "n_off": 649.89
+  },
+  {
+   "id": 24,
+   "kind": "noise",
+   "noise": "control",
+   "start": 666.98,
+   "end": 669.82,
+   "n_on": 673.89,
+   "n_off": 676.39
+  },
+  {
+   "id": 25,
+   "kind": "noise",
+   "noise": "babble",
+   "start": 693.94,
+   "end": 696.49,
+   "n_on": 700.59,
+   "n_off": 703.08
+  },
+  {
+   "id": 26,
+   "kind": "noise",
+   "noise": "cough",
+   "start": 720.79,
+   "end": 723.28,
+   "n_on": 727.36,
+   "n_off": 728.13
+  },
+  {
+   "id": 27,
+   "kind": "noise",
+   "noise": "control",
+   "start": 747.6,
+   "end": 750.22,
+   "n_on": 754.32,
+   "n_off": 756.82
+  },
+  {
+   "id": 28,
+   "kind": "noise",
+   "noise": "street",
+   "start": 775.14,
+   "end": 778.3,
+   "n_on": 782.38,
+   "n_off": 785.32
+  },
+  {
+   "id": 29,
+   "kind": "noise",
+   "noise": "keyboard",
+   "start": 802.4,
+   "end": 804.65,
+   "n_on": 808.89,
+   "n_off": 811.23
+  },
+  {
+   "id": 30,
+   "kind": "noise",
+   "noise": "control",
+   "start": 828.77,
+   "end": 831.5,
+   "n_on": 835.6,
+   "n_off": 838.1
+  },
+  {
+   "id": 31,
+   "kind": "noise",
+   "noise": "cough",
+   "start": 855.92,
+   "end": 859.06,
+   "n_on": 863.22,
+   "n_off": 864.34
+  },
+  {
+   "id": 32,
+   "kind": "noise",
+   "noise": "babble",
+   "start": 883.19,
+   "end": 886.68,
+   "n_on": 890.8,
+   "n_off": 893.28
+  },
+  {
+   "id": 33,
+   "kind": "noise",
+   "noise": "babble",
+   "start": 911.92,
+   "end": 915.49,
+   "n_on": 919.56,
+   "n_off": 922.06
+  },
+  {
+   "id": 34,
+   "kind": "noise",
+   "noise": "keyboard",
+   "start": 939.6,
+   "end": 942.51,
+   "n_on": 946.59,
+   "n_off": 949.05
+  },
+  {
+   "id": 35,
+   "kind": "noise",
+   "noise": "keyboard",
+   "start": 966.62,
+   "end": 969.28,
+   "n_on": 973.39,
+   "n_off": 975.86
+  },
+  {
+   "id": 36,
+   "kind": "noise",
+   "noise": "keyboard",
+   "start": 993.4,
+   "end": 996.31,
+   "n_on": 1000.42,
+   "n_off": 1002.91
+  },
+  {
+   "id": 37,
+   "kind": "noise",
+   "noise": "control",
+   "start": 1020.76,
+   "end": 1023.54,
+   "n_on": 1027.64,
+   "n_off": 1030.14
+  },
+  {
+   "id": 38,
+   "kind": "noise",
+   "noise": "cough",
+   "start": 1047.68,
+   "end": 1051.18,
+   "n_on": 1055.3,
+   "n_off": 1056.75
+  },
+  {
+   "id": 39,
+   "kind": "noise",
+   "noise": "babble",
+   "start": 1075.34,
+   "end": 1078.47,
+   "n_on": 1082.54,
+   "n_off": 1085.04
+  }
+ ]
+}

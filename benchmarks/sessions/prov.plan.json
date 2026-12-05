@@ -1,0 +1,208 @@
+{
+ "session": "prov",
+ "total": 418.7,
+ "reply_sentences": 2,
+ "note": "real provider: pick-up, 12 turns 25 s apart, 2 barge-in tries",
+ "segments": [
+  {
+   "t0": 40.04,
+   "t1": 42.92,
+   "text": "The gentle boat caught the light under the stone bridge during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 68.31,
+   "t1": 71.07,
+   "text": "The old river smelled of cinnamon near the harbor this morning.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 96.19,
+   "t1": 99.67,
+   "text": "The gentle kitten stood still by the old mill late in the evening.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 124.79,
+   "t1": 128.71,
+   "text": "The wooden blanket looked lovely under the stone bridge during the fair.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 135.84,
+   "t1": 139.98,
+   "text": "The yellow violin drifted slowly on the hill late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 103
+  },
+  {
+   "t0": 165.11,
+   "t1": 168.11,
+   "text": "The small kitten glowed softly behind the library this morning.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 193.24,
+   "t1": 195.5,
+   "text": "The wooden notebook rested near the harbor all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 220.7,
+   "t1": 223.45,
+   "text": "The round notebook stood still near the harbor in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 248.61,
+   "t1": 251.86,
+   "text": "The gentle market stall sat empty beside the garden wall this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 258.99,
+   "t1": 261.45,
+   "text": "The small river waited in the courtyard after lunch.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 107
+  },
+  {
+   "t0": 287.53,
+   "t1": 290.76,
+   "text": "The bright blanket sat empty across the square after lunch.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 315.86,
+   "t1": 318.64,
+   "text": "The quiet orchard waited along the canal in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 343.74,
+   "t1": 345.89,
+   "text": "The quiet garden gate waited near the harbor during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 371.07,
+   "t1": 373.61,
+   "text": "The round boat drifted slowly under the stone bridge on Sunday.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  }
+ ],
+ "trials": [
+  {
+   "id": 0,
+   "kind": "short",
+   "end": 42.92,
+   "start": 40.04
+  },
+  {
+   "id": 1,
+   "kind": "short",
+   "end": 71.07,
+   "start": 68.31
+  },
+  {
+   "id": 2,
+   "kind": "short",
+   "end": 99.67,
+   "start": 96.19
+  },
+  {
+   "id": 3,
+   "kind": "short",
+   "end": 128.71,
+   "start": 124.79
+  },
+  {
+   "id": 103,
+   "kind": "barge",
+   "end": 139.98,
+   "start": 135.84,
+   "text": "The yellow violin drifted slowly on the hill late in the evening."
+  },
+  {
+   "id": 4,
+   "kind": "short",
+   "end": 168.11,
+   "start": 165.11
+  },
+  {
+   "id": 5,
+   "kind": "short",
+   "end": 195.5,
+   "start": 193.24
+  },
+  {
+   "id": 6,
+   "kind": "short",
+   "end": 223.45,
+   "start": 220.7
+  },
+  {
+   "id": 7,
+   "kind": "short",
+   "end": 251.86,
+   "start": 248.61
+  },
+  {
+   "id": 107,
+   "kind": "barge",
+   "end": 261.45,
+   "start": 258.99,
+   "text": "The small river waited in the courtyard after lunch."
+  },
+  {
+   "id": 8,
+   "kind": "short",
+   "end": 290.76,
+   "start": 287.53
+  },
+  {
+   "id": 9,
+   "kind": "short",
+   "end": 318.64,
+   "start": 315.86
+  },
+  {
+   "id": 10,
+   "kind": "short",
+   "end": 345.89,
+   "start": 343.74
+  },
+  {
+   "id": 11,
+   "kind": "short",
+   "end": 373.61,
+   "start": 371.07
+  }
+ ]
+}

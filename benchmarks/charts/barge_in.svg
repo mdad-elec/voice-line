@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="238" viewBox="0 0 760 238" font-family='system-ui, -apple-system, "Segoe UI", sans-serif' role="img" aria-label="Talked over: caller's first word to the agent's silence">
+<rect width="760" height="238" rx="8" fill="#fcfcfb"/>
+<text x="16" y="26" font-size="16" font-weight="600" fill="#0b0b0b">Talked over: caller's first word to the agent's silence</text>
+<text x="16" y="46" font-size="12.5" fill="#52514e">The caller starts a new sentence while the agent speaks. Silence = the start of a 0.7 s gap.</text>
+<text x="16" y="63" font-size="12.5" fill="#52514e">Lower is better.</text>
+<rect x="16" y="77" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text x="31" y="86" font-size="12" fill="#52514e">This line</text>
+<rect x="106.4" y="77" width="10" height="10" rx="2" fill="#eb6834"/>
+<text x="121.4" y="86" font-size="12" fill="#52514e">LiveKit Agents</text>
+<rect x="229.8" y="77" width="10" height="10" rx="2" fill="#1baf7a"/>
+<text x="244.8" y="86" font-size="12" fill="#52514e">Pipecat</text>
+<text x="313.0" y="86" font-size="12" fill="#898781">bar = median, dot = slowest</text>
+<line x1="210.00" y1="104" x2="210.00" y2="198" stroke="#c3c2b7" stroke-width="1"/>
+<text x="210.00" y="214" font-size="11" text-anchor="middle" fill="#898781">0 s</text>
+<line x1="269.33" y1="104" x2="269.33" y2="198" stroke="#e1e0d9" stroke-width="1"/>
+<text x="269.33" y="214" font-size="11" text-anchor="middle" fill="#898781">0.5 s</text>
+<line x1="328.67" y1="104" x2="328.67" y2="198" stroke="#e1e0d9" stroke-width="1"/>
+<text x="328.67" y="214" font-size="11" text-anchor="middle" fill="#898781">1 s</text>
+<line x1="388.00" y1="104" x2="388.00" y2="198" stroke="#e1e0d9" stroke-width="1"/>
+<text x="388.00" y="214" font-size="11" text-anchor="middle" fill="#898781">1.5 s</text>
+<line x1="447.33" y1="104" x2="447.33" y2="198" stroke="#e1e0d9" stroke-width="1"/>
+<text x="447.33" y="214" font-size="11" text-anchor="middle" fill="#898781">2 s</text>
+<line x1="506.67" y1="104" x2="506.67" y2="198" stroke="#e1e0d9" stroke-width="1"/>
+<text x="506.67" y="214" font-size="11" text-anchor="middle" fill="#898781">2.5 s</text>
+<line x1="566.00" y1="104" x2="566.00" y2="198" stroke="#e1e0d9" stroke-width="1"/>
+<text x="566.00" y="214" font-size="11" text-anchor="middle" fill="#898781">3 s</text>
+<line x1="625.33" y1="104" x2="625.33" y2="198" stroke="#e1e0d9" stroke-width="1"/>
+<text x="625.33" y="214" font-size="11" text-anchor="middle" fill="#898781">3.5 s</text>
+<line x1="684.67" y1="104" x2="684.67" y2="198" stroke="#e1e0d9" stroke-width="1"/>
+<text x="684.67" y="214" font-size="11" text-anchor="middle" fill="#898781">4 s</text>
+<line x1="744.00" y1="104" x2="744.00" y2="198" stroke="#e1e0d9" stroke-width="1"/>
+<text x="744.00" y="214" font-size="11" text-anchor="middle" fill="#898781">4.5 s</text>
+<text x="16" y="117" font-size="12.5" font-weight="600" fill="#0b0b0b">Caller talks over the agent</text>
+<text x="200" y="139.0" font-size="12" text-anchor="end" fill="#52514e">This line</text>
+<path d="M210,129.0 h79.90 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-79.90 z" fill="#2a78d6"/>
+<line x1="293.90" y1="135.0" x2="463.00" y2="135.0" stroke="#2a78d6" stroke-width="2" stroke-linecap="round"/>
+<circle cx="463.00" cy="135.0" r="4.5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="473.00" y="139.0" font-size="11.5" fill="#52514e">0.71 / 2.13 s (n=30; not honoured 0 of 30)</text>
+<text x="200" y="161.0" font-size="12" text-anchor="end" fill="#52514e">LiveKit Agents</text>
+<path d="M210,151.0 h68.15 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-68.15 z" fill="#eb6834"/>
+<line x1="282.15" y1="157.0" x2="299.36" y2="157.0" stroke="#eb6834" stroke-width="2" stroke-linecap="round"/>
+<circle cx="299.36" cy="157.0" r="4.5" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<text x="309.36" y="161.0" font-size="11.5" fill="#52514e">0.61 / 0.75 s (n=30; not honoured 0 of 30)</text>
+<text x="200" y="183.0" font-size="12" text-anchor="end" fill="#52514e">Pipecat</text>
+<path d="M210,173.0 h59.25 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-59.25 z" fill="#1baf7a"/>
+<line x1="273.25" y1="179.0" x2="282.74" y2="179.0" stroke="#1baf7a" stroke-width="2" stroke-linecap="round"/>
+<circle cx="282.74" cy="179.0" r="4.5" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<text x="292.74" y="183.0" font-size="11.5" fill="#52514e">0.53 / 0.61 s (n=29; not honoured 0 of 29)</text>
+</svg>

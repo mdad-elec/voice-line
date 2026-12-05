@@ -1,0 +1,204 @@
+{
+ "session": "backchannel",
+ "total": 117.11,
+ "reply_sentences": 8,
+ "note": "a first sentence, then while the agent speaks: a short backchannel every 5 s",
+ "segments": [
+  {
+   "t0": 12.06,
+   "t1": 14.5,
+   "text": "The narrow bicycle caught the light at the edge of town this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": -1
+  },
+  {
+   "t0": 19.83,
+   "t1": 20.47,
+   "text": "Mm-hm.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 25.99,
+   "t1": 26.44,
+   "text": "Okay.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 32.75,
+   "t1": 33.34,
+   "text": "Yeah.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 38.46,
+   "t1": 38.8,
+   "text": "Right.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 44.89,
+   "t1": 45.33,
+   "text": "Mm-hm.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 50.44,
+   "t1": 50.74,
+   "text": "Okay.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 55.99,
+   "t1": 56.34,
+   "text": "Yeah.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 62.31,
+   "t1": 62.78,
+   "text": "Right.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 68.11,
+   "t1": 68.53,
+   "text": "Mm-hm.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 74.21,
+   "t1": 74.51,
+   "text": "Okay.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 80.47,
+   "t1": 80.7,
+   "text": "Yeah.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 86.49,
+   "t1": 86.89,
+   "text": "Right.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 11
+  }
+ ],
+ "trials": [
+  {
+   "id": -1,
+   "kind": "short",
+   "start": 12.06,
+   "end": 14.5
+  },
+  {
+   "id": 0,
+   "kind": "backchannel",
+   "start": 19.83,
+   "end": 20.47,
+   "text": "Mm-hm."
+  },
+  {
+   "id": 1,
+   "kind": "backchannel",
+   "start": 25.99,
+   "end": 26.44,
+   "text": "Okay."
+  },
+  {
+   "id": 2,
+   "kind": "backchannel",
+   "start": 32.75,
+   "end": 33.34,
+   "text": "Yeah."
+  },
+  {
+   "id": 3,
+   "kind": "backchannel",
+   "start": 38.46,
+   "end": 38.8,
+   "text": "Right."
+  },
+  {
+   "id": 4,
+   "kind": "backchannel",
+   "start": 44.89,
+   "end": 45.33,
+   "text": "Mm-hm."
+  },
+  {
+   "id": 5,
+   "kind": "backchannel",
+   "start": 50.44,
+   "end": 50.74,
+   "text": "Okay."
+  },
+  {
+   "id": 6,
+   "kind": "backchannel",
+   "start": 55.99,
+   "end": 56.34,
+   "text": "Yeah."
+  },
+  {
+   "id": 7,
+   "kind": "backchannel",
+   "start": 62.31,
+   "end": 62.78,
+   "text": "Right."
+  },
+  {
+   "id": 8,
+   "kind": "backchannel",
+   "start": 68.11,
+   "end": 68.53,
+   "text": "Mm-hm."
+  },
+  {
+   "id": 9,
+   "kind": "backchannel",
+   "start": 74.21,
+   "end": 74.51,
+   "text": "Okay."
+  },
+  {
+   "id": 10,
+   "kind": "backchannel",
+   "start": 80.47,
+   "end": 80.7,
+   "text": "Yeah."
+  },
+  {
+   "id": 11,
+   "kind": "backchannel",
+   "start": 86.49,
+   "end": 86.89,
+   "text": "Right."
+  }
+ ]
+}

@@ -1,0 +1,858 @@
+"""The line. The thin runtime between the core and the world. It feeds the core its inputs (his voice from the audio shell, the
+door's presence, the copy's sentences, time), carries out the core's effects (the thread file, the mouth, the copy), and passes
+the working session's record to the copy as updates. It decides nothing."""
+from __future__ import annotations
+
+import collections
+import json
+import os
+import pathlib
+import queue
+import re
+import time
+
+from . import call_record
+from . import config
+from . import core as C
+from . import handoff as handoffs
+from . import page_state
+from . import record as records
+from .providers import claude
+from . import telemetry
+
+# Design rule: one mind in two seats. Everything the line writes, to the phone seat and into the call record, is in the first
+# person: the computer's work arrives as my own memory, the call record reads as my own call. Nothing names another party.
+# (detail, to report) the exact texts below.
+UPDATE_HEAD = ("(at the computer, since the last update, I wrote and did the following. None of it has been spoken on this "
+               "call.)")
+UPDATE_RULE = ("(I speak only if he would want to hear it now: something he asked for is finished, something failed, or he "
+               "must decide; and only what my own sentences on this call do not already hold. Otherwise I reply exactly "
+               "[silent] and nothing else.)")
+BESIDE_HEAD = "(what I have already said on this call about it, from my call record:"
+BESIDE_SINCE_FLAG = 8       # (detail, to report) with a flag raised on this call: my sentences since the turn that raised it, at most this many
+BESIDE_LAST = 4             # (detail, to report) with none: my last few sentences
+# The phone rule rides on each of his messages (rules in the appended system prompt lost to the session's habits in a replay;
+# attached to the message they held). Not written into the call record.
+PHONE_RULE = ("(phone rule: I answer him in one short sentence, two at most, never more than three, and my first sentence "
+              "comes before any look-up; I speak as \"I\" and never name another party: no \"session\", \"talker\", "
+              "\"copy\", \"computer side\" or \"agent\". When he asks for an act now, gives a ruling, or a design talk has "
+              "settled, I end my reply with one tag: [flag: do], [flag: decided] or [flag: direction], and for direction "
+              "[flag: direction from N] with N the call-record line where that talk began. A question I can answer, a concern "
+              "he is still thinking through, agreement in the middle of a walk-through, or a point about how I myself behave "
+              "is not a flag. I never promise a change to how I myself behave: I say the point is noted for the design. "
+              "Anything not meant for him goes in "
+              "square brackets and is never spoken. I reply exactly [silent] only when there is nothing to say, never to a "
+              "decision or an ask.)")
+# (detail, to report) A fact told at pick-up. When the copy starts, Claude Code itself queues into its first turn notices about
+# background tasks, agents and shells of the record it was forked from (failed, stopped, "didn't finish before the previous
+# session ended"). They describe the copy's own new process, which has none of them; the working session's are alive and not
+# visible to the copy. The line cannot remove them (they are added inside the copy's process; no flag of `claude` stops them).
+START_NOTICES_FACT = ("(a fact about my start on this call: any notice about background tasks, agents or shells that came as I "
+                      "picked up this call, such as one saying they failed, were stopped, or «didn't finish before the "
+                      "previous session ended», is about my own new process on this call, which started with none of them. "
+                      "It says nothing about the work at the computer, whose tasks, agents and shells I cannot see from "
+                      "here. What the work at the computer is doing I know only from my memory up to this call and from "
+                      "the \"(at the computer, since the last update …)\" entries that come to me on it. I do not report "
+                      "such notices to him as events.)")
+PICKUP_RULE = "(phone rule: I greet him in one or two short sentences, the most important new thing first.)"
+FLAG_KINDS = ("do", "decided", "direction")
+_FLAG = re.compile(r"^flag\s*:\s*(do|decided|direction)(?:\s+from\s+(\d+))?\s*$", re.I)
+# the call record's own labels (detail, to report): his words as I heard them, my sentences as heard, cut or never said
+HEARD, ALSO_HEARD, SAID, CUT, NOT_SAID = "I heard", "I also heard", "I said", "I was cut before saying", "I did not say"
+UPDATE_SETTLE_S = config.settings().copy.update_settle_s       # entries arriving within this of each other go together in one delivery
+INLINE_CHARS = 600          # a result or tool input longer than this is given by its place in the record, not inline
+# What the hand-off's watch saw (handoff.py), told to me as an update (detail, to report). Never silent: a hand-off that started
+# no turn, or whose turn could not use its tools, is told with its real reason, so I can say so to him at once.
+HANDOFF_FAILED = "what I passed on to my work at the computer did not go through: {why}. Nothing of it is being done there."
+HANDOFF_WAITING = "what I passed on to my work at the computer is waiting: {why}."
+HANDOFF_LATE = "what I passed on to my work at the computer, which I had found not taken in, was taken in after all."
+HANDOFF_UNTOLD = "(a fact from before this call: {text})"
+BUSY_STALE_S = 900.0        # a tool call counts as running at most this long after the last line of the session's record
+                            # (a session that died in the middle of a tool call writes no result)
+
+
+def _hms(at):
+    return (at or "")[11:19] + "Z" if at and len(at) >= 19 else ""
+
+
+def update_line(fact, record_path):
+    """One record fact -> one labelled line for the talker (None: not delivered). Nothing is summarised: what is too long is
+    given by its line in the record, which the talker can read with its own Read tool."""
+    kind = fact[0]
+    if kind == "said":
+        return f"[{_hms(fact[2])}] wrote: {fact[1]}"
+    if kind == "step":
+        name, inp, at = fact[1], fact[2], fact[3]
+        line = fact[5] if len(fact) > 5 else None
+        body = json.dumps(inp, ensure_ascii=False)
+        if len(body) > INLINE_CHARS:
+            short = {k: (v if not isinstance(v, str) or len(v) <= 200 else v[:200] + f"… ({len(v)} chars)") for k, v in inp.items()}
+            body = json.dumps(short, ensure_ascii=False) + (f" (whole at {record_path} line {line})" if line else "")
+        return f"[{_hms(at)}] step {name}: {body}"
+    if kind == "result":
+        name, text, at, line = fact[1], fact[2] or "", fact[3], fact[4]
+        if len(text) > INLINE_CHARS:
+            return f"[{_hms(at)}] result of {name}: {text.count(chr(10)) + 1} lines, {len(text)} chars; read it at {record_path} line {line}"
+        return f"[{_hms(at)}] result of {name}: {' '.join(text.split())}"
+    return None
+
+
+def parse_flag(inner):
+    """The inner text of a [flag: …] tag -> (kind, from line or None), or None when it is not one of the three kinds."""
+    m = _FLAG.match(inner.strip())
+    if not m:
+        return None
+    return m.group(1).lower(), (int(m.group(2)) if m.group(2) else None)
+
+
+def pickup_note(call, calls_dir, now_path, presence):
+    """The phone seat's first turn, built by the line (detail, to report)."""
+    parts = [f"(call note: the call has started (call {call}). He is on the phone now and hears only what I say. I greet him "
+             "and tell him briefly, in my own words, what is new for him; I do not go over what he already knows.)"]
+    if presence:
+        seen = (f" and the reply he saw there ended at {_hms(presence['seen_at'])}"
+                + (f", ending «{presence['seen_said'][-160:]}»" if presence.get("seen_said") else "")) if presence.get("seen_at") else ""
+        parts.append(f"He was last at the computer at {_hms(presence['typed_at'])}: his last typed message began "
+                     f"«{presence['typed'][:160]}»{seen}. He has seen everything up to there.")
+    else:
+        parts.append("He has not typed to me at the computer in this conversation.")
+    parts.append(START_NOTICES_FACT)
+    earlier = sorted(p for p in pathlib.Path(calls_dir).glob("call-*.txt") if p != pathlib.Path(now_path))
+    if earlier:
+        last = earlier[-1]
+        heard = [ln for ln in last.read_text().splitlines() if any(f"  {w}:" in ln for w in (HEARD, ALSO_HEARD, SAID, CUT, NOT_SAID, "call"))]
+        parts.append(f"My last call with him ({last}), as my call record has it (\"{SAID}\" lines he heard; \"{CUT}\" and "
+                     f"\"{NOT_SAID}\" lines he did not):\n" + "\n".join(heard[-40:]))
+        if len(earlier) > 1:
+            parts.append("My older call records: " + ", ".join(str(p) for p in earlier[-6:-1]))
+    parts.append(PICKUP_RULE)
+    return "\n\n".join(parts)
+
+
+class Transcript:
+    """The voice thread's one file. Lines are only added; a torn last line (power cut) is cut off and kept beside the file."""
+
+    def __init__(self, path):
+        self.path = pathlib.Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.torn = None
+
+    def load(self):
+        if not self.path.exists():
+            return []
+        data = self.path.read_bytes()
+        out, at, good_end = [], 0, 0
+        for raw in data.splitlines(keepends=True):
+            start, at = at, at + len(raw)
+            if not raw.strip():
+                good_end = at
+                continue
+            try:
+                if not raw.endswith(b"\n"):
+                    raise ValueError("the last line has no end")
+                entry = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                if data[at:].strip(b" \t\r\n\0"):
+                    raise ValueError(f"{self.path}: a damaged line at byte {start} with whole lines after it; this is not a torn tail")
+                break
+            out.append(entry)
+            good_end = at
+        if good_end < len(data):
+            kept = self.path.with_name(self.path.name + time.strftime(".torn-%Y%m%dT%H%M%SZ", time.gmtime()))
+            kept.write_bytes(data[good_end:])
+            with self.path.open("r+b") as f:
+                f.truncate(good_end)
+                f.flush()
+                os.fsync(f.fileno())
+            self.torn = (len(data) - good_end, str(kept))
+        return out
+
+    def add(self, entry):
+        fd = os.open(str(self.path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            data = (json.dumps(entry, ensure_ascii=False) + "\n").encode()
+            if os.write(fd, data) != len(data):
+                raise OSError("short transcript write")
+            if entry.get("k") in ("he", "end", "post", "got", "hold") or entry.get("what") in ("owed", "presence"):
+                os.fsync(fd)            # (held words and endings must survive a crash: R1, R6)
+        finally:
+            os.close(fd)
+
+
+class Line:
+    def __init__(self, transcript, door, follower, clock=time.time, log=None, *, talker, handoff=None, handoff_markers=True):
+        if talker is None:
+            raise ValueError("the line needs a talker (providers.claude.TalkerConfig): a copy of the working session per call")
+        self.transcript, self.door, self.follower, self.clock = transcript, door, follower, clock
+        self.talker = talker            # providers.claude.TalkerConfig: a copy (fork) of the working session per call
+        # (handoff.py) the one way in to the working session, and its watch; the markers go through it unless the line has no
+        # working session of its own (orchestra mode: there it carries only the talker's messages to session.id)
+        self.handoff = handoff or handoffs.Direct(door)
+        self.handoff_markers = handoff_markers
+        self.handoff_untold = []        # hand-off failures seen with no call open: told at the next pick-up
+        self.fork, self.call_rec, self.call_id = None, None, None
+        self.from_fork = queue.Queue()  # ("sentence", text) | ("end", subtype): from the fork's reader thread
+        self.fork_turn, self.flag_from = 0, 1
+        self.pid_owner = {}             # (numbers only) a piece of the copy's reply -> the turn it belongs to
+        self.unended = collections.deque()  # (numbers only) turns sent and not yet ended, oldest first: what the copy sends belongs to the oldest
+        self.turn_uids, self.waiting_uids = [], []   # his posts carried by the copy's current turn / by his_waiting
+        self.turn_said = 0              # sentences the copy's current turn has produced
+        self.turn_open = False          # a turn was sent whose end has not been pumped yet (its process may already be gone)
+        # Design rule: what he did not hear of mine (a cut, sentences never said) is told
+        # to me ONCE, with my very next turn of whatever kind (his words, an update), and never carried past it.
+        self.notes = []                 # call notes owed to my next turn (a cut note)
+        self.never = []                 # my sentences never said since my last turn was sent (one note with the next turn)
+        self.fork_kind = None           # what the fork's current turn answers: "his" words, an "update", the "pickup"
+        self.his_waiting = None         # his words that came during an update/pick-up turn: sent when that turn ends
+        self.updates, self.update_newest = [], 0.0
+        self.usage = []                 # (kind, usage, cost) per fork turn: the seat cost
+        self.markers_owed = []          # ended markers the door refused: posted again at every look until they go
+        self.last_his = None            # (fork turn, his words) of his last message to the copy
+        self.dropping = False           # a superseded turn of the copy is ending: what it still says is not spoken
+        self.telemetry = telemetry.Telemetry(on_line=self._timing_line)
+        self.inbox = queue.Queue()      # (orchestrator mode) update lines from the runs' threads, taken in on the line's thread
+        self.media_wait = None          # a call whose sound has not connected yet: no record, no marker, no copy until it does   # the call's numbers (measured here, shown on the page)
+        # what the page shows beside the conversation (page_state): the copy's start and its first read, the working session's
+        # tool calls; and whether the working session is in a turn (the working sound)
+        self.copy_state, self.pickup = None, None   # None | "up" | "failed: <why>";  None | "reading" | "done" | "failed: <why>"
+        self.tools_open, self.session_seen = 0, 0.0     # the working session's tool calls started and not yet ended
+        self.tool_starts = 0            # the working session's tool calls started, in all (one tool-call sound each)
+        self.session_busy = False       # the working session is in a turn (any line of its record but a turn end)
+        self.there_why = ""             # why the working session is away (the door's word), for the page
+        self.tools, self.tools_n = collections.deque(maxlen=page_state.TOOL_KEEP), 0
+        self.core = C.Core(transcript.load())
+        self.mouth = None
+        self.log = log or (lambda *a: None)
+        self.on_view = None
+        self.trace = []                 # (at, input, effects): the replay's evidence
+        self.keep_trace = False
+        if transcript.torn:
+            self.log(f"thread: cut a torn tail of {transcript.torn[0]} bytes (kept at {transcript.torn[1]})")
+
+    # ------------------------------------------------------------------------------------------------- inputs in
+    def feed(self, inp, media_pending=False):
+        if isinstance(inp, C.CallStart):
+            if media_pending:               # (a WebRTC call: nothing of the phone seat until its sound connects)
+                self.media_wait = inp.call
+            else:
+                self._call_start(inp.call)
+        at = self.clock()
+        if self.call_rec is not None:
+            self._measure(inp, at)
+        effects = self.core.step(inp, at)
+        if self.keep_trace:
+            self.trace.append((at, inp, effects))
+        for e in effects:
+            self._do(e)
+        if isinstance(inp, C.CallStart):
+            self._copy_level()
+        if isinstance(inp, C.CallEnd):
+            self._call_end(inp.why)
+        if self.on_view is not None:
+            self.on_view()
+        return effects
+
+    def _do(self, e):
+        if isinstance(e, C.Append):
+            self.transcript.add(e.entry)
+            self._to_call_record(e.entry)
+        elif isinstance(e, C.ToTalker):
+            self._to_fork(e)
+        elif isinstance(e, C.TalkerCut):
+            self._fork_cut(e)
+        elif isinstance(e, C.Say):
+            refs = next((p.refs for p in self.core.pieces if p.pid == e.pid), None) or []
+            if refs and str(refs[0]).startswith("t") and str(refs[0])[1:].isdigit():
+                self.telemetry.say(e.pid, self.pid_owner.pop(e.pid, int(str(refs[0])[1:])))
+            if self.mouth is not None:
+                self.mouth.say(e)
+        elif isinstance(e, C.Prepare):
+            if self.mouth is not None and hasattr(self.mouth, "prepare"):
+                self.mouth.prepare(e)
+        elif isinstance(e, C.CloseSpeech):
+            if self.mouth is not None:
+                self.mouth.close(e.turn)
+        elif isinstance(e, C.Cut):
+            self.log(f"my voice cut: {e.why}")
+            if self.mouth is not None:
+                self.mouth.cut()
+        elif isinstance(e, C.Pause):
+            self.log(f"my voice paused: {e.why}")
+            if self.mouth is not None:
+                self.mouth.pause()
+        elif isinstance(e, C.Resume):
+            self.log("my voice resumed in place")
+            if self.mouth is not None:
+                self.mouth.resume()
+        elif isinstance(e, (C.Duck, C.Unduck)):
+            if self.mouth is not None:
+                self.mouth.duck(isinstance(e, C.Duck))
+
+    # ------------------------------------------------------------------------------------------------- the talker (fork)
+    def _call_start(self, call):
+        cfg = self.talker
+        self.call_id = call
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        self.call_rec = call_record.CallRecord(pathlib.Path(cfg.calls_dir) / f"call-{stamp}-{call}.txt")
+        self.call_rec.add("call", f"started (call {call})")
+        self.telemetry.call_start(self.clock())
+        self.flag_from, self.flag_pending, self.flag_turn_line, self.his_turn_line = 1, None, None, None
+        self.notes, self.never, self.last_his, self.dropping = [], [], None, False
+        self.turn_open, self.turn_uids, self.waiting_uids = False, [], []
+        self.told_upto = 0              # the call record's length when my last turn was sent (what was told in notes by then)
+        self._post_marker(f"[my phone call {call} · started · record {self.call_rec.path} · from line 1]")
+
+        def sentence(text):
+            self.from_fork.put(("sentence", text))
+            if cfg.wake:
+                cfg.wake()
+
+        def end(sub):
+            self.from_fork.put(("end", sub))
+            if cfg.wake:
+                cfg.wake()
+        def tool(name, inp):
+            self.from_fork.put(("tool", (name, inp, self.clock())))   # (timed as it arrives: a look-up before my first word)
+
+        def tag(inner):
+            self.from_fork.put(("tag", inner))
+
+        def usage(u, cost):
+            self.usage.append((self.fork_kind, u, cost))
+            self.from_fork.put(("usage", u))
+
+        def first_text():
+            self.from_fork.put(("first_text", self.clock()))     # (timed here, on the reader thread, as it arrives)
+        self.updates, self.his_waiting, self.fork_kind = [], None, None
+        self.unended.clear()
+        self.copy_state, self.pickup = None, None
+        if cfg.make is not None:        # (another provider's copy: providers.codex.CodexForkTalker)
+            self.fork = cfg.make(call, sentence, end, self.log, tool, usage, tag)
+        else:
+            self.fork = claude.ForkTalker(cfg.command(call), sentence, end, log=self.log, on_tool=tool, on_usage=usage,
+                                            on_text=first_text, on_tag=tag)
+        try:
+            self.fork.start()
+        except OSError as x:
+            self.log(f"talker did not start: {type(x).__name__}")
+            self.call_rec.add("fault", f"I could not start on the phone: {type(x).__name__}")
+            self.fork = None
+            self.copy_state = f"failed: {type(x).__name__}"
+            return
+        self.copy_state = "up"
+        if cfg.pickup is not None:      # (orchestrator mode: the talker's own pick-up, no working session)
+            note = cfg.pickup(call)
+        else:
+            record = self.door.record()
+            find = cfg.presence or records.presence_point
+            note = pickup_note(call, cfg.calls_dir, self.call_rec.path, find(record) if record else None)
+        if self.handoff_untold:
+            note += "\n\n" + "\n".join(HANDOFF_UNTOLD.format(text=t) for t in self.handoff_untold)
+            self.handoff_untold = []
+        self.call_rec.add("pick-up", "begun")
+        self._send_fork(note, "pickup")
+        self.pickup = "reading"
+        if self.core.call == call:          # (a copy is running: what was kept while none was goes in now, stamped with this
+            self._copy_level()              #  call; a call not yet in the core does it right after its start, in feed)
+
+    def media_connected(self):
+        """The call's sound connected (the leg says so once): now the record, the started marker and the copy."""
+        call, self.media_wait = self.media_wait, None
+        if call is not None and call == self.core.call and self.call_rec is None:
+            self._call_start(call)
+            if self.on_view is not None:
+                self.on_view()
+
+    def _call_end(self, why):
+        """The ended marker ALWAYS goes (the working session reads the rest of the call there: an unflagged ruling arrives
+        late, never not at all): whatever the fork did, and if the door refuses it now, it is posted again until it goes."""
+        if self.media_wait is not None:     # (its sound never connected: no copy was made, nothing to end but the line's call)
+            self.log(f"call {self.media_wait} ended before its sound connected ({why}): no copy was made")
+            self.media_wait = None
+            return
+        if self.call_rec is None:
+            self._recover_open_calls(why)
+            return
+        # the call has ended (the core speaks nothing more): what the copy still sends is written as not said
+        try:
+            self._drain_unsaid()
+            if self.fork is not None and self.fork.in_turn:
+                self.call_rec.add(NOT_SAID, "(a reply was still being written when the call ended)")
+        except Exception as x:  # noqa: BLE001
+            self.log(f"drain at call end: {type(x).__name__}")
+        try:
+            if self.fork is not None:
+                self.fork.stop()
+        except Exception as x:  # noqa: BLE001
+            self.log(f"fork stop at call end: {type(x).__name__}")
+        try:
+            self._drain_unsaid()                # (what came while it stopped)
+            self._raise_flag()                  # (a flag given up to the end still posts its marker)
+        except Exception as x:  # noqa: BLE001
+            self.log(f"flags at call end: {type(x).__name__}")
+        self.fork = None
+        # his words still waiting for a turn never reached a copy: they are kept (the next call's copy takes them, once)
+        waiting, self.waiting_uids, self.his_waiting = self.waiting_uids, [], None
+        for uid in waiting:
+            self.feed(C.Lost(uid, "the call ended before they went in"))
+        self._copy_level()
+        try:
+            self.telemetry.call_end(self.clock())   # (what is still open gets its timing line before the end line)
+        except Exception as x:  # noqa: BLE001
+            self.log(f"numbers at call end: {type(x).__name__}")
+        rec, call, self.call_rec = self.call_rec, self.call_id, None
+        self._end_marker(rec, call, why)
+
+    def _end_marker(self, rec, call, why):
+        last = rec.add("call", f"ended ({why})")
+        self._post_marker(f"[my phone call {call} · ended · record {rec.path} · last line {last}]", rec=rec, keep=True)
+
+    def _recover_open_calls(self, why="the line restarted mid-call"):
+        """After a restart (or any end that lost the call's state): every call transcript with no end gets its end line and
+        its ended marker."""
+        for path in sorted(pathlib.Path(self.talker.calls_dir).glob("call-*.txt")):
+            if self.call_rec is not None and path == self.call_rec.path:
+                continue
+            lines = path.read_text().splitlines()
+            if any("  call: ended" in ln for ln in lines):
+                continue
+            call = path.stem.split("-", 2)[2] if path.stem.count("-") >= 2 else path.stem
+            self._end_marker(call_record.CallRecord(path), call, why)
+
+    def _send(self, text):
+        """A marker into the working session: through the hand-off (its driver and its watch)."""
+        if not self.handoff_markers:
+            return self.door.post(text)
+        ok, why, _ = self.handoff.send(text)
+        return ok, why
+
+    def send_to_session(self, text):
+        """(orchestra mode, any thread) The talker's message to session.id, while that session is open elsewhere: through the
+        hand-off (orchestrator.inbox_post). -> (ok, why)"""
+        ok, why, _ = self.handoff.send(text)
+        if self.talker.wake:
+            self.talker.wake()
+        return ok, why
+
+    def _post_marker(self, text, rec=None, keep=False):
+        rec = rec or self.call_rec
+        ok, why = self._send(text)
+        self.log(f"marker {'posted' if ok else 'refused: ' + why}: {text[:60]}")
+        if not ok:
+            if rec is not None:
+                rec.add("marker", f"not delivered ({why})" + ("; posted again when the session is there" if keep else ""))
+            if keep:
+                self.markers_owed.append(text)
+
+    def _post_owed_markers(self):
+        while self.markers_owed:
+            ok, why = self._send(self.markers_owed[0])
+            if not ok:
+                return
+            self.log(f"marker posted late: {self.markers_owed.pop(0)[:60]}")
+
+    def _answered(self, turn):
+        """His words sent with fork turn `turn` count as answered once ANY sentence of mine sounded after
+        them: of that turn's reply or of any later turn (an update, a pick-up). In one call my reply to his first words
+        was cut unheard, an update then said it, and his next words still carried "my answer never sounded": said again."""
+        return any(x["k"] == "me" and x.get("kind") == "talk" and len(x.get("refs") or []) == 1
+                   and str(x["refs"][0]).startswith("t") and str(x["refs"][0])[1:].isdigit() and int(str(x["refs"][0])[1:]) >= turn
+                   and x.get("call") == self.core.call      # (the copy's turns count from 1 again at every call)
+                   for x in self.core.entries)
+
+    def _to_fork(self, e):
+        words = e.text.split("\n", 1)[1] if "\n" in e.text else e.text
+        unanswered = ""
+        if self.last_his is not None and not self._answered(self.last_his[0]):
+            # (detail, to report) his earlier words got no answer that sounded before he spoke again: that turn of the copy
+            # is stopped and nothing of it is spoken; the copy answers once, knowing both
+            unanswered = f"(call note: before this I heard «{self.last_his[1]}» and my answer to it never sounded; I answer both at once.)"
+            if self.call_rec is not None:
+                self.call_rec.add("superseded", "my answer to the words before had not sounded when I heard these")
+            if self.fork is not None and self.fork.in_turn and self.fork_kind == "his":
+                self.dropping = True
+                try:
+                    self.fork.interrupt()
+                except (RuntimeError, OSError):
+                    pass
+        first = None
+        for ln in words.splitlines():
+            if self.call_rec is None:
+                break
+            if ln.startswith("(second reading: ") and ln.endswith(")"):
+                n = self.call_rec.add(ALSO_HEARD, ln[len("(second reading: "):-1])
+            else:
+                n = self.call_rec.add(HEARD, ln)
+            first = first or n
+        self.his_turn_line = first or self.his_turn_line
+        self.telemetry.words_in(self.clock())
+        if self.fork is None or not self.fork.alive:
+            self.feed(C.PostFailed(e.uid, "the talker is not running"))
+            return
+        note = unanswered
+        rule = self.talker.turn_rule if self.talker.turn_rule is not None else PHONE_RULE
+        head, _, rest = e.text.partition("\n")
+        if first and head.endswith("]"):        # (the record line his words begin on: a design talk's start can be cited)
+            head = head[:-1] + f" · record line {first}]"
+        text = (note + "\n" if note else "") + head + ("\n" + rest if rest else "") + ("\n" + rule if rule else "")
+        try:
+            if (self.fork.in_turn or self.turn_open) and not getattr(self.fork, "queues_mid_turn", True) \
+                    and not (self.fork_kind in ("update", "pickup") or self.dropping):
+                # (a copy that takes one turn at a time: his words wait here for this turn's end, never on the line's
+                # thread; the turn's answer has begun to sound, so it is not interrupted)
+                self.his_waiting = (self.his_waiting + "\n" if self.his_waiting else "") + text
+                self.waiting_uids.append(e.uid)
+            elif (self.fork.in_turn or self.turn_open) and (self.fork_kind in ("update", "pickup") or self.dropping):
+                # (detail, to report) his words never wait behind an update: that turn is interrupted, his go next;
+                # What it still sends after his words is not spoken (written as not said, told with his words)
+                self.his_waiting = (self.his_waiting + "\n" if self.his_waiting else "") + text
+                self.waiting_uids.append(e.uid)
+                self.dropping = True
+                if self.fork_kind != "pickup":
+                    self.fork.interrupt()
+                # The pick-up turn is NOT interrupted. It is the copy's first read of the whole working
+                # session, never cached (every pick-up wrote 230-307k tokens of cache and read 0-26k); interrupted, that
+                # read is thrown away and his words pay it again (6.8 s lost, then 9.6 s to the first token). Let to end,
+                # nothing of it is spoken (written as not said, told once with his words) and his words are answered from
+                # the read it cached (2.2 s in one call, where the interrupt came before the copy was up and was ignored).
+            else:
+                self._send_fork(text, "his", uids=(self.turn_uids if unanswered else []) + [e.uid])
+        except (RuntimeError, OSError) as x:
+            self.feed(C.PostFailed(e.uid, f"the talker: {type(x).__name__}"))
+            return
+        self.feed(C.Read(e.uid))
+
+    def _owed_notes(self):
+        """The call notes owed to my next turn, whatever its kind, then cleared (told once, never carried past it)."""
+        notes = list(self.notes)
+        if self.never:
+            notes.append(f"(call note: these sentences of mine were never said: «{' '.join(self.never)}».)")
+        self.notes, self.never = [], []
+        return notes
+
+    def _send_fork(self, text, kind, uids=()):
+        notes = self._owed_notes()
+        if notes:
+            text = "\n".join(notes) + "\n" + text
+        if self.call_rec is not None and self.call_rec.path.exists():
+            self.told_upto = len(self.call_rec.path.read_text().splitlines())
+        self.fork_turn += 1
+        self.fork_kind = kind
+        self.turn_uids, self.turn_said, self.turn_open = list(uids), 0, True
+        self.telemetry.sent(self.fork_turn, kind, self.clock())
+        if kind == "his":
+            words = [w for w in text.split("(phone rule:")[0].strip().splitlines() if not w.startswith("(call note")]
+            self.last_his = (self.fork_turn, " ".join(words[1:]) or " ".join(words))
+        self.fork.send(text)
+        self.unended.append(self.fork_turn)
+
+    def _owner(self):
+        """(numbers only) The turn what the copy sends now belongs to: the oldest one sent and not yet ended. His words
+        written to the copy while a turn runs do not make what that turn still sends theirs: its sentences and its end
+        count for the running turn."""
+        return self.unended[0] if self.unended else self.fork_turn
+
+    def add_update(self, text):
+        """(orchestrator mode, any thread) One line of what the sessions the talker runs did: delivered as an update in a
+        call, between turns, like the working session's entries; outside a call it is not kept (the next call's index
+        shows where each session stands)."""
+        self.inbox.put(text)
+        if self.talker.wake:
+            self.talker.wake()
+
+    def _take_inbox(self):
+        while not self.inbox.empty():
+            text = self.inbox.get()
+            if self.call_rec is not None:
+                self.updates.append(f"[{time.strftime('%H:%M:%S', time.gmtime(self.clock()))}Z] {text}")
+                self.update_newest = self.clock()
+
+    def _deliver_updates(self):
+        """The working session's entries, coalesced, between turns, never over speech (his or the talker's)."""
+        self._take_inbox()
+        if (not self.updates or self.fork is None or not self.fork.alive or self.fork.in_turn or self.turn_open
+                or self.his_waiting):      # (his words waiting for a turn go first; a turn whose end is not in yet is still open)
+            return
+        # (design rule: they wait in this queue, kept and merged, until the floor is free on both sides; see Core.floor_free)
+        if not self.core.floor_free(self.clock()) or self.clock() - self.update_newest < UPDATE_SETTLE_S:
+            return
+        lines, self.updates = self.updates, []
+        beside = self.said_beside()
+        head = self.talker.update_head if self.talker.update_head is not None else UPDATE_HEAD
+        rule = self.talker.update_rule if self.talker.update_rule is not None else UPDATE_RULE
+        text = "\n".join([head] + lines + ([BESIDE_HEAD] + beside + [")"] if beside else []) + [rule])
+        try:
+            self._send_fork(text, "update")
+        except (RuntimeError, OSError):
+            return
+        self.telemetry.update_entries(len(lines))
+        if self.call_rec is not None:
+            self.call_rec.add("update from the computer", f"{len(lines)} entries, {len(beside)} of my sentences beside them")
+
+    def said_beside(self):
+        """One answer to one ask, on the phone side: my own sentences on this call, from the call record (not from memory),
+        each marked heard, cut or not said: since the turn that raised the last flag, or else the last few."""
+        if self.call_rec is None or not self.call_rec.path.exists():
+            return []
+        marks = {SAID: "heard", CUT: "cut, not heard", NOT_SAID: "not said"}
+        out = []
+        for n, ln in enumerate(self.call_rec.path.read_text().splitlines(), 1):
+            if self.flag_turn_line is not None and n < self.flag_turn_line:
+                continue
+            for label, mark in marks.items():
+                if f"  {label}: " in ln:
+                    if label != SAID and n <= getattr(self, "told_upto", 0):
+                        continue        # (told to me once already, in a note with an earlier turn)
+                    if label == SAID:
+                        # A cut or unsaid sentence of mine followed by one he heard is no longer what he has not
+                        # heard (it was told to me once, with my next turn): it is not placed beside again
+                        out = [x for x in out if x.startswith("- heard: ")]
+                    out.append(f"- {mark}: «{ln.split(f'  {label}: ', 1)[1]}»")
+        return out[-BESIDE_SINCE_FLAG:] if self.flag_turn_line is not None else out[-BESIDE_LAST:]
+
+    def _fork_cut(self, e):
+        """His voice cut the talker's reply: the turn is interrupted, and the talker is told what he heard and what not."""
+        if self.fork is not None:
+            try:
+                self.fork.interrupt()
+            except (RuntimeError, OSError):
+                pass
+        heard = " ".join(e.heard) or "nothing"
+        self.notes.append(f"(call note: he cut me off. Of my reply he heard: «{heard}». He did not hear: «{' '.join(e.unheard)}».)")
+        if self.call_rec is not None:
+            self.call_rec.add(CUT, " ".join(e.unheard))
+
+    def _to_call_record(self, entry):
+        if self.call_rec is None:
+            return
+        k = entry.get("k")
+        if k == "me" and entry.get("kind") == "talk":
+            self.call_rec.add(SAID, entry.get("text", ""))
+        elif k == "unsaid" and entry.get("texts"):
+            self.call_rec.add(NOT_SAID, " ".join(entry["texts"]))
+            self.never += list(entry["texts"])
+        elif k == "he" and entry.get("unread"):
+            self.call_rec.add(HEARD, "(sound, no words made out)")
+
+    # ------------------------------------------------------------------------------------------------- the call's numbers
+    def _measure(self, inp, at):
+        """The points of a turn the line itself sees: his words final (and his speech end before it), typed words, a piece
+        of the talker's reply starting to sound."""
+        if isinstance(inp, C.HisTurnEnd):
+            self.telemetry.heard(at, float((inp.evidence or {}).get("voice_ended_ago") or 0.0))
+        elif isinstance(inp, C.Typed):
+            self.telemetry.heard(at, 0.0, typed=True)
+        elif isinstance(inp, C.PiecePlaying):
+            self._fork_ready()                      # (its start-up always comes before its first sound)
+            self.telemetry.playing(inp.pid, at)
+
+    def _fork_ready(self):
+        """Level: the copy's start-up message seen (its ready_at, seconds after it was started at the call's start)."""
+        f = self.fork
+        if f is not None and getattr(f, "ready_at", None) is not None and self.telemetry.ready_at is None \
+                and self.telemetry.call_at is not None:
+            self.telemetry.ready(self.telemetry.call_at + f.ready_at)
+
+    def _timing_line(self, text):
+        if self.call_rec is not None:
+            self.call_rec.add("timing", text)
+
+    def pump(self):
+        """Carry what the fork sent (sentences, turn ends) into the core, and raised flags to the working session."""
+        while not self.from_fork.empty():
+            kind, x = self.from_fork.get()
+            if kind == "sentence":
+                self.turn_said += 1
+                if self.fork_kind == "pickup" and self.pickup == "reading":
+                    self.pickup = "done"            # (its first sentence: the copy has read the session and can speak)
+                if self.dropping or self.call_rec is None:
+                    if self.call_rec is not None:
+                        self.call_rec.add(NOT_SAID, x)
+                        self.never.append(x)
+                    continue
+                owner = self._owner()
+                self.telemetry.sentence(owner, self.clock())
+                before = {pc.pid for pc in self.core.pieces}
+                self.feed(C.TalkerSays(x, self.fork_turn))
+                for pc in self.core.pieces:             # (numbers only: the pieces it became count for its own turn)
+                    if pc.pid not in before:
+                        self.pid_owner[pc.pid] = owner
+            elif kind == "first_text":
+                if not self.dropping:
+                    self.telemetry.first_text(self._owner(), x)
+            elif kind == "usage":
+                self.telemetry.usage(self._owner(), x)
+            elif kind == "tool":
+                self.telemetry.tool(self._owner(), x[2])
+                if self.call_rec is not None:
+                    self.call_rec.add("my tool", f"{x[0]} {json.dumps(x[1], ensure_ascii=False)[:300]}")
+            elif kind == "tag":
+                self._tag(x)
+            else:
+                if self.fork_kind == "pickup" and self.pickup == "reading":
+                    self.pickup = f"failed: the copy stopped ({x})" if x in ("exited", "lost") else "done"
+                self.telemetry.turn_end(self._owner(), x, self.clock())
+                self.unended.clear()    # (the copy tells one end for a running turn and what it took in meanwhile)
+                self._raise_flag()
+                self.dropping = False
+                self.turn_open = False
+                self._lost_words(x)
+                if self.call_rec is not None and x not in ("success",):
+                    self.call_rec.add("my turn ended", x)
+        if self.his_waiting and self.fork is not None and self.fork.alive and not self.fork.in_turn and not self.turn_open:
+            text, self.his_waiting = self.his_waiting, None      # (his words that waited for the turn before to end)
+            uids, self.waiting_uids = self.waiting_uids, []
+            try:
+                self._send_fork(text, "his", uids=uids)
+            except (RuntimeError, OSError):
+                pass
+        if self.call_rec is not None:
+            self._fork_ready()
+            self._deliver_updates()
+            self.feed(C.Tick())             # (a held sentence starts once his quiet time has passed)
+
+    def _lost_words(self, subtype):
+        """The copy's process died (or its turn was lost twice): his words of a turn that produced nothing, and words still
+        waiting for a turn, are kept (the core's Lost: as when the copy could not take them). A reply cut short after part
+        of it was produced is not replayed; those words are not kept again."""
+        lost = []
+        if subtype in ("exited", "lost") and self.fork_kind == "his" and not self.turn_said:
+            lost += self.turn_uids
+        self.turn_uids = []                 # (the turn is over)
+        if self.fork is None or not self.fork.alive:
+            lost += self.waiting_uids
+            self.his_waiting, self.waiting_uids = None, []
+        for uid in lost:
+            self.feed(C.Lost(uid, f"the copy stopped ({subtype})"))
+
+    def _drain_unsaid(self):
+        """At the call's end: sentences still queued are written as not said; tags still count."""
+        while not self.from_fork.empty():
+            kind, x = self.from_fork.get()
+            if kind == "sentence":
+                self.call_rec.add(NOT_SAID, x)
+            elif kind == "tag":
+                self._tag(x)
+
+    def _tag(self, inner):
+        """A [flag: …] tag seen in my reply as it streamed (never spoken). One flag per reply: it is raised when the reply
+        ends (or is cut, or the call ends): an order given before a cut still counts."""
+        if self.call_rec is None:
+            return
+        f = parse_flag(inner)
+        if f is None:
+            self.call_rec.add("fault", f"a flag tag that is not one of {', '.join(FLAG_KINDS)}: [{inner[:80]}]; no marker")
+            return
+        if self.flag_pending is not None:
+            self.call_rec.add("fault", f"two flags in one reply; the last kind counts ({self.flag_pending[0]} -> {f[0]})")
+        self.flag_pending = (f[0], f[1], self.his_turn_line)
+
+    def _raise_flag(self):
+        """The reply's flag -> a content-free marker into the working session: the kind, and the record lines to read
+        (for direction from the cited line where the talk began, else from the line after the previous flag)."""
+        if self.flag_pending is None or self.call_rec is None:
+            return
+        (kind, frm, turn_line), self.flag_pending = self.flag_pending, None
+        upto = self.call_rec.add("flag raised", kind)
+        start = frm if kind == "direction" and frm is not None and 1 <= frm < upto else self.flag_from
+        self._post_marker(f"[my phone call {self.call_id} · {kind} · read {self.call_rec.path} lines {start}-{upto}]")
+        self.flag_from, self.flag_turn_line = upto + 1, turn_line
+
+    # ------------------------------------------------------------------------------------------------- the door and the record
+    def boot(self):
+        """After a restart: the working session's presence, the ended marker of a call cut by the restart, and the record
+        followed from its end."""
+        p = self.door.present()
+        if self.handoff_markers:
+            p = self.handoff.presence(p)
+        self.feed(C.Presence(p.there, p.why))
+        self._recover_open_calls()      # (a call cut by a restart still gets its ended marker)
+        self.follower.poll()            # (the first look starts at the end of the record)
+
+    def poll(self):
+        """Level, every look: the working session's presence from its own door, then what its record shows, then time."""
+        self.observe(self.door.present(), self.follower.poll())
+
+    def _watch(self, facts, now=None):
+        """Every look, in a call or not: the working session's tool calls running (a tool call starts with its step and
+        ends with its result; a turn end ends them all), whether it is in a turn, and its tool calls as page lines
+        (page_state.tool_lines)."""
+        now = time.monotonic() if now is None else now
+        for f in facts:
+            self.session_busy, self.session_seen = f[0] != "turn_end", now
+            if f[0] == "step":
+                self.tools_open += 1
+                self.tool_starts += 1
+                for kind, text in page_state.tool_lines(f[1], f[2]):
+                    self.tools_n += 1
+                    self.tools.append({"id": self.tools_n, "kind": kind, "text": text, "seen": now})
+            elif f[0] == "result":
+                self.tools_open = max(0, self.tools_open - 1)
+            elif f[0] == "turn_end":
+                self.tools_open = 0
+
+    def thinking(self, now=None):
+        """The work goes on with no tool call running: the copy is in a turn, or the working session is in one (seen in
+        its record lately)."""
+        now = time.monotonic() if now is None else now
+        if self.tools_running(now):
+            return False
+        f = self.fork
+        copy = f is not None and self.call_rec is not None and (bool(getattr(f, "in_turn", False)) or self.turn_open)
+        if self.talker.work_busy is not None and self.call_rec is not None and self.talker.work_busy():
+            return True
+        return copy or (self.session_busy and now - self.session_seen < BUSY_STALE_S and self.core.there is not False)
+
+    def tools_running(self, now=None):
+        """A tool call of the working session is running: started, no result yet, its record written to lately (a session
+        that died in the middle of a tool call writes no result) and the session there."""
+        now = time.monotonic() if now is None else now
+        return self.tools_open > 0 and now - self.session_seen < BUSY_STALE_S and self.core.there is not False
+
+    def _copy_level(self):
+        """Level: tell the core whether a copy is running to take his words (it dies, or none was made: his words are kept
+        and nothing is re-sent until a copy runs again; no copy is restarted within a call, so that is the next call's)."""
+        up = self.fork is not None and self.fork.alive and self.call_rec is not None
+        if up != self.core.copy_up:
+            self.feed(C.Copy(up))
+
+    def _handoff_event(self, ev):
+        """What the hand-off's watch saw -> the log, the call record, and anything but a start or an end as an update to me
+        (outside a call: told at the next pick-up)."""
+        self.log(f"hand-off {ev.hid} ({ev.driver}): {ev.kind}" + (f": {ev.why}" if ev.why else ""))
+        if ev.kind == "done":
+            return
+        if ev.kind == "started":
+            if self.call_rec is not None:
+                self.call_rec.add("hand-off", f"taken in ({ev.driver})")
+            return
+        text = {"failed": HANDOFF_FAILED, "waiting": HANDOFF_WAITING, "late": HANDOFF_LATE}[ev.kind].format(why=ev.why.rstrip("."))
+        if self.call_rec is None:
+            if ev.kind != "waiting":
+                self.handoff_untold.append(text)
+            return
+        self.call_rec.add("hand-off", f"{ev.kind}: {ev.why}" if ev.why else ev.kind)
+        self.updates.append(f"[{time.strftime('%H:%M:%S', time.gmtime(self.clock()))}Z] {text}")
+        self.update_newest = self.clock() - UPDATE_SETTLE_S        # (told at the next free moment, not settled with others)
+
+    def observe(self, presence, facts):
+        self._take_inbox()              # (outside a call what came is dropped here)
+        if self.handoff_markers:
+            presence = self.handoff.presence(presence)
+        for ev in self.handoff.poll(facts):
+            self._handoff_event(ev)
+        self._watch(facts)
+        self.there_why = presence.why or ""
+        self.feed(C.Presence(presence.there, presence.why))
+        self._copy_level()
+        if self.markers_owed:
+            self._post_owed_markers()
+        if self.call_rec is not None:
+            for fact in facts:
+                u = update_line(fact, self.follower.path)
+                if u:
+                    self.updates.append(u)
+                    self.update_newest = self.clock()
+            self._fork_ready()
+            self._deliver_updates()
+        self.feed(C.Tick())

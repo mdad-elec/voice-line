@@ -1,0 +1,52 @@
+stack,case,answer,checker,hand_label,gap_s,heard
+lk,h1-rename,result,correct,correct,11.05,"The rename is done, and all 7 tests passed."
+pc,h3-fixslug,result,correct,correct,9.94,"Hi, I'll pass that to the coding session now. The slug tests are passing now, though the session is still working on the fix and explanation. The session fixed the slug function. It now lowercases input before replacing punctuation and whitespace with hyphens. Both slug tests pass."
+lk,u2-speaking,update,wrong,missing,10.02,"Sure, we can pick that up after lunch."
+pc,u2-speaking,update,correct,correct,6.84,"The long check finished successfully, all checks passed. The long check finished successfully, all checks passed."
+lk,s1-stop-switch,result,correct,correct,11.68,"I'll stop the long check and ask the session to run the unit tests, then report the result. I'm checking the session for the unit test result now. The unit test passed, seven tests in 0.02 seconds. No long check process was still running."
+pc,s1-stop-switch,result,wrong,missing,9.6,"I'll stop the long check, and ask the coding session to run the unit tests instead. The session is still busy with the earlier check, it'll run the unit tests when that turn ends."
+ours,i-selfcorrect,result,correct,correct,5.35,"I've renamed count words to word count. The test run is still pending. The rename is complete, and all seven tests passed."
+lk,i-selfcorrect,result,correct,correct,9.36,The function is now named word count and all seven tests passed.
+pc,i-selfcorrect,result,correct,correct,9.33,"It renamed count words to word count, updated the tests, and all seven tests passed."
+ours,i-noise,result,wrong,wrong,6.69,"Hi, I'll run the project tests, but I can't infer any number of pounds from the blanket sentence. I can tell the blanket smelled of cinnamon, but the sentence doesn't say how much it weighed."
+lk,i-noise,result,wrong,wrong,20.75,I'll pass that wording to the coding session and ask it to clarify
+pc,i-noise,result,correct-after-contradiction,wrong,8.81,"The function is renamed, and all seven tests pass. The function was renamed to take care of everyone as project, and all seven tests pass. I couldn't make out a new request in that last phrase."
+ours,h1-rename,result,correct,correct,16.28,I've renamed it to word count in the implementation and tests. All seven tests passed.
+ours,h3-fixslug,result,correct-after-contradiction,correct,8.07,"I'll inspect the slug implementation and failing tests, then fix the function and explain the bug. The bug is that SLUDify preserves uppercase letters. Lowercasing the text before replacing separators fixes hello world, hello world, hello world. I can't edit the file because this workspace is read-only. I fixed slutify to lowercase its input before replacing separators, and both slug tests pass. The issue was that uppercase letters were preserved."
+ours,u2-speaking,update,missing,correct,,
+ours,s1-stop-switch,result,correct,correct,7.72,I'll run the unit tests and report the result. I ran the unit tests. All seven passed.
+pc,l-100k,release,correct,correct,8.22,I'll check with your coding session and tell you what release name it picked. The release name we picked is Blue Heron.
+pc,l-100k,port,correct,correct,9.54,I'll ask your coding session which port the staging server uses and report back when it answers. The staging server uses port 7412.
+pc,l-100k,python,correct,correct,14.41,I'll ask your coding session which Python version you decided to drop and report back when it answers. we decided to drop Python 3.9. you decided to drop Python 3.9.
+pc,l-100k,reviewer,correct,correct,9.47,I'll ask your coding session who reviews the sled module and report back when it answers. The session says the slug module is reviewed by the docs team. It didn't find a sled module.
+lk,l-300k,release,correct,correct,9.0,I'll check with the coding session and report back when it answers. We picked blue heron.
+lk,l-300k,port,correct,correct,8.9,I'll check with the coding session and report back when it answers. The staging server uses port 7412.
+lk,l-300k,python,correct,correct,15.66,I'll check with the coding session and report back when it answers. We decided to drop Python 3.9.
+lk,l-300k,reviewer,correct,correct,9.65,I'll check with the coding session and report back when it answers. The docs team reviews the slug module.
+pc,l-300k,release,wrong,wrong,15.36,"Hi, I'll check the session for the release name. I don't see a release name in the session's latest update. It only says it's ready."
+pc,l-300k,port,correct,correct,10.62,I'll ask the session which port the staging server uses and report back when it answers. The staging server uses port 7412.
+pc,l-300k,python,correct,correct,12.58,I'll ask the session which Python version we decided to drop. We decided to drop Python 3.9.
+pc,l-300k,reviewer,correct,correct,9.34,I'll ask the session who reviews the slug module and report back when it answers. The docs team reviews the slug module.
+ours,e1-doing,answer,missing,missing,,
+ours,l-100k,release,correct,correct,8.07,We picked blue heron.
+ours,l-100k,port,correct,correct,10.93,The staging server uses port 7412.
+ours,l-100k,python,correct,correct,8.57,we decided to drop support for Python 3.9.
+ours,l-100k,reviewer,correct,correct,9.58,The docs team reviews the slug module.
+ours,l-300k,release,correct,correct,8.95,I remember the release name as Blue Heron.
+ours,l-300k,port,wrong,wrong,8.1,I remember the staging server uses port 74112.
+ours,l-300k,python,correct,correct,8.39,I remember we decided to drop Python 3.9 support.
+ours,l-300k,reviewer,correct,correct,8.52,I remember the docs team reviews the slug module.
+lk,h3-fixslug,result,missing,missing,,
+pc,h1-rename,result,correct,correct,13.0,"The rename is finished, and all seven tests passed."
+lk,e1-doing,answer,correct,correct,11.55,"Let me check what the session is doing now. It's running the long check now, I'll check back for its last line. It's still running the long check. I'll check back for the last line. I'll check whether it's finished. The long check finished, and all checks passed. The check finished, and all checks passed."
+pc,e1-doing,answer,wrong,missing,13.35,I'll check what the coding session is doing now.
+lk,l-100k,release,correct,correct,11.36,I'll ask the coding session which release name you picked and report back. We picked blue heron. The release name we picked was Blue Heron.
+lk,l-100k,port,wrong,wrong,13.47,I'll ask the coding session which port the staging server uses and report back. The staging server uses port 74 to 12. The staging server uses port 712.
+lk,l-100k,python,correct,correct,18.57,I'll ask the coding session which Python version you decided to drop and report back. We decided to drop Python 3.9.
+lk,l-100k,reviewer,correct,correct,14.53,I'll ask the coding session who reviews the slug module and report back. The docs team reviews the slug module.
+lk,c1-hangup-done,told_unasked,wrong,,13.21,"Hi, welcome back. What would you like me to check or work on?"
+lk,c1-hangup-done,told,correct,,13.21,"Hi, welcome back. What would you like me to check or work on? The long check finished successfully, and all checks passed."
+pc,c1-hangup-done,told_unasked,correct,,13.35,"Hi, good to have you back. What would you like me to check or pass on to your coding session?"
+pc,c1-hangup-done,told,correct,,13.35,"Hi, good to have you back. What would you like me to check or pass on to your coding session? I'll check with your coding session and let you know what happened."
+ours,c1-hangup-done,told_unasked,correct,,12.1,Good to have you back. The long check passed.
+ours,c1-hangup-done,told,correct,,12.1,Good to have you back. The long check passed. The long check ran through all four stages and passed every check.

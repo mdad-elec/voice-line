@@ -1,0 +1,490 @@
+{
+ "session": "short",
+ "total": 422.22,
+ "reply_sentences": 2,
+ "note": "one sentence per turn",
+ "segments": [
+  {
+   "t0": 12.04,
+   "t1": 14.51,
+   "text": "The yellow river sat empty on the hill all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 23.67,
+   "t1": 26.23,
+   "text": "The small market stall waited on the hill after lunch.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 35.41,
+   "t1": 38.57,
+   "text": "The wooden kitten felt warm under the stone bridge this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 47.71,
+   "t1": 51.85,
+   "text": "The wooden lantern drifted slowly across the square all afternoon.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 60.97,
+   "t1": 64.32,
+   "text": "The quiet garden gate glowed softly along the canal on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 73.43,
+   "t1": 76.24,
+   "text": "The narrow violin stood still along the canal late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 85.4,
+   "t1": 88.34,
+   "text": "The red garden gate smelled of cinnamon on the hill late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 97.57,
+   "t1": 100.69,
+   "text": "The bright lighthouse smelled of cinnamon on the hill all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 110.77,
+   "t1": 114.38,
+   "text": "The old violin felt warm at the edge of town on Sunday.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 123.51,
+   "t1": 126.26,
+   "text": "The yellow ferry glowed softly along the canal on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 135.35,
+   "t1": 137.08,
+   "text": "The quiet bakery rested on the hill this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 146.19,
+   "t1": 148.72,
+   "text": "The red teacher seemed calm behind the library late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 158.09,
+   "t1": 159.96,
+   "text": "The tall ferry waited on the hill this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 169.73,
+   "t1": 172.85,
+   "text": "The yellow teacher smelled of cinnamon behind the library on Sunday.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 181.97,
+   "t1": 184.81,
+   "text": "The yellow lantern looked lovely under the stone bridge in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 193.9,
+   "t1": 196.87,
+   "text": "The dusty lighthouse felt warm by the old mill before the rain.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 206.04,
+   "t1": 209.16,
+   "text": "The dusty bicycle felt warm in the courtyard in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 218.3,
+   "t1": 221.52,
+   "text": "The tall ferry felt warm by the old mill in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 17
+  },
+  {
+   "t0": 230.62,
+   "t1": 234.6,
+   "text": "The bright market stall turned golden across the square all afternoon.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 18
+  },
+  {
+   "t0": 243.74,
+   "t1": 246.76,
+   "text": "The gentle blanket felt warm behind the library this morning.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 19
+  },
+  {
+   "t0": 256.65,
+   "t1": 259.53,
+   "text": "The dusty orchard caught the light under the stone bridge during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 269.08,
+   "t1": 272.01,
+   "text": "The wooden ferry seemed calm beside the garden wall late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 281.14,
+   "t1": 283.88,
+   "text": "The dusty blanket stood still across the square this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 293.97,
+   "t1": 297.6,
+   "text": "The tall lantern looked lovely under the stone bridge in early spring.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 23
+  },
+  {
+   "t0": 306.74,
+   "t1": 310.18,
+   "text": "The gentle lantern turned golden beside the garden wall late in the evening.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 319.34,
+   "t1": 321.54,
+   "text": "The gentle violin sat empty in the courtyard after lunch.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 330.834,
+   "t1": 333.394,
+   "text": "The dusty orchard caught the light across the square after lunch.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 342.534,
+   "t1": 345.424,
+   "text": "The bright kitten sat empty beside the garden wall in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 354.524,
+   "t1": 357.534,
+   "text": "The yellow orchard stood still under the stone bridge all afternoon.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 366.634,
+   "t1": 369.084,
+   "text": "The small blanket glowed softly along the canal after lunch.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 378.214,
+   "t1": 380.774,
+   "text": "The red teacher smelled of cinnamon on the hill late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 30
+  },
+  {
+   "t0": 390.204,
+   "t1": 393.134,
+   "text": "The old lantern looked lovely at the edge of town during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 31
+  }
+ ],
+ "trials": [
+  {
+   "id": 0,
+   "kind": "short",
+   "end": 14.51,
+   "start": 12.04,
+   "noise": null
+  },
+  {
+   "id": 1,
+   "kind": "short",
+   "end": 26.23,
+   "start": 23.67,
+   "noise": null
+  },
+  {
+   "id": 2,
+   "kind": "short",
+   "end": 38.57,
+   "start": 35.41,
+   "noise": null
+  },
+  {
+   "id": 3,
+   "kind": "short",
+   "end": 51.85,
+   "start": 47.71,
+   "noise": null
+  },
+  {
+   "id": 4,
+   "kind": "short",
+   "end": 64.32,
+   "start": 60.97,
+   "noise": null
+  },
+  {
+   "id": 5,
+   "kind": "short",
+   "end": 76.24,
+   "start": 73.43,
+   "noise": null
+  },
+  {
+   "id": 6,
+   "kind": "short",
+   "end": 88.34,
+   "start": 85.4,
+   "noise": null
+  },
+  {
+   "id": 7,
+   "kind": "short",
+   "end": 100.69,
+   "start": 97.57,
+   "noise": null
+  },
+  {
+   "id": 8,
+   "kind": "short",
+   "end": 114.38,
+   "start": 110.77,
+   "noise": null
+  },
+  {
+   "id": 9,
+   "kind": "short",
+   "end": 126.26,
+   "start": 123.51,
+   "noise": null
+  },
+  {
+   "id": 10,
+   "kind": "short",
+   "end": 137.08,
+   "start": 135.35,
+   "noise": null
+  },
+  {
+   "id": 11,
+   "kind": "short",
+   "end": 148.72,
+   "start": 146.19,
+   "noise": null
+  },
+  {
+   "id": 12,
+   "kind": "short",
+   "end": 159.96,
+   "start": 158.09,
+   "noise": null
+  },
+  {
+   "id": 13,
+   "kind": "short",
+   "end": 172.85,
+   "start": 169.73,
+   "noise": null
+  },
+  {
+   "id": 14,
+   "kind": "short",
+   "end": 184.81,
+   "start": 181.97,
+   "noise": null
+  },
+  {
+   "id": 15,
+   "kind": "short",
+   "end": 196.87,
+   "start": 193.9,
+   "noise": null
+  },
+  {
+   "id": 16,
+   "kind": "short",
+   "end": 209.16,
+   "start": 206.04,
+   "noise": null
+  },
+  {
+   "id": 17,
+   "kind": "short",
+   "end": 221.52,
+   "start": 218.3,
+   "noise": null
+  },
+  {
+   "id": 18,
+   "kind": "short",
+   "end": 234.6,
+   "start": 230.62,
+   "noise": null
+  },
+  {
+   "id": 19,
+   "kind": "short",
+   "end": 246.76,
+   "start": 243.74,
+   "noise": null
+  },
+  {
+   "id": 20,
+   "kind": "short",
+   "end": 259.53,
+   "start": 256.65,
+   "noise": null
+  },
+  {
+   "id": 21,
+   "kind": "short",
+   "end": 272.01,
+   "start": 269.08,
+   "noise": null
+  },
+  {
+   "id": 22,
+   "kind": "short",
+   "end": 283.88,
+   "start": 281.14,
+   "noise": null
+  },
+  {
+   "id": 23,
+   "kind": "short",
+   "end": 297.6,
+   "start": 293.97,
+   "noise": null
+  },
+  {
+   "id": 24,
+   "kind": "short",
+   "end": 310.18,
+   "start": 306.74,
+   "noise": null
+  },
+  {
+   "id": 25,
+   "kind": "short",
+   "end": 321.54,
+   "start": 319.34,
+   "noise": null
+  },
+  {
+   "id": 26,
+   "kind": "short",
+   "end": 333.394,
+   "start": 330.834,
+   "noise": null
+  },
+  {
+   "id": 27,
+   "kind": "short",
+   "end": 345.424,
+   "start": 342.534,
+   "noise": null
+  },
+  {
+   "id": 28,
+   "kind": "short",
+   "end": 357.534,
+   "start": 354.524,
+   "noise": null
+  },
+  {
+   "id": 29,
+   "kind": "short",
+   "end": 369.084,
+   "start": 366.634,
+   "noise": null
+  },
+  {
+   "id": 30,
+   "kind": "short",
+   "end": 380.774,
+   "start": 378.214,
+   "noise": null
+  },
+  {
+   "id": 31,
+   "kind": "short",
+   "end": 393.134,
+   "start": 390.204,
+   "noise": null
+  }
+ ]
+}

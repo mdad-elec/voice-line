@@ -1,0 +1,54 @@
+name: Bug report
+description: Something the line does wrong, or a test that fails
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste call records, transcripts, keys, session ids, machine names or addresses.
+        A security problem goes to the Security tab (private vulnerability reporting), not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest steps that show it. A failing test is the best form.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "0.1.0, or the output of git rev-parse --short HEAD"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Linux, macOS, Windows, Other]
+    validations:
+      required: true
+  - type: input
+    id: cli
+    attributes:
+      label: Coding CLIs and versions
+      placeholder: "claude 2.x, codex 0.x, opencode, agy"
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: The output of `voice-line check-config` (it masks secrets), trimmed to what matters.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: Only the lines around the problem, with any personal content removed.
+      render: text

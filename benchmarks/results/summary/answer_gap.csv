@@ -1,0 +1,16 @@
+stack,condition,n,median,p90,worst,unit
+N (ours),short turns,32,2.323,2.441,2.533,s
+N (ours),long turns 22-38 s,28,2.412,2.898,3.54,s
+N (ours),noise under speech,16,2.763,3.048,3.142,s
+N (ours),real phone clip,4,2.498,2.504,2.504,s
+N (ours),after a mid-sentence pause,38,2.148,2.319,2.622,s
+LiveKit Agents,short turns,32,1.928,2.023,2.143,s
+LiveKit Agents,long turns 22-38 s,27,2.219,2.302,2.354,s
+LiveKit Agents,noise under speech,16,2.232,2.608,2.673,s
+LiveKit Agents,real phone clip,4,2.267,2.319,2.322,s
+LiveKit Agents,after a mid-sentence pause,22,1.886,2.038,3.042,s
+Pipecat,short turns,32,1.918,2.032,4.61,s
+Pipecat,long turns 22-38 s,24,1.914,1.984,2.026,s
+Pipecat,noise under speech,16,2.414,2.654,4.574,s
+Pipecat,real phone clip,4,1.882,1.934,1.952,s
+Pipecat,after a mid-sentence pause,24,1.82,4.551,4.669,s

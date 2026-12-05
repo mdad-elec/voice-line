@@ -1,0 +1,16 @@
+stack,condition,n,median,p90,worst,unit
+N (ours),short turns,32,0.0,,,share
+N (ours),long turns 22-38 s,30,0.0,,,share
+N (ours),noise under speech,16,0.0,,,share
+N (ours),real phone clip,4,0.0,,,share
+N (ours),after a mid-sentence pause,50,0.0,,,share
+LiveKit Agents,short turns,32,0.0,,,share
+LiveKit Agents,long turns 22-38 s,30,0.0,,,share
+LiveKit Agents,noise under speech,16,0.0,,,share
+LiveKit Agents,real phone clip,4,0.0,,,share
+LiveKit Agents,after a mid-sentence pause,50,0.0,,,share
+Pipecat,short turns,32,0.0,,,share
+Pipecat,long turns 22-38 s,30,0.0,,,share
+Pipecat,noise under speech,16,0.0,,,share
+Pipecat,real phone clip,4,0.0,,,share
+Pipecat,after a mid-sentence pause,50,0.0,,,share

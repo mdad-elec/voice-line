@@ -1,0 +1,257 @@
+"""The talker for Claude Code, a fork of the working session (design rule: the talker is a fork of the working session with its full context
+kept, on its own pinned model for talking, with a system prompt for talking, and fast).
+
+One long-lived `claude -p --resume <working session> --fork-session` process per call, stream-json in and out with partial
+messages. Never resumed without --fork-session (that would write into the working session's own record). His words go in as
+user turns; its text comes out sentence by sentence as it streams; an interrupt (the stream-json control message) cuts a turn.
+It has the read tools only. Passing work on to the computer is not a tool call: it is a tag in the reply's own text,
+`[flag: do|decided|direction]`, seen by the line as it streams and never spoken (Speech below). So nothing stands between his
+last word and the first spoken sentence but one generation.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import pathlib
+import re
+import subprocess
+import threading
+import time
+
+from .. import system
+
+from .. import config
+
+HERE = pathlib.Path(__file__).resolve().parent
+_END = re.compile(r"([.!?])(\s+|$)")
+SILENT = "[silent]"         # the talker's way to say nothing; never spoken, wherever it appears
+_WORD = re.compile(r"\w")
+_BRACKET = re.compile(r"[\[\]]")
+
+
+# A turn of the copy with no output of any kind for this long has hung, and is ended as one whose process died. Measured
+# on Codex exec (smallest model, 2026-11-30): thinking gaps up to 4.4 s; nothing at all is put out while a shell command
+# runs (a 30 s command gave a 15.5 s silence). So the bound is the longest tool run allowed, set far above both.
+QUIET_S = config.settings().copy.silent_turn_s
+READ_TOOLS = "Read,Grep,Glob,WebSearch,WebFetch"   # the talker reads and looks up; passing work on is the flag tag, not a tool
+
+
+class Speech:
+    """The reply as it streams -> the sentences to speak, and its tags. Design rule (detail, to report): no text inside square
+    brackets is ever spoken. A span [flag: …] is a flag tag (its inner text goes to on_tag); [silent] and any other span is a
+    note, kept off the voice. Spans are cut out as they close, before the text is cut into sentences, so a tag split across
+    stream chunks or sitting inside a sentence is still seen, and a sentence holding one is spoken without it.
+    An opening bracket silences the voice until ITS closing bracket (brackets inside it nest), however long the span; one that
+    never closes silences the rest of the reply. (A length limit after which an open span was spoken read a long note aloud.)
+    The note's text is only kept off the voice here: the reply as written, notes and all, stays in the copy's own record."""
+
+    def __init__(self, on_sentence, on_tag=None):
+        self.on_sentence, self.on_tag = on_sentence, on_tag or (lambda inner: None)
+        self.buf, self.span, self.depth = "", None, 0
+
+    def feed(self, text):
+        while text:
+            if self.span is not None:
+                m = _BRACKET.search(text)
+                if m is None:
+                    self.span += text
+                    break
+                self.span, text = self.span + text[:m.start()], text[m.end():]
+                if m.group() == "[":                        # (a bracket inside the span: it nests)
+                    self.span, self.depth = self.span + "[", self.depth + 1
+                    continue
+                if self.depth:
+                    self.span, self.depth = self.span + "]", self.depth - 1
+                    continue
+                inner, self.span = self.span, None
+                if inner.strip().lower().startswith("flag"):
+                    self.on_tag(inner.strip())
+            else:
+                i = text.find("[")
+                if i < 0:
+                    self.buf, text = self.buf + text, ""
+                else:
+                    self.buf, self.span, text = self.buf + text[:i], "", text[i + 1:]
+        self._sentences()
+
+    def _say(self, sentence):
+        sentence = " ".join(sentence.split())
+        if _WORD.search(sentence):              # (what a span leaves behind, a lone "." or ",", is not a sentence)
+            self.on_sentence(sentence)
+
+    def _sentences(self):
+        while True:
+            m = _END.search(self.buf)
+            if not m:
+                return
+            self._say(self.buf[:m.end(1)])
+            self.buf = self.buf[m.end():]
+
+    def end(self, final=True):
+        """The turn ended: the rest is spoken only when it ended whole; an unclosed span is dropped."""
+        rest, self.buf, self.span, self.depth = self.buf, "", None, 0
+        if final:
+            self._say(rest)
+
+
+def fork_command(session, model, prompt_file=None, tools=READ_TOOLS, at=None):
+    """The measured command line (2026-11-28, voice-fork-talker-design §6): the read tools and no MCP server at all."""
+    mcp = {"mcpServers": {}}
+    cmd = [system.HERE.which("claude"), "-p", "--resume", session, "--fork-session", "--model", model,
+           "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+           "--tools", tools, "--strict-mcp-config", "--mcp-config", json.dumps(mcp), "--setting-sources", "user",
+           "--allowedTools", ",".join(t for t in tools.split(",") if t)]
+    if at:                      # (the replay: the session as it was at a past message)
+        cmd += ["--resume-session-at", at]
+    if prompt_file:
+        # (2026-11-30, measured on 2.1.326: with the default snapshot "on", a resumed fork sends the PARENT's recorded system
+        # prompt and this appended text never reaches the model; "off" renders the prompt, this text included, every request)
+        cmd += ["--system-prompt-snapshot", "off", "--append-system-prompt", pathlib.Path(prompt_file).read_text()]
+    return cmd
+
+
+def orchestra_command(model, prompt_text, mcp_argv, tools=READ_TOOLS, env=None):
+    """The orchestrator talker (docs/orchestrator.md): a fresh session per call, not a fork, never saved (it is the call's
+    own; it must not show in the session index); the read tools and the one MCP server of the session tools."""
+    mcp = {"mcpServers": {"sessions": {"type": "stdio", "command": mcp_argv[0], "args": list(mcp_argv[1:]),
+                                       "env": dict(env or {})}}}
+    allowed = [t for t in tools.split(",") if t] + ["mcp__sessions"]
+    return [system.HERE.which("claude"), "-p", "--model", model, "--no-session-persistence",
+            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+            "--tools", tools, "--strict-mcp-config", "--mcp-config", json.dumps(mcp), "--setting-sources", "user",
+            "--permission-prompts", "none", "--allowedTools", ",".join(allowed), "--append-system-prompt", prompt_text]
+
+
+@dataclasses.dataclass
+class TalkerConfig:
+    command: object                 # call id -> argv; the real one is fork_command
+    calls_dir: object               # where the call transcripts are kept
+    wake: object = None             # called (from the reader thread) when something arrived: the line pumps
+    turn_rule: object = None        # text attached to each of his messages to the fork (None: line.PHONE_RULE; "": none)
+    make: object = None             # provider seam: (argv-less) factory(call, on_sentence, on_end, log, on_tool, on_usage, on_tag)
+                                    # -> a talker with start/send/interrupt/stop/alive/in_turn/session_id (None: Claude fork)
+    presence: object = None         # record path -> his presence point (default record.presence_point; the replay: as of then)
+    # the orchestrator mode (orchestra.on; docs/orchestrator.md): no working session; the talker's own updates and pick-up
+    pickup: object = None           # call id -> the pick-up turn's text (None: line.pickup_note from the working session)
+    update_head: str | None = None  # the head and rule of an update (None: line.UPDATE_HEAD, line.UPDATE_RULE)
+    update_rule: str | None = None
+    work_busy: object = None        # () -> True while work the talker started runs (the thinking sound)
+
+
+class ForkTalker:
+    """One call's fork. Callbacks run on the reader thread: on_sentence(text) per complete sentence of the streaming reply,
+    on_turn_end(subtype) when the turn ends ("success", "interrupted", ...), on_tag(inner text) per [flag: …] tag."""
+
+    queues_mid_turn = True              # one stream for the call: his next words can be written while a turn runs
+
+    def __init__(self, argv, on_sentence, on_turn_end, env=None, log=lambda *a: None, on_tool=None, on_usage=None, on_text=None,
+                 on_tag=None):
+        self.argv, self.on_sentence, self.on_turn_end, self.env, self.log = argv, on_sentence, on_turn_end, env, log
+        self.on_tool = on_tool or (lambda name, inp: None)       # the talker's own tool calls (for the call transcript)
+        self.on_usage = on_usage or (lambda usage, cost: None)   # each turn's token usage (seat cost)
+        self.on_text = on_text or (lambda: None)                 # the first text of each turn (the call's numbers: first token)
+        self.text_seen = False
+        self.p = None
+        self.speech = Speech(on_sentence, on_tag)
+        self.in_turn = self.turn_started = False
+        self.ready_at = None
+        self.session_id = None          # the fork's own new session id (its init message): its transcript can be removed        self.started_at = None
+        self.trace = []                 # (seconds since start, event type, short detail): for the record and for tests
+
+    def start(self):
+        self.started_at = time.monotonic()
+        self.p = subprocess.Popen(self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  text=True, bufsize=1, cwd=str(pathlib.Path.home()), env=self.env)
+        self.last_out = time.monotonic()
+        threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def _watch(self):
+        """A turn with no output of any kind from the process for QUIET_S has hung: the process is killed (its reader then
+        ends the turn as a died one; the line keeps his words if nothing of it was said)."""
+        while self.alive:
+            time.sleep(min(1.0, QUIET_S / 4))
+            if self.alive and self.in_turn and time.monotonic() - self.last_out > QUIET_S:
+                self.log(f"copy turn: no output for {QUIET_S:.0f} s; ending it as died")
+                self.p.kill()
+                return
+
+    @property
+    def alive(self):
+        return self.p is not None and self.p.poll() is None
+
+    def send(self, text):
+        self.last_out = time.monotonic()
+        self.in_turn, self.turn_started, self.text_seen = True, False, False
+        self._write({"type": "user", "message": {"role": "user", "content": text}})
+
+    def interrupt(self):
+        if self.in_turn:
+            self._write({"type": "control_request", "request_id": f"int{time.monotonic_ns()}", "request": {"subtype": "interrupt"}})
+
+    def stop(self):
+        if self.p is not None and self.p.poll() is None:
+            try:
+                self.p.stdin.close()
+            except OSError:
+                pass
+            try:
+                self.p.wait(3)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+
+    def _write(self, obj):
+        if not self.alive:
+            raise RuntimeError("the talker is not running")
+        self.p.stdin.write(json.dumps(obj) + "\n")
+        self.p.stdin.flush()
+
+    def _read(self):
+        try:
+            self._events()
+        except Exception as x:  # noqa: BLE001
+            # (the reader failed: nothing more of the copy can be heard; it is stopped and its turn ends as a died one)
+            self.log(f"copy reader failed: {type(x).__name__}")
+            if self.p.poll() is None:
+                self.p.kill()
+            self.in_turn = False
+        self.on_turn_end("exited")
+
+    def _events(self):
+        for line in self.p.stdout:
+            self.last_out = time.monotonic()
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            t = ev.get("type")
+            if t in ("assistant", "user", "result"):
+                detail = ""
+                if t == "assistant":
+                    blocks = (ev.get("message") or {}).get("content") or []
+                    detail = ",".join(b.get("type", "") + (":" + b.get("name", "") if b.get("type") == "tool_use" else "")
+                                      for b in blocks)
+                    for b in blocks:
+                        if b.get("type") == "tool_use":
+                            self.on_tool(b.get("name", ""), b.get("input") or {})
+                elif t == "result":
+                    detail = f'{ev.get("subtype")} turns={ev.get("num_turns")}'
+                self.trace.append((round(time.monotonic() - self.started_at, 2), t, detail))
+            if t == "system" and ev.get("subtype") == "init" and self.ready_at is None:
+                self.ready_at = time.monotonic() - self.started_at
+                self.session_id = ev.get("session_id")
+            elif t == "stream_event":
+                self.turn_started = True
+                d = (ev.get("event") or {}).get("delta") or {}
+                if d.get("type") == "text_delta" and self.in_turn:
+                    if not self.text_seen:
+                        self.text_seen = True
+                        self.on_text()
+                    self.speech.feed(d.get("text", ""))
+            elif t == "result" and self.in_turn and (self.turn_started or ev.get("num_turns")):
+                # (a fork replays its parent's state at start and emits empty results, num_turns 0: not this turn's end)
+                sub = ev.get("subtype") or "success"
+                self.on_usage(ev.get("usage") or {}, ev.get("total_cost_usd"))
+                self.speech.end(final=(sub == "success"))
+                self.in_turn = False
+                self.on_turn_end(sub)

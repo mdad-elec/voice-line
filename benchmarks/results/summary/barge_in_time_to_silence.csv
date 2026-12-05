@@ -1,0 +1,4 @@
+stack,condition,n,median,p90,worst,unit
+N (ours),caller talks over the agent,30,0.707,1.024,2.132,s
+LiveKit Agents,caller talks over the agent,30,0.608,0.706,0.753,s
+Pipecat,caller talks over the agent,29,0.533,0.595,0.613,s

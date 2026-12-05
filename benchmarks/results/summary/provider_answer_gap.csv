@@ -1,0 +1,4 @@
+stack,condition,n,median,p90,worst,unit
+N (ours) + claude-opus-5-5,"12-turn calls, small session",10,2.721,4.101,4.192,s
+N (ours) + gpt-6-luna,"12-turn calls, small session",30,7.597,8.73,10.362,s
+N (ours) + gpt-6.2-sol,"12-turn calls, small session",29,8.593,12.521,13.353,s

@@ -1,0 +1,633 @@
+"""The CLIs' own session stores, read only, and the writers holding a session.
+
+    store.list()        -> [Session]   every session the CLI keeps, newest first (cheap fields only; files read again only
+                                      when they changed)
+    store.read(id, n)   -> dict        one session: its last n turns, model, effort, permission mode, folder, state
+    store.writers(own)  -> {id: Writer} sessions held by a live process that is not one of `own` (the line's own runs)
+
+Nothing here writes to a store, and nothing reads a credential: Claude Code's registry is read only from its `*.json` files
+(never the `.key` files beside them), Codex only from `sessions/` and `session_index.jsonl`, OpenCode and Antigravity only
+through their own list/export commands."""
+from __future__ import annotations
+
+import dataclasses as dc
+import json
+import os
+import pathlib
+import re
+import subprocess
+import time
+
+from .. import door as doors
+from .. import system
+
+HOME = pathlib.Path.home()
+TAIL = 2 << 20              # a session file is read at most this much from its end
+HEAD = 64 << 10             # ... and this much from its start (its folder and first prompt)
+FRESH_S = 120.0             # a session whose turn has not ended and whose file was written this lately seems busy
+TEXT_CUT = 600
+OWN_MARKS = ("(call note", "[my phone call", "(phone rule", "[voice line")     # the voice line's own talker sessions: left out
+
+
+@dc.dataclass
+class Writer:
+    pid: int | None
+    kind: str               # "terminal" | "background" | "headless" | "app" | "unknown"
+    status: str = ""        # the CLI's own word for it when it has one (busy, idle, waiting, ...)
+    how: str = ""           # how it was detected
+
+
+@dc.dataclass
+class Session:
+    cli: str
+    id: str
+    title: str = ""
+    first: str = ""
+    folder: str = ""
+    last: float = 0.0       # last activity, epoch seconds
+    ended: bool | None = None   # its last turn ended (None: unknown)
+    model: str = ""
+    effort: str = ""
+    permission: str = ""
+    path: str = ""
+    sub: bool = False       # a subagent's session (part of another session's work): never listed
+
+    def name(self):
+        return self.title or self.first or "(untitled)"
+
+
+def _clip(text, n=TEXT_CUT, tail=False):
+    text = " ".join((text or "").split())
+    if len(text) <= n:
+        return text
+    return ("… " + text[-n:]) if tail else (text[:n] + " …")
+
+
+def _lines(path, start, size):
+    """Complete lines of a byte range (the first, possibly cut, line is dropped when the range does not start at 0)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            data = f.read(size)
+    except OSError:
+        return []
+    rows = data.split(b"\n")
+    if start > 0:
+        rows = rows[1:]
+    if len(data) == size:
+        rows = rows[:-1]            # (a cut last line)
+    out = []
+    for raw in rows:
+        if not raw.strip() or raw.startswith(b'{"type":"api-request'):
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
+def head_rows(path, size=HEAD, line_max=4 << 20):
+    """The rows of the file's first `size` bytes, whole lines (a first line longer than `size`, as Codex's session_meta
+    with its instructions, is still read, up to `line_max`)."""
+    out, used = [], 0
+    try:
+        with open(path, "rb") as f:
+            while used < size:
+                raw = f.readline(line_max)
+                if not raw:
+                    break
+                used += len(raw)
+                if not raw.endswith(b"\n") or not raw.strip():
+                    continue
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    out.append(row)
+    except OSError:
+        pass
+    return out
+
+
+def tail_rows(path, size=TAIL):
+    try:
+        n = os.path.getsize(path)
+    except OSError:
+        return []
+    start = max(0, n - size)
+    return _lines(path, start, n - start + 1)
+
+
+def _processes():
+    """-> [(pid, command line)] of the live processes (system.py: /proc on Linux, ps on macOS)."""
+    return system.HERE.processes()
+
+
+class _Cache:
+    """Per file: what was parsed from it, kept while its size and mtime are unchanged."""
+
+    def __init__(self):
+        self.d = {}
+
+    def get(self, path, st, make):
+        key = str(path)
+        hit = self.d.get(key)
+        if hit and hit[0] == (st.st_size, st.st_mtime_ns):
+            return hit[1]
+        val = make()
+        self.d[key] = ((st.st_size, st.st_mtime_ns), val)
+        return val
+
+
+# --------------------------------------------------------------------------------------------------- Claude Code
+_SKIP_PROMPT = ("<command-", "<local-command", "Caveat:", "[Request interrupted", "<system-reminder", "<bash-")
+
+
+def _claude_text(content):
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list) or any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+        return ""
+    return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+
+
+def _claude_prompt(row):
+    """His typed prompt in a Claude Code row, or ""."""
+    if row.get("type") != "user" or row.get("isMeta") or row.get("isSidechain"):
+        return ""
+    if (row.get("origin") or {}).get("kind") not in (None, "human"):
+        return ""
+    text = _claude_text((row.get("message") or {}).get("content")).strip()
+    return "" if not text or text.startswith(_SKIP_PROMPT) else text
+
+
+class ClaudeStore:
+    cli = "claude"
+
+    def __init__(self, home=HOME):
+        self.projects = pathlib.Path(home) / ".claude/projects"
+        self.registry = pathlib.Path(home) / ".claude/sessions"
+        self.cache = _Cache()
+
+    def available(self):
+        return self.projects.is_dir()
+
+    def paths(self):
+        out = {}
+        try:
+            for proj in os.scandir(self.projects):
+                if not proj.is_dir():
+                    continue
+                for f in os.scandir(proj.path):
+                    if f.name.endswith(".jsonl") and f.is_file():
+                        sid = f.name[:-6]
+                        st = f.stat()
+                        if sid not in out or st.st_mtime > out[sid][1].st_mtime:
+                            out[sid] = (f.path, st)
+        except OSError:
+            pass
+        return out
+
+    def _meta(self, sid, path):
+        s = Session("claude", sid, path=path)
+        for row in head_rows(path):
+            if not s.folder and row.get("cwd"):
+                s.folder = row["cwd"]
+            if not s.first:
+                s.first = _claude_prompt(row)
+            if s.folder and s.first:
+                break
+        titles = {}
+        for row in tail_rows(path, 512 << 10):
+            t = row.get("type")
+            if t == "custom-title" and row.get("customTitle"):
+                titles["custom"] = row["customTitle"]
+            elif t == "ai-title" and row.get("aiTitle"):
+                titles["ai"] = row["aiTitle"]
+            elif t == "summary" and row.get("summary"):
+                titles["summary"] = row["summary"]
+            elif t == "permission-mode" and row.get("permissionMode"):
+                s.permission = row["permissionMode"]
+            if isinstance(row.get("effort"), str) and row.get("effort"):
+                s.effort = row["effort"]
+            if t == "assistant" and not row.get("isSidechain"):
+                m = (row.get("message") or {}).get("model")
+                if m and not m.startswith("<"):
+                    s.model = m
+                s.ended = (row.get("message") or {}).get("stop_reason") in ("end_turn", "stop_sequence")
+            elif t == "system" and row.get("subtype") == "turn_duration":
+                s.ended = True
+            elif t == "user" and not row.get("isSidechain") and not row.get("isMeta"):
+                s.ended = False
+            if not s.folder and row.get("cwd"):
+                s.folder = row["cwd"]
+        s.title = titles.get("custom") or titles.get("ai") or titles.get("summary") or ""
+        return s
+
+    def list(self, limit=None):
+        """Newest first; the files of the newest `limit` are read (the rest come with id and time only)."""
+        out = []
+        items = sorted(self.paths().items(), key=lambda kv: kv[1][1].st_mtime, reverse=True)
+        for n, (sid, (path, st)) in enumerate(items):
+            if limit is not None and n >= limit:
+                s = Session("claude", sid, path=path)
+            else:
+                s = self.cache.get(path, st, lambda: self._meta(sid, path))
+            s.last = st.st_mtime
+            if not s.first.startswith(OWN_MARKS) and not s.sub:
+                out.append(s)
+        return out
+
+    def find(self, sid):
+        hit = self.paths().get(sid)
+        if not hit:
+            return None
+        s = self.cache.get(hit[0], hit[1], lambda: self._meta(sid, hit[0]))
+        s.last = hit[1].st_mtime
+        return s
+
+    def read(self, sid, turns=6):
+        s = self.find(sid)
+        if s is None:
+            return None
+        out, cur = [], None
+        for row in tail_rows(s.path):
+            if row.get("isSidechain"):
+                continue
+            prompt = _claude_prompt(row)
+            if prompt:
+                cur = {"he": prompt, "said": [], "tools": 0}
+                out.append(cur)
+                continue
+            if row.get("type") == "assistant":
+                if cur is None:
+                    cur = {"he": "", "said": [], "tools": 0}
+                    out.append(cur)
+                blocks = (row.get("message") or {}).get("content") or []
+                for b in blocks if isinstance(blocks, list) else []:
+                    if isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip():
+                        cur["said"].append(b["text"].strip())
+                    elif isinstance(b, dict) and b.get("type") == "tool_use":
+                        cur["tools"] += 1
+        return _read_view(s, out[-turns:])
+
+    def writers(self, own=()):
+        """Registry files naming a live pid whose process start matches (the door's rule, door.ClaudeCodeDoor)."""
+        out = {}
+        try:
+            files = list(self.registry.glob("*.json"))
+        except OSError:
+            return out
+        for f in files:
+            try:
+                d = json.loads(f.read_text())
+            except (OSError, ValueError):
+                continue
+            pid, sid = d.get("pid"), d.get("sessionId")
+            if not isinstance(pid, int) or not sid or pid in own:
+                continue
+            if doors._proc_start(pid) != str(d.get(system.HERE.start_field)):
+                continue
+            kind = d.get("kind") if d.get("kind") in ("interactive", "background") else "unknown"
+            out[sid] = Writer(pid, "terminal" if kind == "interactive" else kind, str(d.get("status") or ""), "registry")
+        return out
+
+
+# --------------------------------------------------------------------------------------------------- Codex
+_ROLLOUT = re.compile(r"rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$")
+
+
+def _codex_text(content):
+    return "\n".join(c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") in ("output_text", "input_text"))
+
+
+def _codex_prompt(row):
+    p = row.get("payload") or {}
+    if row.get("type") != "response_item" or p.get("type") != "message" or p.get("role") != "user":
+        return ""
+    text = _codex_text(p.get("content")).strip()
+    return "" if not text or text.startswith(("<", "# AGENTS.md")) else text
+
+
+class CodexStore:
+    cli = "codex"
+
+    def __init__(self, home=HOME):
+        base = system.HERE.codex_home() if home is HOME else pathlib.Path(home) / ".codex"     # (system.py: CODEX_HOME on Windows)
+        self.root = base / "sessions"
+        self.index = base / "session_index.jsonl"
+        self.cache = _Cache()
+        self._names, self._index_seen = {}, {}
+
+    def available(self):
+        return self.root.is_dir()
+
+    def paths(self):
+        out = {}
+
+        def walk(d):
+            try:
+                for e in os.scandir(d):
+                    if e.is_dir(follow_symlinks=False):
+                        walk(e.path)
+                    else:
+                        m = _ROLLOUT.search(e.name)
+                        if m:
+                            out[m.group(1)] = (e.path, e.stat())
+            except OSError:
+                pass
+        walk(self.root)
+        return out
+
+    def names(self):
+        """id -> its last thread_name (read by byte offset: only what was appended since the last look)."""
+        def take(raw):
+            if raw is None:
+                self._names.clear()
+                return
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                return
+            if isinstance(row, dict) and row.get("id") and isinstance(row.get("thread_name"), str) and row["thread_name"].strip():
+                self._names[row["id"]] = row["thread_name"].strip()
+        doors.scan_appended(self.index, self._index_seen, take)
+        return self._names
+
+    def _meta(self, sid, path):
+        s = Session("codex", sid, path=path)
+        for row in head_rows(path, 1 << 20):        # (its instructions come first and are long)
+            p = row.get("payload") or {}
+            if row.get("type") == "session_meta":
+                s.folder = p.get("cwd") or s.folder
+                s.sub = p.get("thread_source") == "subagent"
+            if not s.first:
+                s.first = _codex_prompt(row)
+            if s.folder and s.first:
+                break
+        for row in tail_rows(path, 512 << 10):
+            p = row.get("payload") or {}
+            t = row.get("type")
+            if t == "turn_context":
+                s.model = p.get("model") or s.model
+                eff = p.get("effort") or ((p.get("collaboration_mode") or {}).get("settings") or {}).get("reasoning_effort")
+                s.effort = eff or s.effort
+                s.permission = (p.get("sandbox_policy") or {}).get("type") or s.permission
+                s.folder = s.folder or p.get("cwd") or ""
+            elif t == "event_msg" and p.get("type") in ("task_complete", "turn_aborted"):
+                s.ended = True
+            elif t == "event_msg" and p.get("type") == "task_started":
+                s.ended = False
+        return s
+
+    def list(self, limit=None):
+        """Newest first; the files of the newest `limit` are read (the rest come with id, time and name only)."""
+        names = self.names()
+        out = []
+        items = sorted(self.paths().items(), key=lambda kv: kv[1][1].st_mtime, reverse=True)
+        for n, (sid, (path, st)) in enumerate(items):
+            if limit is not None and n >= limit:
+                s = Session("codex", sid, path=path)
+            else:
+                s = self.cache.get(path, st, lambda: self._meta(sid, path))
+            s.last, s.title = st.st_mtime, names.get(sid, "")
+            if not s.first.startswith(OWN_MARKS) and not s.sub:
+                out.append(s)
+        return out
+
+    def find(self, sid):
+        hit = self.paths().get(sid)
+        if not hit:
+            return None
+        s = self.cache.get(hit[0], hit[1], lambda: self._meta(sid, hit[0]))
+        s.last, s.title = hit[1].st_mtime, self.names().get(sid, "")
+        return s
+
+    def read(self, sid, turns=6):
+        s = self.find(sid)
+        if s is None:
+            return None
+        out, cur = [], None
+        for row in tail_rows(s.path):
+            p = row.get("payload") or {}
+            prompt = _codex_prompt(row)
+            if prompt:
+                cur = {"he": prompt, "said": [], "tools": 0}
+                out.append(cur)
+                continue
+            if row.get("type") != "response_item" or p.get("role") in ("user", "developer", "system"):
+                continue                    # (context the CLI adds, not his words)
+            if cur is None:
+                cur = {"he": "", "said": [], "tools": 0}
+                out.append(cur)
+            if p.get("type") == "message" and p.get("role") == "assistant":
+                t = _codex_text(p.get("content")).strip()
+                if t:
+                    cur["said"].append(t)
+            elif p.get("type") in ("function_call", "custom_tool_call", "local_shell_call"):
+                cur["tools"] += 1
+        return _read_view(s, out[-turns:])
+
+    def writers(self, own=(), paths=None):
+        """A live process (not one of `own`) holding the rollout file open, or naming the id on its command line."""
+        paths = paths if paths is not None else self.paths()
+        by_path = {os.path.realpath(p): sid for sid, (p, _) in paths.items()}
+        out = {}
+        for pid, cmd in _processes():
+            if pid in own or pid == os.getpid():
+                continue
+            if "codex" not in cmd:
+                continue
+            for sid in paths:
+                if sid in cmd:
+                    out[sid] = Writer(pid, "terminal", "", "command line")
+            for target in system.HERE.open_files(pid):
+                if target in by_path:
+                    out[by_path[target]] = Writer(pid, "terminal", "", "open file")
+        return out
+
+
+# --------------------------------------------------------------------------------------------------- OpenCode
+def _run_json(argv, timeout=30):
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+                           cwd=str(HOME))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return None
+
+
+class OpenCodeStore:
+    cli = "opencode"
+    LIST_TTL_S = 20.0
+
+    def __init__(self, binary="opencode", run_json=_run_json):
+        self.binary, self.run_json = binary, run_json
+        self._list, self._at = None, 0.0
+
+    def available(self):
+        from shutil import which
+        return which(self.binary) is not None
+
+    def list(self, limit=None):
+        if self._list is not None and time.monotonic() - self._at < self.LIST_TTL_S:
+            return self._list
+        rows = self.run_json([self.binary, "session", "list", "--format", "json"]) or []
+        out = []
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict) or not r.get("id"):
+                continue
+            out.append(Session("opencode", r["id"], title=r.get("title") or "", folder=r.get("directory") or "",
+                               last=(r.get("updated") or 0) / 1000.0))
+        self._list, self._at = sorted(out, key=lambda s: s.last, reverse=True), time.monotonic()
+        return self._list
+
+    def find(self, sid):
+        hit = next((s for s in self.list() if s.id == sid), None)
+        if hit is None:                 # (a session made since the last list: listed again, once)
+            self._list = None
+            hit = next((s for s in self.list() if s.id == sid), None)
+        return hit
+
+    def export(self, sid):
+        return self.run_json([self.binary, "export", sid], timeout=60)
+
+    def read(self, sid, turns=6):
+        d = self.export(sid)
+        if not isinstance(d, dict):
+            return None
+        info = d.get("info") or {}
+        s = Session("opencode", sid, title=info.get("title") or "", folder=info.get("directory") or "",
+                    last=((info.get("time") or {}).get("updated") or 0) / 1000.0)
+        out, cur = [], None
+        for m in d.get("messages") or []:
+            i, parts = m.get("info") or {}, m.get("parts") or []
+            text = "\n".join(p.get("text", "") for p in parts if p.get("type") == "text" and not p.get("synthetic")).strip()
+            if i.get("role") == "user":
+                cur = {"he": text, "said": [], "tools": 0}
+                out.append(cur)
+                model = i.get("model") or {}
+                if model.get("modelID"):
+                    s.model = f'{model.get("providerID")}/{model["modelID"]}'
+                s.permission = i.get("agent") or s.permission
+                s.effort = i.get("variant") or s.effort
+            elif i.get("role") == "assistant":
+                if cur is None:
+                    cur = {"he": "", "said": [], "tools": 0}
+                    out.append(cur)
+                if text:
+                    cur["said"].append(text)
+                cur["tools"] += sum(1 for p in parts if p.get("type") == "tool")
+                s.ended = bool((i.get("time") or {}).get("completed"))
+                if i.get("modelID"):
+                    s.model = f'{i.get("providerID")}/{i["modelID"]}'
+        return _read_view(s, out[-turns:])
+
+    def writers(self, own=(), sessions=None):
+        """A live opencode process naming the id on its command line; an opencode process with no id (its TUI) whose
+        folder is a session's folder holds that folder's sessions written to in the last 10 minutes (it may be any
+        of them: counted as a writer for each, so nothing is resumed under it)."""
+        sessions = sessions if sessions is not None else self.list()
+        out, tui = {}, []
+        for pid, cmd in _processes():
+            if pid in own or pid == os.getpid():
+                continue
+            if "opencode" not in cmd:
+                continue
+            named = [s.id for s in sessions if s.id in cmd]
+            for sid in named:
+                out[sid] = Writer(pid, "terminal", "", "command line")
+            if not named and not re.search(r"opencode\S*\s+(run|session|export|models|serve|db|debug)\b", cmd):
+                cwd = system.HERE.cwd(pid)
+                if cwd:
+                    tui.append((pid, cwd))
+        now = time.time()
+        for pid, cwd in tui:
+            for s in sessions:
+                if s.folder == cwd and now - s.last < 600 and s.id not in out:
+                    out[s.id] = Writer(pid, "terminal", "", "open in its folder")
+        return out
+
+
+# --------------------------------------------------------------------------------------------------- Antigravity
+_AGY_ROW = re.compile(r"^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+(\S+\s+\S+)\s+"
+                      r"(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})\s+(active|idle)\s*(.*)$")
+
+
+def _run_text(argv, timeout=30):
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, cwd=str(HOME))
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+class AgyStore:
+    """`agy conversations list` (documented: ID, SIZE, MODIFIED, STATUS active|idle, TITLE). It has no folder and no
+    export, so a read shows the list's row and what the line's own runs of it said (`runs` from the orchestrator)."""
+    cli = "agy"
+    LIST_TTL_S = 20.0
+
+    def __init__(self, binary="agy", run_text=_run_text):
+        self.binary, self.run_text = binary, run_text
+        self._list, self._status, self._at = None, {}, 0.0
+        self.own_log = {}           # id -> [turn dict] of the line's own runs (filled by the orchestrator)
+
+    def available(self):
+        from shutil import which
+        return which(self.binary) is not None
+
+    def list(self, limit=None):
+        if self._list is not None and time.monotonic() - self._at < self.LIST_TTL_S:
+            return self._list
+        text = self.run_text([self.binary, "conversations", "list", "--sort", "age", "--limit", "0"]) or ""
+        out, status = [], {}
+        for ln in text.splitlines():
+            m = _AGY_ROW.match(ln.strip())
+            if not m:
+                continue
+            sid, _size, mod, st, title = m.groups()
+            try:
+                last = time.mktime(time.strptime(mod, "%Y-%m-%d %H:%M"))
+            except ValueError:
+                last = 0.0
+            title = "" if title.strip() == "(untitled)" else title.strip()
+            out.append(Session("agy", sid, title=title, last=last, ended=(st == "idle")))
+            status[sid] = st
+        self._list, self._status, self._at = sorted(out, key=lambda s: s.last, reverse=True), status, time.monotonic()
+        return self._list
+
+    def find(self, sid):
+        return next((s for s in self.list() if s.id == sid), None)
+
+    def read(self, sid, turns=6):
+        s = self.find(sid) or (Session("agy", sid) if sid in self.own_log else None)
+        if s is None:
+            return None
+        view = _read_view(s, self.own_log.get(sid, [])[-turns:])
+        if not self.own_log.get(sid):
+            view["note"] = "Antigravity has no export command: only turns run from this line can be read."
+        return view
+
+    def writers(self, own=()):
+        self.list()
+        return {sid: Writer(None, "terminal", "active", "agy list") for sid, st in self._status.items() if st == "active"}
+
+
+STORES = {"claude": ClaudeStore, "codex": CodexStore, "opencode": OpenCodeStore, "agy": AgyStore}
+
+
+def _read_view(s, turns):
+    return {"cli": s.cli, "id": s.id, "title": s.name(), "folder": s.folder, "model": s.model, "effort": s.effort,
+            "permission": s.permission, "last": s.last, "ended": s.ended,
+            "turns": [{"he": _clip(t["he"], 300), "said": _clip("\n".join(t["said"]), TEXT_CUT, tail=True),
+                       "tools": t["tools"]} for t in turns]}

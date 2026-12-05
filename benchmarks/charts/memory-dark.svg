@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="253" viewBox="0 0 760 253" font-family='system-ui, -apple-system, "Segoe UI", sans-serif' role="img" aria-label="Memory in a call (proportional set size of the stack's processes)">
+<rect width="760" height="253" rx="8" fill="#1a1a19"/>
+<text x="16" y="26" font-size="16" font-weight="600" fill="#f0efec">Memory in a call (proportional set size of the stack's processes)</text>
+<text x="16" y="46" font-size="12.5" fill="#c3c2b7">Mean over the speaking window of one call per stack, the same models loaded. Lower is better.</text>
+<rect x="16" y="60" width="10" height="10" rx="2" fill="#3987e5"/>
+<text x="31" y="69" font-size="12" fill="#c3c2b7">This line</text>
+<rect x="106.4" y="60" width="10" height="10" rx="2" fill="#d95926"/>
+<text x="121.4" y="69" font-size="12" fill="#c3c2b7">LiveKit Agents</text>
+<rect x="229.8" y="60" width="10" height="10" rx="2" fill="#199e70"/>
+<text x="244.8" y="69" font-size="12" fill="#c3c2b7">Pipecat</text>
+<line x1="210.00" y1="87" x2="210.00" y2="181" stroke="#383835" stroke-width="1"/>
+<text x="210.00" y="197" font-size="11" text-anchor="middle" fill="#898781">0.0 GB</text>
+<line x1="299.00" y1="87" x2="299.00" y2="181" stroke="#2c2c2a" stroke-width="1"/>
+<text x="299.00" y="197" font-size="11" text-anchor="middle" fill="#898781">1.0 GB</text>
+<line x1="388.00" y1="87" x2="388.00" y2="181" stroke="#2c2c2a" stroke-width="1"/>
+<text x="388.00" y="197" font-size="11" text-anchor="middle" fill="#898781">2.0 GB</text>
+<line x1="477.00" y1="87" x2="477.00" y2="181" stroke="#2c2c2a" stroke-width="1"/>
+<text x="477.00" y="197" font-size="11" text-anchor="middle" fill="#898781">3.0 GB</text>
+<line x1="566.00" y1="87" x2="566.00" y2="181" stroke="#2c2c2a" stroke-width="1"/>
+<text x="566.00" y="197" font-size="11" text-anchor="middle" fill="#898781">4.0 GB</text>
+<line x1="655.00" y1="87" x2="655.00" y2="181" stroke="#2c2c2a" stroke-width="1"/>
+<text x="655.00" y="197" font-size="11" text-anchor="middle" fill="#898781">5.0 GB</text>
+<line x1="744.00" y1="87" x2="744.00" y2="181" stroke="#2c2c2a" stroke-width="1"/>
+<text x="744.00" y="197" font-size="11" text-anchor="middle" fill="#898781">6.0 GB</text>
+<text x="16" y="100" font-size="12.5" font-weight="600" fill="#f0efec">While the agent speaks</text>
+<text x="200" y="122.0" font-size="12" text-anchor="end" fill="#c3c2b7">This line</text>
+<path d="M210,112.0 h261.22 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-261.22 z" fill="#3987e5"/>
+<text x="481.22" y="122.0" font-size="11.5" fill="#c3c2b7">2.98 GB (n=1 call)</text>
+<text x="200" y="144.0" font-size="12" text-anchor="end" fill="#c3c2b7">LiveKit Agents</text>
+<path d="M210,134.0 h346.66 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-346.66 z" fill="#d95926"/>
+<text x="566.66" y="144.0" font-size="11.5" fill="#c3c2b7">3.94 GB (n=1 call)</text>
+<text x="200" y="166.0" font-size="12" text-anchor="end" fill="#c3c2b7">Pipecat</text>
+<path d="M210,156.0 h190.02 a4,4 0 0 1 4,4 v4 a4,4 0 0 1 -4,4 h-190.02 z" fill="#199e70"/>
+<text x="410.02" y="166.0" font-size="11.5" fill="#c3c2b7">2.18 GB (n=1 call)</text>
+<text x="16" y="215" font-size="11.5" fill="#898781">LiveKit's figure includes one warm spare process (its default for a self-hosted worker).</text>
+<text x="16" y="231" font-size="11.5" fill="#898781">One measured call per stack (n=1).</text>
+</svg>

@@ -1,0 +1,4 @@
+stack,condition,n,median,p90,worst,unit
+N (ours),stub brain,11,11.85,12.0,12.38,s
+LiveKit Agents,stub brain,11,12.06,14.1,14.17,s
+Pipecat,stub brain,11,8.87,9.12,10.35,s

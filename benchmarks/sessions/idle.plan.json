@@ -1,0 +1,24 @@
+{
+ "session": "idle",
+ "total": 110.99,
+ "reply_sentences": 8,
+ "note": "pick-up, 40 s silence in the call, one turn with a long reply (cost: idle and speaking)",
+ "segments": [
+  {
+   "t0": 52.85,
+   "t1": 55.89,
+   "text": "The quiet river felt warm beside the garden wall all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  }
+ ],
+ "trials": [
+  {
+   "id": 0,
+   "kind": "short",
+   "end": 55.89,
+   "start": 52.85
+  }
+ ]
+}

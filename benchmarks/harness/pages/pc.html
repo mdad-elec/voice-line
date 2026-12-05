@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><title>caller: Pipecat</title></head><body>
+<script>
+// The plainest SmallWebRTC caller: one peer connection, the microphone sent, the bot's audio played; offer/answer over HTTP.
+window.start = async (offerUrl) => {
+  const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const pc = new RTCPeerConnection();
+  s.getAudioTracks().forEach(t => pc.addTrack(t, s));
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.ontrack = e => { if (e.track.kind !== 'audio') return; const a = new Audio(); a.srcObject = new MediaStream([e.track]); a.play().catch(() => {}); document.body.appendChild(a); };
+  pc.createDataChannel('chat');
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise(r => { if (pc.iceGatheringState === 'complete') r(); else pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && r()); setTimeout(r, 3000); });
+  const res = await fetch(offerUrl, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type }) });
+  await pc.setRemoteDescription(await res.json());
+  window.pc = pc;
+  return true;
+};
+window.hangup = async () => { if (window.pc) window.pc.close(); };
+</script></body></html>

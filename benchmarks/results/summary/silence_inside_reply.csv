@@ -1,0 +1,22 @@
+stack,condition,n,median,p90,worst,unit
+N (ours),noise: control,8,0.0,0.0,0.0,s
+N (ours),noise: babble,8,3.915,4.308,4.35,s
+N (ours),noise: street,8,0.0,0.438,1.46,s
+N (ours),noise: cough,8,0.0,1.672,1.7,s
+N (ours),noise: keyboard,8,0.0,0.327,1.09,s
+N (ours),own voice back at -25 dB,10,0.73,0.763,0.79,s
+N (ours),own voice back at -10 dB,10,0.0,0.0,0.0,s
+LiveKit Agents,noise: control,8,0.0,0.0,0.0,s
+LiveKit Agents,noise: babble,8,4.17,4.513,4.59,s
+LiveKit Agents,noise: street,8,0.0,0.0,0.0,s
+LiveKit Agents,noise: cough,8,0.0,3.398,3.79,s
+LiveKit Agents,noise: keyboard,8,0.0,0.0,0.0,s
+LiveKit Agents,own voice back at -25 dB,10,4.055,4.111,4.12,s
+LiveKit Agents,own voice back at -10 dB,10,4.065,4.102,4.12,s
+Pipecat,noise: control,8,0.0,0.0,0.0,s
+Pipecat,noise: babble,8,8.405,8.567,8.63,s
+Pipecat,noise: street,8,0.0,0.0,0.0,s
+Pipecat,noise: cough,8,3.2,6.899,7.06,s
+Pipecat,noise: keyboard,8,0.0,0.0,0.0,s
+Pipecat,own voice back at -25 dB,10,4.735,4.855,4.9,s
+Pipecat,own voice back at -10 dB,10,4.675,4.823,4.85,s

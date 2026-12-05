@@ -1,0 +1,27 @@
+name: Feature request
+description: Something the line should do that it does not
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do on a call, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: How the line would behave, from the caller's side.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: markdown
+    attributes:
+      value: |
+        Out of scope (see CONTRIBUTING.md): hosted speech services in the default path, and anything that writes
+        into a working session's record or gives the copy tools that change files.

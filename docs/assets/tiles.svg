@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="112" viewBox="0 0 800 112" role="img" aria-label="Replies cut by own echo: 0 of 10 (Rivals: 10 of 10); To stop when talked over: 0.47 s (Rivals: 0.66 s and 0.48 s); Answer gap, short turns: 1.90 s (Rivals: 1.92 s); Per spoken answer: ~$0.04 (97 % of context from cache)">
+<title>voice-line in numbers</title>
+<rect x="0.5" y="0.5" width="190.0" height="111" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="16.0" y="30.0" fill="#666666" font-size="12.5" font-weight="400" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Replies cut by own echo</text>
+<text x="16.0" y="68.0" fill="#191919" font-size="30" font-weight="600" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">0 of 10</text>
+<text x="16.0" y="94.0" fill="#666666" font-size="11.5" font-weight="400" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Rivals: 10 of 10</text>
+<rect x="203.5" y="0.5" width="190.0" height="111" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="219.0" y="30.0" fill="#666666" font-size="12.5" font-weight="400" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">To stop when talked over</text>
+<text x="219.0" y="68.0" fill="#191919" font-size="30" font-weight="600" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">0.47 s</text>
+<text x="219.0" y="94.0" fill="#666666" font-size="11.5" font-weight="400" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Rivals: 0.66 s and 0.48 s</text>
+<rect x="406.5" y="0.5" width="190.0" height="111" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="422.0" y="30.0" fill="#666666" font-size="12.5" font-weight="400" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Answer gap, short turns</text>
+<text x="422.0" y="68.0" fill="#191919" font-size="30" font-weight="600" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">1.90 s</text>
+<text x="422.0" y="94.0" fill="#666666" font-size="11.5" font-weight="400" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Rivals: 1.92 s</text>
+<rect x="609.5" y="0.5" width="190.0" height="111" rx="8" fill="#f6f8fa" stroke="#d0d7de"/>
+<text x="625.0" y="30.0" fill="#666666" font-size="12.5" font-weight="400" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Per spoken answer</text>
+<text x="625.0" y="68.0" fill="#191919" font-size="30" font-weight="600" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">~$0.04</text>
+<text x="625.0" y="94.0" fill="#666666" font-size="11.5" font-weight="400" text-anchor="start" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">97 % of context from cache</text>
+</svg>

@@ -1,0 +1,16 @@
+stack,condition,n,median,p90,worst,unit
+N (ours) + claude-opus-5-5,pick-100k (context 110934),1,11.937,,,s
+N (ours) + claude-opus-5-5,pick-300k (context 302431),1,5.797,,,s
+N (ours) + claude-opus-5-5,small-1 (context small),1,10.638,,,s
+N (ours) + sonnet,pick-100k (context 110934),1,5.296,,,s
+N (ours) + sonnet,pick-300k (context 302431),1,4.318,,,s
+N (ours) + gpt-6-luna,pick-100k (context 124553),1,8.637,,,s
+N (ours) + gpt-6-luna,pick-300k (context 328335),1,7.899,,,s
+N (ours) + gpt-6-luna,small-1 (context small),1,7.407,,,s
+N (ours) + gpt-6-luna,small-2 (context small),1,7.069,,,s
+N (ours) + gpt-6-luna,small-3 (context small),1,6.427,,,s
+N (ours) + gpt-6.2-sol,pick-100k (context 124553),1,74.759,,,s
+N (ours) + gpt-6.2-sol,pick-300k (context 328335),1,11.499,,,s
+N (ours) + gpt-6.2-sol,small-1 (context small),1,6.737,,,s
+N (ours) + gpt-6.2-sol,small-2 (context small),1,13.279,,,s
+N (ours) + gpt-6.2-sol,small-3 (context small),1,8.447,,,s

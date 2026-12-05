@@ -1,0 +1,16 @@
+# Everything a run installs, downloads or writes stays out of git (see README.md, "Reproduce").
+venvs/
+bin/
+assets/
+runtime/
+scratch/
+node_modules/
+package.json
+package-lock.json
+results/raw/
+results/raw-prov/
+results/n/
+results/lk/
+results/pc/
+results/summary.json
+*.log

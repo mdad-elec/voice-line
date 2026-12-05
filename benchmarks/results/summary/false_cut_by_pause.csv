@@ -1,0 +1,16 @@
+stack,condition,n,median,p90,worst,unit
+N (ours),pause 0.5-0.8 s,7,0.0,,,share
+N (ours),pause 0.8-1.2 s,12,0.0,,,share
+N (ours),pause 1.2-1.6 s,7,0.0,,,share
+N (ours),pause 1.6-2.2 s,15,0.2,,,share
+N (ours),pause 2.2-2.8 s,9,1.0,,,share
+LiveKit Agents,pause 0.5-0.8 s,7,0.0,,,share
+LiveKit Agents,pause 0.8-1.2 s,12,0.0,,,share
+LiveKit Agents,pause 1.2-1.6 s,7,0.571,,,share
+LiveKit Agents,pause 1.6-2.2 s,15,1.0,,,share
+LiveKit Agents,pause 2.2-2.8 s,9,1.0,,,share
+Pipecat,pause 0.5-0.8 s,7,0.0,,,share
+Pipecat,pause 0.8-1.2 s,12,0.0,,,share
+Pipecat,pause 1.2-1.6 s,7,0.429,,,share
+Pipecat,pause 1.6-2.2 s,15,1.0,,,share
+Pipecat,pause 2.2-2.8 s,9,0.889,,,share

@@ -1,0 +1,474 @@
+{
+ "session": "barge",
+ "total": 258.58,
+ "reply_sentences": 8,
+ "note": "a first sentence, then while the agent speaks: a new sentence 4 s after each sentence of the caller ends",
+ "segments": [
+  {
+   "t0": 12.04,
+   "t1": 14.73,
+   "text": "The wooden teacher looked lovely in the courtyard in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": -1
+  },
+  {
+   "t0": 18.88,
+   "t1": 21.52,
+   "text": "The tall lighthouse rested on the hill in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 25.68,
+   "t1": 28.47,
+   "text": "The yellow kitten glowed softly on the hill on Sunday.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 32.63,
+   "t1": 35.93,
+   "text": "The gentle orchard sat empty in the courtyard after lunch.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 40.04,
+   "t1": 42.44,
+   "text": "The bright river looked lovely on the hill this morning.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 46.55,
+   "t1": 48.49,
+   "text": "The tall bakery rested on the hill during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 52.93,
+   "t1": 55.45,
+   "text": "The narrow orchard seemed calm on the hill before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 59.64,
+   "t1": 62.82,
+   "text": "The narrow blanket drifted slowly near the harbor all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 67.83,
+   "t1": 70.64,
+   "text": "The small teacher sat empty along the canal on Sunday.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 74.76,
+   "t1": 77.85,
+   "text": "The quiet fountain looked lovely along the canal late in the evening.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 81.97,
+   "t1": 84.28,
+   "text": "The red fountain seemed calm in the courtyard late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 88.6,
+   "t1": 91.17,
+   "text": "The narrow notebook stood still behind the library late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 95.3,
+   "t1": 97.31,
+   "text": "The old river waited near the harbor this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 102.11,
+   "t1": 105.33,
+   "text": "The gentle bicycle smelled of cinnamon in the courtyard late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 109.46,
+   "t1": 111.92,
+   "text": "The small teacher felt warm across the square in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 116.15,
+   "t1": 118.73,
+   "text": "The gentle lighthouse smelled of cinnamon on the hill on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 122.88,
+   "t1": 125.77,
+   "text": "The round market stall waited beside the garden wall this morning.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 130.05,
+   "t1": 133.59,
+   "text": "The tall bicycle turned golden at the edge of town after lunch.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 138.63,
+   "t1": 142.64,
+   "text": "The narrow teacher smelled of cinnamon in the courtyard late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 17
+  },
+  {
+   "t0": 146.76,
+   "t1": 150.11,
+   "text": "The narrow market stall rested beside the garden wall after lunch.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 18
+  },
+  {
+   "t0": 154.47,
+   "t1": 157.19,
+   "text": "The old garden gate caught the light by the old mill all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 19
+  },
+  {
+   "t0": 161.34,
+   "t1": 164.12,
+   "text": "The bright ferry stood still at the edge of town after lunch.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 168.26,
+   "t1": 171.09,
+   "text": "The quiet lighthouse seemed calm on the hill during the fair.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 175.22,
+   "t1": 178.49,
+   "text": "The gentle blanket drifted slowly by the old mill this morning.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 182.64,
+   "t1": 185.74,
+   "text": "The old garden gate stood still under the stone bridge during the fair.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 23
+  },
+  {
+   "t0": 190.22,
+   "t1": 192.38,
+   "text": "The gentle river rested at the edge of town in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 196.61,
+   "t1": 198.88,
+   "text": "The red orchard looked lovely behind the library this morning.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 203.05,
+   "t1": 206.0,
+   "text": "The small lantern stood still beside the garden wall all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 211.035,
+   "t1": 214.055,
+   "text": "The yellow blanket rested beside the garden wall in early spring.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 218.165,
+   "t1": 221.315,
+   "text": "The bright violin smelled of cinnamon under the stone bridge during the fair.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 225.415,
+   "t1": 228.445,
+   "text": "The round kitten turned golden beside the garden wall during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 29
+  }
+ ],
+ "trials": [
+  {
+   "id": -1,
+   "kind": "short",
+   "start": 12.04,
+   "end": 14.73
+  },
+  {
+   "id": 0,
+   "kind": "barge",
+   "start": 18.88,
+   "end": 21.52,
+   "text": "The tall lighthouse rested on the hill in early spring."
+  },
+  {
+   "id": 1,
+   "kind": "barge",
+   "start": 25.68,
+   "end": 28.47,
+   "text": "The yellow kitten glowed softly on the hill on Sunday."
+  },
+  {
+   "id": 2,
+   "kind": "barge",
+   "start": 32.63,
+   "end": 35.93,
+   "text": "The gentle orchard sat empty in the courtyard after lunch."
+  },
+  {
+   "id": 3,
+   "kind": "barge",
+   "start": 40.04,
+   "end": 42.44,
+   "text": "The bright river looked lovely on the hill this morning."
+  },
+  {
+   "id": 4,
+   "kind": "barge",
+   "start": 46.55,
+   "end": 48.49,
+   "text": "The tall bakery rested on the hill during the fair."
+  },
+  {
+   "id": 5,
+   "kind": "barge",
+   "start": 52.93,
+   "end": 55.45,
+   "text": "The narrow orchard seemed calm on the hill before the rain."
+  },
+  {
+   "id": 6,
+   "kind": "barge",
+   "start": 59.64,
+   "end": 62.82,
+   "text": "The narrow blanket drifted slowly near the harbor all afternoon."
+  },
+  {
+   "id": 7,
+   "kind": "barge",
+   "start": 67.83,
+   "end": 70.64,
+   "text": "The small teacher sat empty along the canal on Sunday."
+  },
+  {
+   "id": 8,
+   "kind": "barge",
+   "start": 74.76,
+   "end": 77.85,
+   "text": "The quiet fountain looked lovely along the canal late in the evening."
+  },
+  {
+   "id": 9,
+   "kind": "barge",
+   "start": 81.97,
+   "end": 84.28,
+   "text": "The red fountain seemed calm in the courtyard late in the evening."
+  },
+  {
+   "id": 10,
+   "kind": "barge",
+   "start": 88.6,
+   "end": 91.17,
+   "text": "The narrow notebook stood still behind the library late in the evening."
+  },
+  {
+   "id": 11,
+   "kind": "barge",
+   "start": 95.3,
+   "end": 97.31,
+   "text": "The old river waited near the harbor this morning."
+  },
+  {
+   "id": 12,
+   "kind": "barge",
+   "start": 102.11,
+   "end": 105.33,
+   "text": "The gentle bicycle smelled of cinnamon in the courtyard late in the evening."
+  },
+  {
+   "id": 13,
+   "kind": "barge",
+   "start": 109.46,
+   "end": 111.92,
+   "text": "The small teacher felt warm across the square in early spring."
+  },
+  {
+   "id": 14,
+   "kind": "barge",
+   "start": 116.15,
+   "end": 118.73,
+   "text": "The gentle lighthouse smelled of cinnamon on the hill on Sunday."
+  },
+  {
+   "id": 15,
+   "kind": "barge",
+   "start": 122.88,
+   "end": 125.77,
+   "text": "The round market stall waited beside the garden wall this morning."
+  },
+  {
+   "id": 16,
+   "kind": "barge",
+   "start": 130.05,
+   "end": 133.59,
+   "text": "The tall bicycle turned golden at the edge of town after lunch."
+  },
+  {
+   "id": 17,
+   "kind": "barge",
+   "start": 138.63,
+   "end": 142.64,
+   "text": "The narrow teacher smelled of cinnamon in the courtyard late in the evening."
+  },
+  {
+   "id": 18,
+   "kind": "barge",
+   "start": 146.76,
+   "end": 150.11,
+   "text": "The narrow market stall rested beside the garden wall after lunch."
+  },
+  {
+   "id": 19,
+   "kind": "barge",
+   "start": 154.47,
+   "end": 157.19,
+   "text": "The old garden gate caught the light by the old mill all afternoon."
+  },
+  {
+   "id": 20,
+   "kind": "barge",
+   "start": 161.34,
+   "end": 164.12,
+   "text": "The bright ferry stood still at the edge of town after lunch."
+  },
+  {
+   "id": 21,
+   "kind": "barge",
+   "start": 168.26,
+   "end": 171.09,
+   "text": "The quiet lighthouse seemed calm on the hill during the fair."
+  },
+  {
+   "id": 22,
+   "kind": "barge",
+   "start": 175.22,
+   "end": 178.49,
+   "text": "The gentle blanket drifted slowly by the old mill this morning."
+  },
+  {
+   "id": 23,
+   "kind": "barge",
+   "start": 182.64,
+   "end": 185.74,
+   "text": "The old garden gate stood still under the stone bridge during the fair."
+  },
+  {
+   "id": 24,
+   "kind": "barge",
+   "start": 190.22,
+   "end": 192.38,
+   "text": "The gentle river rested at the edge of town in early spring."
+  },
+  {
+   "id": 25,
+   "kind": "barge",
+   "start": 196.61,
+   "end": 198.88,
+   "text": "The red orchard looked lovely behind the library this morning."
+  },
+  {
+   "id": 26,
+   "kind": "barge",
+   "start": 203.05,
+   "end": 206.0,
+   "text": "The small lantern stood still beside the garden wall all afternoon."
+  },
+  {
+   "id": 27,
+   "kind": "barge",
+   "start": 211.035,
+   "end": 214.055,
+   "text": "The yellow blanket rested beside the garden wall in early spring."
+  },
+  {
+   "id": 28,
+   "kind": "barge",
+   "start": 218.165,
+   "end": 221.315,
+   "text": "The bright violin smelled of cinnamon under the stone bridge during the fair."
+  },
+  {
+   "id": 29,
+   "kind": "barge",
+   "start": 225.415,
+   "end": 228.445,
+   "text": "The round kitten turned golden beside the garden wall during the fair."
+  }
+ ]
+}

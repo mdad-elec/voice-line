@@ -1,0 +1,395 @@
+"""A session's own transcript, read from its CLI's store, as events (oldest first). Read only. Every event is a dict
+with `k` (its kind) and `at` (epoch seconds):
+
+    he       text                       his prompt: a real exchange starts
+    said     text                       the session wrote text
+    tool     id, name, what, cmd, path, kind   it called a tool; kind: what the call does (consequence())
+    result   id, text, error            a tool's result came back (error: it failed)
+    bg       task, status, summary, result     background work came back (Claude Code task notifications)
+    notice   text                       a message from another session or a line marker, not his
+    end                                 a turn ended
+
+    events(cli, path, since)        the events of a session file from `since` on (Claude Code, Codex)
+    opencode_events(export)         the events of an OpenCode export
+    Follower                        one file followed by byte offset: only what was appended is parsed
+    turns(evs), is_exchange(t)      the events cut into turns; a turn of notices that said nothing is not an exchange
+    running(evs, now)               one line on the running turn, or None
+"""
+from __future__ import annotations
+
+import calendar
+import json
+import os
+import re
+import time
+
+from . import stores as S
+
+CHUNK = 4 << 20             # a record is read backwards this much at a time ...
+READ_CAP = 64 << 20         # ... at most this much in all
+_TAG = {k: re.compile(rf"<{k}>(.*?)</{k}>", re.S) for k in ("task-id", "status", "summary", "result")}
+EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path",
+              "edit": "filePath", "write": "filePath", "patch": "filePath"}
+AGENT_TOOLS = ("Agent", "Task", "spawn_agent", "task")
+_CMD_KINDS = [  # (kind, pattern over a shell command), the first that matches
+    ("pr", re.compile(r"\bgh\s+pr\s+(create|merge|close|ready)\b")),
+    ("commit", re.compile(r"\bgit\b[^|;&]*\bcommit\b")),
+    ("push", re.compile(r"\bgit\b[^|;&]*\bpush\b")),
+    ("merge", re.compile(r"\bgit\b[^|;&]*\bmerge\b")),
+    ("deploy", re.compile(r"\b(deploy\w*|systemctl\s+(--user\s+)?(restart|start|stop|reload)|docker\s+compose\s+up|"
+                          r"kubectl\s+(apply|rollout)|terraform\s+apply)\b")),
+]
+_FAILED = re.compile(r"(?i)^script failed|\b(exit(ed)? with code|exit code|exit status:?)\s*[1-9]\d*\b")
+_JS_CMD = re.compile(r"cmd\s*:\s*(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)", re.S)
+_PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+)$", re.M)
+
+
+def ts(text):
+    """ISO time (…Z or without zone, read as UTC) -> epoch seconds, or None."""
+    if not isinstance(text, str) or len(text) < 19:
+        return None
+    try:
+        base = calendar.timegm(time.strptime(text[:19], "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return None
+    frac = re.match(r"\.(\d+)", text[19:])
+    return base + (float("0." + frac.group(1)) if frac else 0.0)
+
+
+def since_arg(value, now=None):
+    """'2h', '30m', '1d', or an ISO time -> epoch seconds, or None."""
+    now = time.time() if now is None else now
+    if value is None:
+        return None
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([mhd])\s*", str(value))
+    if m:
+        return now - float(m.group(1)) * {"m": 60, "h": 3600, "d": 86400}[m.group(2)]
+    return ts(str(value).strip())
+
+
+def clip(text, n=240):
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[:n - 1] + "…"
+
+
+def iso(at):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+
+
+def hm(at):
+    return time.strftime("%H:%MZ", time.gmtime(at))
+
+
+def age(s):
+    s = max(0, int(s))
+    return f"{max(1, s // 60)} min" if s < 3600 else f"{s // 3600} h {s % 3600 // 60} min"
+
+
+def rows_since(path, since, chunk=CHUNK, cap=READ_CAP):
+    """The record's rows from about `since` on (read backwards by chunks until a row older than `since` is seen), and
+    the byte offset the read ended at (for a Follower)."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return [], 0
+    start = size
+    while start > 0 and size - start < cap:
+        start = max(0, start - chunk)
+        rows = S._lines(path, start, size - start + 1)
+        first = next((ts(r.get("timestamp")) for r in rows if ts(r.get("timestamp"))), None)
+        if first is not None and first < since:
+            break
+    rows = S._lines(path, start, size - start + 1)
+    return [r for r in rows if (ts(r.get("timestamp")) or since) >= since], size
+
+
+def consequence(name, cmd, path):
+    """What a tool call does, for the digest: edit | pr | commit | push | merge | deploy | command | agent | None."""
+    if path:
+        return "edit"
+    if name in AGENT_TOOLS:
+        return "agent"
+    if cmd:
+        for kind, rx in _CMD_KINDS:
+            if rx.search(cmd):
+                return kind
+        return "command"
+    return None
+
+
+def _tool(at, tid, name, inp):
+    inp = inp if isinstance(inp, dict) else {}
+    cmd = inp.get("command") if isinstance(inp.get("command"), str) else None
+    if isinstance(inp.get("command"), list):
+        cmd = " ".join(str(x) for x in inp["command"])
+    path = inp.get(EDIT_TOOLS[name]) if name in EDIT_TOOLS else None
+    what = ""
+    for k in ("description", "task_name", "command", "file_path", "filePath", "pattern", "url", "prompt", "message"):
+        if isinstance(inp.get(k), str) and inp[k].strip():
+            what = clip(inp[k], 160)
+            break
+    return {"k": "tool", "at": at, "id": tid or "", "name": name or "tool", "what": what, "cmd": cmd, "path": path,
+            "kind": consequence(name, cmd, path)}
+
+
+def _bg(text, at):
+    if not isinstance(text, str) or "<task-notification>" not in text:
+        return None
+    g = {k: (rx.search(text).group(1).strip() if rx.search(text) else "") for k, rx in _TAG.items()}
+    return {"k": "bg", "at": at, "task": g["task-id"], "status": g["status"] or "done", "summary": g["summary"],
+            "result": g["result"]}
+
+
+def _result_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
+    return json.dumps(content) if content is not None else ""
+
+
+class _Claude:
+    def __init__(self):
+        self.last, self.seen = 0.0, set()
+
+    def rows(self, rows):
+        out = []
+        for r in rows:
+            at = ts(r.get("timestamp"))
+            at = self.last = at if at is not None else self.last    # (a row with no time: the time before it)
+            if r.get("isSidechain"):
+                continue
+            t = r.get("type")
+            if t == "attachment":
+                a = r.get("attachment") or {}
+                if a.get("type") == "queued_command":
+                    e = _bg(a.get("prompt"), at)
+                    out += self._bg(e) if e else [{"k": "notice", "at": at, "text": clip(a.get("prompt"), 200)}]
+            elif t == "user":
+                origin = (r.get("origin") or {}).get("kind")
+                content = (r.get("message") or {}).get("content")
+                if origin == "task-notification":
+                    e = _bg(_result_text(content), at)
+                    out += self._bg(e) if e else []
+                elif origin in ("peer", "auto-continuation"):
+                    out.append({"k": "notice", "at": at, "text": clip(_result_text(content), 200)})
+                elif isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+                    for b in content:
+                        if isinstance(b, dict) and b.get("type") == "tool_result":
+                            out.append({"k": "result", "at": at, "id": b.get("tool_use_id") or "",
+                                        "text": _result_text(b.get("content")), "error": bool(b.get("is_error"))})
+                else:
+                    text = S._claude_prompt(r)
+                    if text:
+                        out.append({"k": "he", "at": at, "text": text})
+            elif t == "assistant":
+                for b in (r.get("message") or {}).get("content") or []:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "text" and b.get("text", "").strip():
+                        out.append({"k": "said", "at": at, "text": b["text"].strip()})
+                    elif b.get("type") == "tool_use":
+                        out.append(_tool(at, b.get("id"), b.get("name"), b.get("input")))
+            elif t == "system" and r.get("subtype") == "turn_duration":
+                out.append({"k": "end", "at": at})
+        return out
+
+    def _bg(self, e):
+        key = (e["task"], e["status"], e["summary"])     # (Claude Code records one as a queued command and as a turn)
+        if e["task"] and key in self.seen:
+            return []
+        self.seen.add(key)
+        return [e]
+
+
+class _Codex:
+    def __init__(self):
+        self.last = 0.0
+
+    def rows(self, rows):
+        out = []
+        for r in rows:
+            at = ts(r.get("timestamp"))
+            at = self.last = at if at is not None else self.last
+            p, t = r.get("payload") or {}, r.get("type")
+            kind = p.get("type")
+            if t == "response_item" and kind == "message":
+                text = S._codex_text(p.get("content")).strip()
+                if p.get("role") == "assistant" and text:
+                    out.append({"k": "said", "at": at, "text": text})
+                elif p.get("role") == "user" and text:
+                    if text.startswith(S.OWN_MARKS):
+                        out.append({"k": "notice", "at": at, "text": clip(text, 200)})
+                    elif not text.startswith(("<", "# AGENTS.md")):
+                        out.append({"k": "he", "at": at, "text": text})
+            elif t == "response_item" and kind in ("function_call", "custom_tool_call", "local_shell_call"):
+                out.append(self._call(at, p))
+            elif t == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
+                text = _result_text(p.get("output"))
+                out.append({"k": "result", "at": at, "id": p.get("call_id") or "", "text": text,
+                            "error": bool(_FAILED.search(text[:4000]))})
+            elif t == "event_msg" and p.get("type") in ("task_complete", "turn_aborted"):
+                out.append({"k": "end", "at": at})
+        return out
+
+    def _call(self, at, p):
+        name, raw = p.get("name") or p.get("type"), p.get("arguments") or p.get("input") or p.get("action") or ""
+        args = raw
+        if isinstance(raw, str):
+            try:
+                args = json.loads(raw)
+            except ValueError:
+                args = None
+        if isinstance(args, dict):
+            if isinstance(args.get("cmd"), str):
+                args = dict(args, command=args["cmd"])
+            e = _tool(at, p.get("call_id"), name, args)
+        else:
+            e = _tool(at, p.get("call_id"), name, {})
+            text = raw if isinstance(raw, str) else ""
+            m = _JS_CMD.search(text)            # (Codex's exec tool: a script calling exec_command({cmd: "…"}))
+            if m:
+                try:
+                    cmd = json.loads(m.group(1)) if m.group(1)[0] == '"' else m.group(1)[1:-1]
+                except ValueError:
+                    cmd = m.group(1)[1:-1]
+                e.update(cmd=cmd, what=clip(cmd, 160), kind=consequence(name, cmd, None))
+            files = _PATCH_FILE.findall(text)
+            if files:
+                e.update(path=files[0].strip(), what=", ".join(f.strip() for f in files)[:160], kind="edit")
+        return e
+
+
+def events(cli, path, since):
+    rows, _ = rows_since(path, since)
+    return _Claude().rows(rows) if cli == "claude" else _Codex().rows(rows) if cli == "codex" else []
+
+
+def opencode_events(export):
+    """An OpenCode export (opencode export <id>) -> events."""
+    out = []
+    for m in (export or {}).get("messages") or []:
+        i, parts = m.get("info") or {}, m.get("parts") or []
+        tm = i.get("time") or {}
+        at = (tm.get("created") or 0) / 1000.0
+        text = "\n".join(p.get("text", "") for p in parts if p.get("type") == "text" and not p.get("synthetic")).strip()
+        if i.get("role") == "user":
+            if text:
+                out.append({"k": "he", "at": at, "text": text})
+            continue
+        for p in parts:
+            if p.get("type") == "tool":
+                st = p.get("state") or {}
+                inp = st.get("input") or {}
+                e = _tool(at, p.get("callID") or p.get("id"), p.get("tool"), inp)
+                out.append(e)
+                if st.get("status") in ("completed", "error"):
+                    out.append({"k": "result", "at": at, "id": e["id"], "text": _result_text(st.get("output") or st.get("error")),
+                                "error": st.get("status") == "error"})
+        if text:
+            out.append({"k": "said", "at": at, "text": text})
+        if tm.get("completed"):
+            out.append({"k": "end", "at": tm["completed"] / 1000.0})
+    return out
+
+
+class Follower:
+    """One session file followed by byte offset: the first look reads back to `since`, every later one parses only
+    what was appended. Events older than `keep_since` (moved on by the caller) are dropped."""
+
+    def __init__(self, cli, path, since):
+        self.cli, self.path = cli, str(path)
+        self.parser = _Claude() if cli == "claude" else _Codex()
+        rows, self.offset = rows_since(path, since)
+        self.events = self.parser.rows(rows)
+        try:
+            self.inode = os.stat(path).st_ino
+        except OSError:
+            self.inode = None
+
+    def poll(self):
+        """-> the events appended since the last look (also kept in self.events)."""
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return []
+        if st.st_ino != self.inode or st.st_size < self.offset:     # (replaced or cut: read again from its start)
+            self.inode, self.offset, self.events = st.st_ino, 0, []
+        if st.st_size <= self.offset:
+            return []
+        with open(self.path, "rb") as f:
+            f.seek(self.offset)
+            data = f.read(st.st_size - self.offset)
+        cut = data.rfind(b"\n")
+        if cut < 0:
+            return []
+        self.offset += cut + 1
+        rows = []
+        for raw in data[:cut].split(b"\n"):
+            if not raw.strip() or raw.startswith(b'{"type":"api-request'):
+                continue
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+        new = self.parser.rows(rows)
+        self.events += new
+        return new
+
+    def trim(self, keep_since):
+        self.events = [e for e in self.events if e["at"] >= keep_since]
+
+
+# --------------------------------------------------------------------------------------------------- turns
+def turns(evs):
+    """-> [turn]: he, said [text], tools [tool event], results {id: result event}, bg [event], notices n, ended, at, last."""
+    out, cur = [], None
+    for e in evs:
+        k = e["k"]
+        if k == "he" or cur is None or (cur["ended"] and k != "end"):
+            cur = {"he": e["text"] if k == "he" else "", "said": [], "tools": [], "results": {}, "bg": [], "notices": 0,
+                   "ended": False, "at": e["at"], "last": e["at"]}
+            out.append(cur)
+            if k == "he":
+                continue
+        cur["last"] = e["at"]
+        if k == "said":
+            cur["said"].append(e["text"])
+        elif k == "tool":
+            cur["tools"].append(e)
+        elif k == "result":
+            cur["results"][e["id"]] = e
+        elif k == "bg":
+            cur["bg"].append(e)
+        elif k == "notice":
+            cur["notices"] += 1
+        elif k == "end":
+            cur["ended"] = True
+    return out
+
+
+def is_exchange(t):
+    """His prompt, the session did something (wrote, called a tool), or background work came back: not a turn of
+    notices only (markers, messages from other sessions)."""
+    return bool(t["he"] or t["said"] or t["tools"] or t["bg"])
+
+
+def running(evs, now=None, fresh_s=900.0):
+    """One line on the running turn (its last tool or words, and since when), or None when its last turn ended or the
+    record has been quiet longer than `fresh_s` (a process that died mid-turn writes no end)."""
+    now = time.time() if now is None else now
+    ts_ = turns(evs)
+    if not ts_ or ts_[-1]["ended"] or now - ts_[-1]["last"] > fresh_s:
+        return None
+    t = ts_[-1]
+    doing = None
+    if t["tools"]:
+        last = t["tools"][-1]
+        doing = f"{'ran' if last['id'] in t['results'] else 'running'} {last['name']}" + \
+            (f" ({last['what']})" if last["what"] else "")
+    elif t["said"]:
+        doing = f"last wrote «{clip(t['said'][-1], 120)}»"
+    return f"running for {age(now - t['at'])}: " + (doing or "thinking") + \
+        (f"; asked «{clip(t['he'], 100)}»" if t["he"] else "")

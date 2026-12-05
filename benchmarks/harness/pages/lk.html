@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><title>caller: LiveKit</title>
+<script src="/lk/livekit-client.umd.js"></script></head><body>
+<script>
+// The plainest livekit-client caller: join, publish the microphone, play the agent's audio.
+window.start = async (url, token) => {
+  const L = LivekitClient;
+  const room = new L.Room({ adaptiveStream: false, dynacast: false });
+  room.on(L.RoomEvent.TrackSubscribed, track => { if (track.kind === 'audio') document.body.appendChild(track.attach()); });
+  await room.connect(url, token);
+  await room.localParticipant.setMicrophoneEnabled(true);
+  window.room = room;
+  return true;
+};
+window.hangup = async () => { if (window.room) await window.room.disconnect(); };
+</script></body></html>

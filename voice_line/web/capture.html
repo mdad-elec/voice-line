@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice line: one echo recording</title>
+<style>
+body { font: 17px/1.45 -apple-system, system-ui, sans-serif; margin: 0; padding: 20px; color: #1b1b1b; background: #fafafa; }
+h1 { font-size: 20px; margin: 0 0 12px; } ol { padding-left: 20px; } li { margin: 6px 0; }
+#go { font-size: 19px; padding: 14px 22px; border-radius: 12px; border: 0; background: #1b1b1b; color: #fff; width: 100%; margin-top: 12px; }
+#go:disabled { background: #999; } #cue { font-size: 30px; font-weight: 600; min-height: 46px; margin: 20px 0 6px; text-align: center; }
+#bar { height: 8px; background: #ddd; border-radius: 4px; overflow: hidden; } #bar > div { height: 100%; width: 0; background: #1b1b1b; }
+#msg { margin-top: 14px; color: #444; }
+</style></head>
+<body>
+<h1>One echo recording (about 75 seconds)</h1>
+<p>This records your phone's microphone once, while the line's voice plays, so the line can learn its own echo in a loud
+room. It stays on the office PC only. Nothing is sent anywhere else, nothing is transcribed, and it cannot record twice.</p>
+<ol>
+<li>Stand where you normally take calls. Put the phone on the table in front of you, about an arm's length away.</li>
+<li>Turn the phone's volume up as loud as you have it on calls (speaker).</li>
+<li>Press Start. Keep quiet while the voice talks.</li>
+<li>Only when the big words say <b>Say now</b>, say exactly those words in your normal voice, over the line's voice.</li>
+<li>Wait until it says Done.</li>
+</ol>
+<button id="go">Start</button>
+<div id="cue"></div><div id="bar"><div></div></div><div id="msg"></div>
+<script>
+var CUES = __CUES__, SECS = __SECS__, RATE = 16000;
+var Q = new URLSearchParams(location.search), K = encodeURIComponent(Q.get('k') || '');
+var base = location.pathname.replace(/\/+$/, '');
+function $(id) { return document.getElementById(id); }
+function msg(t) { $('msg').textContent = t; }
+fetch(base + '/state?k=' + K).then(function (r) { return r.json(); }).then(function (s) {
+	if (s.taken) { $('go').disabled = true; msg('The one recording was already made. Thank you.'); }
+});
+$('go').onclick = async function () {
+	$('go').disabled = true;
+	var constraints = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };   // (as the call page)
+	var stream;
+	try { stream = await navigator.mediaDevices.getUserMedia({ audio: constraints }); }
+	catch (e) { msg('The microphone was not allowed: ' + e.name); return; }
+	var ctx = new (window.AudioContext || window.webkitAudioContext)();
+	await ctx.resume();
+	var src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), chunks = [], recStart = null;
+	var step = ctx.sampleRate / RATE, carry = 0;
+	proc.onaudioprocess = function (ev) {
+		if (recStart === null) recStart = { ctx: ctx.currentTime, perf: performance.now() };
+		var x = ev.inputBuffer.getChannelData(0), out = new Int16Array(Math.floor((x.length - carry) / step) + 1), n = 0;
+		for (var p = carry; p < x.length; p += step) {          // (average over each output sample's span: a simple low-pass)
+			var a = Math.floor(p), b = Math.min(x.length, Math.floor(p + step)), s = 0;
+			for (var i = a; i < b; i++) s += x[i];
+			var v = (b > a ? s / (b - a) : x[a]) * 32767; out[n++] = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+		}
+		carry = p - x.length; chunks.push(out.subarray(0, n));
+	};
+	src.connect(proc); proc.connect(ctx.destination);
+	var audio = new Audio(base + '/script.wav?k=' + K); audio.playsInline = true; var playStart = null;
+	audio.onplaying = function () { if (!playStart) playStart = { ctx: ctx.currentTime, perf: performance.now() }; };
+	try { await audio.play(); } catch (e) { msg('The voice would not play: ' + e.name); return; }
+	var shown = [];
+	var timer = setInterval(function () {
+		var t = audio.currentTime;
+		$('bar').firstChild.style.width = Math.min(100, t / SECS * 100) + '%';
+		var cue = CUES.find(function (c) { return t >= c[0] - 0.3 && t < c[0] + 2.5; });
+		$('cue').textContent = cue ? 'Say now: ' + cue[1] : '';
+		if (cue && shown.indexOf(cue[0]) < 0) shown.push(cue[0]);
+	}, 100);
+	await new Promise(function (r) { audio.onended = r; setTimeout(r, (SECS + 3) * 1000); });
+	clearInterval(timer); $('cue').textContent = '';
+	src.disconnect(); proc.disconnect(); stream.getTracks().forEach(function (t) { t.stop(); });
+	var len = chunks.reduce(function (a, c) { return a + c.length; }, 0), pcm = new Int16Array(len), o = 0;
+	chunks.forEach(function (c) { pcm.set(c, o); o += c.length; });
+	var track = stream.getAudioTracks()[0];
+	var meta = { constraints: constraints, settings: track && track.getSettings ? track.getSettings() : null, ctx_rate: ctx.sampleRate,
+		play_start: playStart, rec_start: recStart, cues: CUES, ua: navigator.userAgent };
+	msg('Saving…');
+	var r = await fetch(base + '/upload?k=' + K, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-take-meta': JSON.stringify(meta) }, body: pcm.buffer });
+	var j = await r.json().catch(function () { return {}; });
+	$('cue').textContent = r.ok ? 'Done' : '';
+	msg(r.ok ? 'Saved on the office PC. Thank you: there is nothing else to do.' : 'Not saved: ' + (j.why || r.status));
+};
+</script>
+</body></html>

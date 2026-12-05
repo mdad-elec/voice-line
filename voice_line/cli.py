@@ -1,0 +1,114 @@
+"""The voice-line command.
+
+    voice-line [--config PATH] serve           the line (page socket, audio, the copy, the door)
+    voice-line [--config PATH] rtc             the WebRTC leg
+    voice-line [--config PATH] fetch-models    download the speech models to where the line loads them
+    voice-line [--config PATH] check-config    print the effective configuration, secrets masked; exit 78 if unusable
+    voice-line [--config PATH] init-config     write the annotated example configuration (default: the user's file)
+    voice-line [--config PATH] make-key        write a new page key to line.key_file
+    voice-line [--config PATH] capture render|serve   the one-off echo recording tool
+    voice-line [--config PATH] install-service [--print]   write this system's service files (systemd, launchd, Task
+                                                            Scheduler) for this install; starts nothing
+
+The configuration is read once, here, before any module that uses it is imported (config.py)."""
+from __future__ import annotations
+
+import argparse
+import os
+import pathlib
+import sys
+
+from . import __version__, config
+
+
+def _parser():
+    p = argparse.ArgumentParser(prog="voice-line", description="A voice line to a running coding-agent CLI session.")
+    p.add_argument("--config", metavar="PATH", help="the configuration file (default: $VOICE_LINE_CONFIG, else "
+                                                    "voice-line.toml at the root of a checkout, else "
+                                                    "~/.config/voice-line/voice-line.toml)")
+    p.add_argument("--version", action="version", version=f"voice-line {__version__}")
+    sub = p.add_subparsers(dest="command", metavar="command")
+    sub.add_parser("serve", help="run the line")
+    sub.add_parser("rtc", help="run the WebRTC leg")
+    f = sub.add_parser("fetch-models", help="download the speech models (shows their licences first)")
+    f.add_argument("--yes", action="store_true", help="download without asking after the licences are shown")
+    sub.add_parser("check-config", help="print the effective configuration with secrets masked")
+    i = sub.add_parser("init-config", help="write the annotated example configuration to --config PATH, else "
+                                           "~/.config/voice-line/voice-line.toml")
+    i.add_argument("--force", action="store_true", help="replace an existing file")
+    k = sub.add_parser("make-key", help="write a new page key (URL-safe) to line.key_file")
+    k.add_argument("--force", action="store_true", help="replace an existing key file")
+    c = sub.add_parser("capture", help="the one-off echo recording tool")
+    c.add_argument("what", choices=("render", "serve"))
+    s = sub.add_parser("install-service", help="write this system's service files for the line and the leg (starts nothing)")
+    s.add_argument("--print", dest="show", action="store_true", help="print the files instead of writing them")
+    s.add_argument("--folder", metavar="DIR", help="write them here instead of the system's place")
+    return p
+
+
+def check(cfg):
+    """-> the message that refuses a start of the line with this configuration, or None."""
+    from .server import NO_SESSION, NO_TALKER, PROVIDERS
+    if cfg.test.door_dir and cfg.test.talker_command:
+        return None
+    if cfg.session.provider not in PROVIDERS or not cfg.copy.model.strip():
+        return NO_TALKER
+    if not cfg.session.id.strip() and not cfg.orchestra.on:     # (orchestra mode runs every session: none is named)
+        return NO_SESSION.format(cli="Codex" if cfg.session.provider == "codex" else "Claude Code")
+    return None
+
+
+def init_config(path=None, force=False):
+    """Write the annotated example configuration (every setting, its default and meaning) where the line will find it."""
+    target = pathlib.Path(path).expanduser() if path else config.user_file()
+    if target.exists() and not force:
+        print(f"{target} exists; edit it, or pass --force to replace it", file=sys.stderr)
+        return 1
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)     # (it may come to hold secret commands)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(config.example())
+    print(f"wrote {target}: fill in session.provider and copy.model (and session.id, or set orchestra.on = true)")
+    return 0
+
+
+def main(argv=None):
+    a = _parser().parse_args(argv)
+    if not a.command:
+        _parser().print_help()
+        return 2
+    if a.command == "init-config":
+        return init_config(a.config, force=a.force)
+    cfg = config.load(a.config)
+    if a.command == "serve":
+        config.apply_model_environment(cfg)
+        import asyncio
+        from . import server
+        asyncio.run(server.main())
+    elif a.command == "rtc":
+        from . import rtc
+        rtc.main()
+    elif a.command == "fetch-models":
+        from . import fetch_models
+        return fetch_models.main(cfg, yes=a.yes)
+    elif a.command == "check-config":
+        print(f"# configuration file: {cfg.source or 'none (defaults and VOICE_LINE_* variables only)'}")
+        print(config.render(cfg))
+        why = check(cfg)
+        if why:
+            print(why, file=sys.stderr)
+            return config.EX_CONFIG
+    elif a.command == "make-key":
+        from . import key
+        return key.make(cfg.line.key_file, force=a.force)
+    elif a.command == "install-service":
+        if cfg.source is None:
+            print("install-service needs the configuration file the service will read: --config PATH", file=sys.stderr)
+            return config.EX_CONFIG
+        from . import service
+        return service.install(pathlib.Path(cfg.source).resolve(), show=a.show, folder=a.folder)
+    elif a.command == "capture":
+        config.apply_model_environment(cfg)
+        from . import capture
+        capture.main(a.what)
+    return 0

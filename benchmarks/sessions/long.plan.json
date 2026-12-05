@@ -1,0 +1,2515 @@
+{
+ "session": "long",
+ "total": 1189.09,
+ "reply_sentences": 2,
+ "note": "turns of 20 to 35 s: several sentences with natural pauses of 0.25 to 0.7 s between them",
+ "segments": [
+  {
+   "t0": 12.05,
+   "t1": 14.86,
+   "text": "The tall bakery drifted slowly in the courtyard in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 15.466,
+   "t1": 18.456,
+   "text": "The gentle blanket glowed softly by the old mill all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 19.525,
+   "t1": 22.015,
+   "text": "The small kitten felt warm near the harbor on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 23.405,
+   "t1": 26.005,
+   "text": "The small boat glowed softly beside the garden wall this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 26.534,
+   "t1": 29.264,
+   "text": "The quiet violin caught the light behind the library this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 30.338,
+   "t1": 32.838,
+   "text": "The wooden lantern stood still in the courtyard on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 34.021,
+   "t1": 36.671,
+   "text": "The bright kitten smelled of cinnamon along the canal on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 37.3,
+   "t1": 39.84,
+   "text": "The quiet ferry rested near the harbor late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 40.598,
+   "t1": 43.188,
+   "text": "The old blanket rested at the edge of town late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 0
+  },
+  {
+   "t0": 52.388,
+   "t1": 55.788,
+   "text": "The old fountain drifted slowly at the edge of town late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 56.379,
+   "t1": 60.019,
+   "text": "The wooden market stall drifted slowly along the canal in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 60.635,
+   "t1": 62.775,
+   "text": "The gentle river waited on the hill this morning.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 63.225,
+   "t1": 66.655,
+   "text": "The round violin sat empty across the square late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 67.083,
+   "t1": 70.083,
+   "text": "The dusty kitten stood still in the courtyard all afternoon.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 70.61,
+   "t1": 73.8,
+   "text": "The dusty violin sat empty near the harbor during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 74.56,
+   "t1": 77.19,
+   "text": "The red fountain felt warm near the harbor during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 77.812,
+   "t1": 81.452,
+   "text": "The round garden gate glowed softly under the stone bridge in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 82.362,
+   "t1": 84.962,
+   "text": "The narrow orchard waited along the canal before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 1
+  },
+  {
+   "t0": 94.192,
+   "t1": 97.362,
+   "text": "The narrow boat drifted slowly on the hill in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 97.883,
+   "t1": 101.283,
+   "text": "The red fountain turned golden near the harbor before the rain.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 101.88,
+   "t1": 105.61,
+   "text": "The bright lantern turned golden behind the library all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 106.324,
+   "t1": 109.334,
+   "text": "The quiet bakery rested along the canal after lunch.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 109.881,
+   "t1": 113.431,
+   "text": "The bright violin caught the light at the edge of town in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 113.971,
+   "t1": 117.381,
+   "text": "The wooden market stall looked lovely in the courtyard all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 2
+  },
+  {
+   "t0": 126.481,
+   "t1": 130.141,
+   "text": "The narrow lantern turned golden along the canal before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 130.611,
+   "t1": 133.971,
+   "text": "The old notebook sat empty on the hill before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 135.49,
+   "t1": 139.05,
+   "text": "The dusty lighthouse smelled of cinnamon along the canal this morning.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 139.753,
+   "t1": 143.173,
+   "text": "The dusty bakery turned golden near the harbor before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 144.813,
+   "t1": 148.533,
+   "text": "The quiet kitten sat empty across the square all afternoon.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 3
+  },
+  {
+   "t0": 157.663,
+   "t1": 161.273,
+   "text": "The tall market stall sat empty under the stone bridge all afternoon.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 161.985,
+   "t1": 164.535,
+   "text": "The narrow violin waited on the hill this morning.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 165.296,
+   "t1": 169.036,
+   "text": "The dusty garden gate drifted slowly under the stone bridge on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 169.93,
+   "t1": 172.74,
+   "text": "The quiet notebook felt warm on the hill during the fair.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 173.404,
+   "t1": 176.604,
+   "text": "The red teacher sat empty by the old mill in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 177.23,
+   "t1": 181.05,
+   "text": "The quiet market stall turned golden by the old mill late in the evening.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 4
+  },
+  {
+   "t0": 190.16,
+   "t1": 192.59,
+   "text": "The yellow orchard drifted slowly by the old mill on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 193.395,
+   "t1": 196.275,
+   "text": "The dusty river caught the light under the stone bridge during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 196.687,
+   "t1": 199.337,
+   "text": "The bright lantern waited at the edge of town in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 200.763,
+   "t1": 203.173,
+   "text": "The quiet teacher drifted slowly near the harbor late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 203.719,
+   "t1": 206.339,
+   "text": "The narrow kitten seemed calm near the harbor late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 206.783,
+   "t1": 209.263,
+   "text": "The old river sat empty across the square in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 209.982,
+   "t1": 212.442,
+   "text": "The red teacher looked lovely near the harbor during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 213.086,
+   "t1": 215.116,
+   "text": "The wooden river turned golden on the hill on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 216.53,
+   "t1": 218.82,
+   "text": "The red bicycle stood still along the canal after lunch.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 219.403,
+   "t1": 222.313,
+   "text": "The red garden gate felt warm at the edge of town all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 5
+  },
+  {
+   "t0": 231.693,
+   "t1": 234.463,
+   "text": "The tall lighthouse turned golden beside the garden wall on Sunday.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 235.051,
+   "t1": 238.071,
+   "text": "The quiet blanket drifted slowly across the square in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 238.828,
+   "t1": 241.618,
+   "text": "The dusty fountain sat empty near the harbor late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 242.417,
+   "t1": 245.127,
+   "text": "The narrow lantern turned golden behind the library before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 246.172,
+   "t1": 249.212,
+   "text": "The bright lighthouse felt warm under the stone bridge late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 249.91,
+   "t1": 252.4,
+   "text": "The round lantern stood still along the canal during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 253.086,
+   "t1": 256.206,
+   "text": "The dusty violin looked lovely beside the garden wall all afternoon.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 256.712,
+   "t1": 259.162,
+   "text": "The tall kitten looked lovely beside the garden wall this morning.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 260.081,
+   "t1": 262.911,
+   "text": "The wooden garden gate glowed softly by the old mill this morning.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 263.662,
+   "t1": 266.482,
+   "text": "The gentle kitten glowed softly along the canal after lunch.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 6
+  },
+  {
+   "t0": 275.632,
+   "t1": 278.432,
+   "text": "The dusty bakery felt warm across the square this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 278.856,
+   "t1": 281.616,
+   "text": "The old blanket sat empty near the harbor during the fair.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 282.21,
+   "t1": 285.58,
+   "text": "The quiet boat drifted slowly behind the library late in the evening.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 286.014,
+   "t1": 288.814,
+   "text": "The dusty orchard rested in the courtyard in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 289.59,
+   "t1": 292.49,
+   "text": "The small fountain smelled of cinnamon on the hill during the fair.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 292.949,
+   "t1": 296.449,
+   "text": "The yellow garden gate turned golden behind the library in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 297.21,
+   "t1": 300.49,
+   "text": "The gentle orchard glowed softly beside the garden wall on Sunday.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 301.314,
+   "t1": 303.954,
+   "text": "The bright blanket stood still in the courtyard on Sunday.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 304.501,
+   "t1": 307.511,
+   "text": "The gentle notebook caught the light behind the library before the rain.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 7
+  },
+  {
+   "t0": 316.621,
+   "t1": 319.901,
+   "text": "The round lighthouse felt warm by the old mill after lunch.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 320.585,
+   "t1": 323.995,
+   "text": "The bright blanket glowed softly beside the garden wall this morning.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 324.704,
+   "t1": 328.424,
+   "text": "The dusty fountain felt warm across the square during the fair.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 328.867,
+   "t1": 332.987,
+   "text": "The yellow lighthouse drifted slowly beside the garden wall before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 334.229,
+   "t1": 337.329,
+   "text": "The round notebook stood still by the old mill on Sunday.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 337.951,
+   "t1": 341.291,
+   "text": "The old ferry turned golden near the harbor after lunch.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 342.855,
+   "t1": 346.025,
+   "text": "The gentle lantern stood still along the canal in early spring.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 346.41,
+   "t1": 349.89,
+   "text": "The yellow garden gate turned golden near the harbor on Sunday.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 8
+  },
+  {
+   "t0": 359.02,
+   "t1": 361.98,
+   "text": "The dusty bicycle rested at the edge of town all afternoon.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 362.568,
+   "t1": 365.038,
+   "text": "The bright lantern waited behind the library this morning.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 365.753,
+   "t1": 368.923,
+   "text": "The yellow ferry looked lovely beside the garden wall late in the evening.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 369.674,
+   "t1": 372.844,
+   "text": "The quiet market stall felt warm along the canal late in the evening.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 373.234,
+   "t1": 375.854,
+   "text": "The round notebook caught the light along the canal on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 376.281,
+   "t1": 379.241,
+   "text": "The yellow market stall looked lovely by the old mill after lunch.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 379.971,
+   "t1": 382.371,
+   "text": "The old kitten stood still across the square this morning.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 382.772,
+   "t1": 385.782,
+   "text": "The narrow lighthouse caught the light by the old mill before the rain.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 9
+  },
+  {
+   "t0": 395.592,
+   "t1": 397.752,
+   "text": "The dusty lantern smelled of cinnamon on the hill this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 398.238,
+   "t1": 400.418,
+   "text": "The tall fountain smelled of cinnamon on the hill in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 400.932,
+   "t1": 402.882,
+   "text": "The bright orchard caught the light in the courtyard this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 403.527,
+   "t1": 406.057,
+   "text": "The quiet ferry glowed softly along the canal in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 406.686,
+   "t1": 408.866,
+   "text": "The quiet river stood still along the canal all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 409.607,
+   "t1": 411.867,
+   "text": "The bright teacher looked lovely at the edge of town late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 412.523,
+   "t1": 415.153,
+   "text": "The old violin glowed softly under the stone bridge before the rain.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 415.735,
+   "t1": 418.095,
+   "text": "The yellow notebook stood still beside the garden wall after lunch.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 418.657,
+   "t1": 420.627,
+   "text": "The small ferry rested across the square late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 421.255,
+   "t1": 423.825,
+   "text": "The narrow violin turned golden behind the library all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 424.322,
+   "t1": 426.372,
+   "text": "The narrow teacher stood still on the hill before the rain.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 10
+  },
+  {
+   "t0": 435.702,
+   "t1": 438.392,
+   "text": "The old orchard glowed softly under the stone bridge during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 439.045,
+   "t1": 441.665,
+   "text": "The yellow blanket seemed calm by the old mill late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 442.265,
+   "t1": 444.205,
+   "text": "The tall ferry felt warm in the courtyard this morning.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 444.76,
+   "t1": 447.55,
+   "text": "The round lighthouse smelled of cinnamon behind the library late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 448.044,
+   "t1": 450.224,
+   "text": "The gentle kitten waited behind the library during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 450.979,
+   "t1": 452.969,
+   "text": "The small boat rested along the canal on Sunday.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 453.494,
+   "t1": 455.674,
+   "text": "The small market stall waited near the harbor on Sunday.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 456.521,
+   "t1": 459.061,
+   "text": "The wooden violin drifted slowly on the hill after lunch.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 459.495,
+   "t1": 461.575,
+   "text": "The yellow river caught the light on the hill all afternoon.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 462.052,
+   "t1": 464.402,
+   "text": "The bright lighthouse waited by the old mill in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 11
+  },
+  {
+   "t0": 473.542,
+   "t1": 476.472,
+   "text": "The tall market stall glowed softly under the stone bridge on Sunday.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 476.981,
+   "t1": 479.851,
+   "text": "The yellow notebook drifted slowly behind the library all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 480.334,
+   "t1": 483.014,
+   "text": "The red teacher turned golden by the old mill all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 483.57,
+   "t1": 486.45,
+   "text": "The old kitten drifted slowly in the courtyard late in the evening.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 487.15,
+   "t1": 489.64,
+   "text": "The wooden blanket sat empty at the edge of town this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 490.129,
+   "t1": 492.429,
+   "text": "The wooden bakery waited along the canal after lunch.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 493.143,
+   "t1": 496.053,
+   "text": "The tall ferry drifted slowly at the edge of town all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 496.512,
+   "t1": 498.782,
+   "text": "The tall notebook waited under the stone bridge on Sunday.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 499.424,
+   "t1": 501.914,
+   "text": "The old fountain rested beside the garden wall this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 12
+  },
+  {
+   "t0": 511.004,
+   "t1": 513.954,
+   "text": "The dusty garden gate caught the light along the canal this morning.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 514.634,
+   "t1": 517.784,
+   "text": "The old kitten drifted slowly behind the library late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 518.473,
+   "t1": 521.303,
+   "text": "The bright notebook looked lovely near the harbor before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 522.627,
+   "t1": 526.157,
+   "text": "The bright market stall drifted slowly under the stone bridge after lunch.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 527.188,
+   "t1": 529.888,
+   "text": "The bright orchard drifted slowly on the hill after lunch.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 531.408,
+   "t1": 534.658,
+   "text": "The dusty ferry sat empty behind the library during the fair.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 535.421,
+   "t1": 538.591,
+   "text": "The quiet bakery seemed calm at the edge of town all afternoon.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 539.21,
+   "t1": 542.12,
+   "text": "The old orchard seemed calm along the canal on Sunday.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 542.756,
+   "t1": 545.136,
+   "text": "The dusty river waited along the canal on Sunday.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 545.829,
+   "t1": 549.429,
+   "text": "The yellow garden gate turned golden at the edge of town this morning.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 13
+  },
+  {
+   "t0": 558.549,
+   "t1": 561.399,
+   "text": "The yellow fountain seemed calm beside the garden wall on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 561.761,
+   "t1": 564.011,
+   "text": "The tall boat stood still behind the library on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 564.409,
+   "t1": 566.659,
+   "text": "The yellow boat caught the light by the old mill on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 567.065,
+   "t1": 569.625,
+   "text": "The bright lantern rested by the old mill all afternoon.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 570.247,
+   "t1": 572.897,
+   "text": "The quiet fountain waited under the stone bridge during the fair.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 573.504,
+   "t1": 576.354,
+   "text": "The wooden bicycle stood still beside the garden wall during the fair.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 576.855,
+   "t1": 578.925,
+   "text": "The bright bakery rested across the square this morning.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 579.32,
+   "t1": 581.85,
+   "text": "The yellow river looked lovely across the square in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 14
+  },
+  {
+   "t0": 590.95,
+   "t1": 593.45,
+   "text": "The quiet lantern rested in the courtyard after lunch.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 593.907,
+   "t1": 596.837,
+   "text": "The old lantern seemed calm at the edge of town before the rain.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 597.596,
+   "t1": 600.046,
+   "text": "The yellow lighthouse waited near the harbor before the rain.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 600.522,
+   "t1": 603.482,
+   "text": "The bright bakery felt warm behind the library before the rain.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 603.943,
+   "t1": 606.383,
+   "text": "The red teacher stood still near the harbor before the rain.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 606.898,
+   "t1": 609.398,
+   "text": "The gentle boat rested behind the library in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 610.088,
+   "t1": 612.608,
+   "text": "The bright river rested by the old mill late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 613.138,
+   "t1": 616.158,
+   "text": "The wooden notebook looked lovely at the edge of town in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 616.608,
+   "t1": 619.248,
+   "text": "The red orchard caught the light across the square before the rain.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 15
+  },
+  {
+   "t0": 628.608,
+   "t1": 631.818,
+   "text": "The small market stall turned golden behind the library during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 632.737,
+   "t1": 636.207,
+   "text": "The small market stall stood still across the square all afternoon.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 637.026,
+   "t1": 640.446,
+   "text": "The gentle bicycle drifted slowly across the square during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 641.125,
+   "t1": 644.665,
+   "text": "The old garden gate glowed softly along the canal late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 645.447,
+   "t1": 648.567,
+   "text": "The wooden orchard seemed calm behind the library during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 648.939,
+   "t1": 651.929,
+   "text": "The bright lantern glowed softly behind the library this morning.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 652.653,
+   "t1": 655.813,
+   "text": "The yellow orchard smelled of cinnamon near the harbor before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 656.681,
+   "t1": 659.291,
+   "text": "The red lantern sat empty near the harbor on Sunday.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 660.027,
+   "t1": 663.397,
+   "text": "The gentle teacher drifted slowly near the harbor in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 16
+  },
+  {
+   "t0": 672.527,
+   "t1": 675.477,
+   "text": "The wooden bicycle rested at the edge of town this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 17
+  },
+  {
+   "t0": 676.083,
+   "t1": 679.533,
+   "text": "The small market stall waited under the stone bridge in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 17
+  },
+  {
+   "t0": 679.996,
+   "t1": 683.206,
+   "text": "The old teacher glowed softly by the old mill before the rain.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 17
+  },
+  {
+   "t0": 684.364,
+   "t1": 687.714,
+   "text": "The small orchard smelled of cinnamon across the square this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 17
+  },
+  {
+   "t0": 688.201,
+   "t1": 691.221,
+   "text": "The yellow bicycle felt warm across the square on Sunday.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 17
+  },
+  {
+   "t0": 692.113,
+   "t1": 696.043,
+   "text": "The narrow lighthouse stood still beside the garden wall in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 17
+  },
+  {
+   "t0": 696.792,
+   "t1": 699.852,
+   "text": "The round market stall waited along the canal on Sunday.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 17
+  },
+  {
+   "t0": 709.002,
+   "t1": 712.282,
+   "text": "The dusty teacher waited at the edge of town on Sunday.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 18
+  },
+  {
+   "t0": 712.774,
+   "t1": 716.244,
+   "text": "The dusty teacher seemed calm on the hill before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 18
+  },
+  {
+   "t0": 717.662,
+   "t1": 722.102,
+   "text": "The dusty market stall smelled of cinnamon by the old mill on Sunday.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 18
+  },
+  {
+   "t0": 722.651,
+   "t1": 725.971,
+   "text": "The tall kitten seemed calm across the square this morning.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 18
+  },
+  {
+   "t0": 727.659,
+   "t1": 731.429,
+   "text": "The narrow ferry seemed calm across the square after lunch.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 18
+  },
+  {
+   "t0": 733.511,
+   "t1": 737.031,
+   "text": "The round blanket caught the light near the harbor before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 18
+  },
+  {
+   "t0": 746.151,
+   "t1": 749.541,
+   "text": "The small violin smelled of cinnamon by the old mill on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 19
+  },
+  {
+   "t0": 750.048,
+   "t1": 753.758,
+   "text": "The small garden gate seemed calm by the old mill late in the evening.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 19
+  },
+  {
+   "t0": 754.523,
+   "t1": 757.043,
+   "text": "The tall river waited along the canal on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 19
+  },
+  {
+   "t0": 757.769,
+   "t1": 760.089,
+   "text": "The tall bicycle waited on the hill this morning.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 19
+  },
+  {
+   "t0": 760.631,
+   "t1": 764.471,
+   "text": "The old fountain drifted slowly under the stone bridge late in the evening.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 19
+  },
+  {
+   "t0": 764.919,
+   "t1": 768.409,
+   "text": "The narrow orchard seemed calm by the old mill during the fair.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 19
+  },
+  {
+   "t0": 769.107,
+   "t1": 772.497,
+   "text": "The round bakery felt warm across the square in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 19
+  },
+  {
+   "t0": 781.597,
+   "t1": 784.037,
+   "text": "The yellow lantern stood still along the canal during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 784.807,
+   "t1": 787.387,
+   "text": "The wooden kitten drifted slowly near the harbor in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 788.63,
+   "t1": 790.88,
+   "text": "The old kitten waited by the old mill all afternoon.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 791.367,
+   "t1": 794.047,
+   "text": "The bright market stall smelled of cinnamon on the hill on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 794.458,
+   "t1": 796.648,
+   "text": "The bright ferry looked lovely behind the library this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 797.275,
+   "t1": 799.665,
+   "text": "The gentle bakery caught the light behind the library on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 800.099,
+   "t1": 802.899,
+   "text": "The wooden orchard smelled of cinnamon at the edge of town during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 803.636,
+   "t1": 806.206,
+   "text": "The bright market stall stood still along the canal during the fair.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 20
+  },
+  {
+   "t0": 815.586,
+   "t1": 818.306,
+   "text": "The bright orchard sat empty at the edge of town after lunch.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 818.849,
+   "t1": 821.499,
+   "text": "The yellow lighthouse caught the light by the old mill on Sunday.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 822.347,
+   "t1": 825.307,
+   "text": "The bright orchard drifted slowly across the square before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 826.02,
+   "t1": 828.71,
+   "text": "The narrow blanket seemed calm across the square after lunch.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 829.788,
+   "t1": 832.298,
+   "text": "The wooden garden gate stood still near the harbor on Sunday.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 832.911,
+   "t1": 835.841,
+   "text": "The round bicycle felt warm across the square in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 836.544,
+   "t1": 839.964,
+   "text": "The yellow garden gate glowed softly under the stone bridge late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 840.463,
+   "t1": 842.913,
+   "text": "The narrow lantern rested in the courtyard all afternoon.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 21
+  },
+  {
+   "t0": 852.133,
+   "t1": 854.813,
+   "text": "The tall boat sat empty by the old mill on Sunday.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 855.596,
+   "t1": 858.536,
+   "text": "The bright bakery seemed calm in the courtyard in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 859.025,
+   "t1": 861.695,
+   "text": "The old boat seemed calm under the stone bridge this morning.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 862.118,
+   "t1": 865.328,
+   "text": "The yellow river glowed softly at the edge of town in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 865.715,
+   "t1": 868.485,
+   "text": "The small river stood still at the edge of town before the rain.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 869.125,
+   "t1": 872.615,
+   "text": "The quiet lantern drifted slowly under the stone bridge during the fair.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 873.194,
+   "t1": 876.554,
+   "text": "The small garden gate drifted slowly near the harbor in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 877.204,
+   "t1": 880.094,
+   "text": "The yellow orchard rested at the edge of town before the rain.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 880.595,
+   "t1": 883.755,
+   "text": "The wooden garden gate glowed softly in the courtyard before the rain.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 22
+  },
+  {
+   "t0": 892.855,
+   "t1": 896.535,
+   "text": "The small bakery stood still beside the garden wall all afternoon.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 23
+  },
+  {
+   "t0": 897.157,
+   "t1": 900.587,
+   "text": "The wooden market stall looked lovely on the hill before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 23
+  },
+  {
+   "t0": 901.824,
+   "t1": 904.904,
+   "text": "The round market stall waited near the harbor on Sunday.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 23
+  },
+  {
+   "t0": 905.611,
+   "t1": 909.241,
+   "text": "The wooden lantern felt warm beside the garden wall all afternoon.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 23
+  },
+  {
+   "t0": 909.756,
+   "t1": 913.076,
+   "text": "The wooden notebook glowed softly by the old mill after lunch.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 23
+  },
+  {
+   "t0": 913.548,
+   "t1": 916.678,
+   "text": "The small orchard rested by the old mill late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 23
+  },
+  {
+   "t0": 917.243,
+   "t1": 920.733,
+   "text": "The narrow garden gate caught the light in the courtyard all afternoon.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 23
+  },
+  {
+   "t0": 929.873,
+   "t1": 932.833,
+   "text": "The bright bakery turned golden near the harbor all afternoon.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 933.613,
+   "t1": 936.733,
+   "text": "The yellow lighthouse seemed calm at the edge of town in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 937.413,
+   "t1": 940.583,
+   "text": "The old violin glowed softly near the harbor in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 941.054,
+   "t1": 943.374,
+   "text": "The red blanket rested on the hill in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 943.817,
+   "t1": 946.527,
+   "text": "The yellow river sat empty along the canal in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 947.239,
+   "t1": 949.699,
+   "text": "The red orchard stood still along the canal this morning.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 950.229,
+   "t1": 953.199,
+   "text": "The old lighthouse caught the light behind the library in early spring.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 953.585,
+   "t1": 956.385,
+   "text": "The yellow boat drifted slowly in the courtyard after lunch.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 956.821,
+   "t1": 959.591,
+   "text": "The dusty blanket looked lovely by the old mill this morning.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 24
+  },
+  {
+   "t0": 968.711,
+   "t1": 970.801,
+   "text": "The tall blanket caught the light in the courtyard in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 971.48,
+   "t1": 974.0,
+   "text": "The round notebook seemed calm under the stone bridge late in the evening.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 974.575,
+   "t1": 976.475,
+   "text": "The dusty ferry waited beside the garden wall this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 976.945,
+   "t1": 979.175,
+   "text": "The round bicycle turned golden beside the garden wall this morning.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 979.92,
+   "t1": 982.27,
+   "text": "The dusty kitten looked lovely along the canal in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 982.885,
+   "t1": 985.035,
+   "text": "The gentle teacher caught the light beside the garden wall on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 986.289,
+   "t1": 988.689,
+   "text": "The round teacher seemed calm under the stone bridge on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 989.285,
+   "t1": 990.995,
+   "text": "The old garden gate waited on the hill on Sunday.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 992.387,
+   "t1": 994.967,
+   "text": "The gentle teacher felt warm beside the garden wall in early spring.",
+   "voice": "marius",
+   "kind": "speech",
+   "trial": 25
+  },
+  {
+   "t0": 1004.067,
+   "t1": 1006.187,
+   "text": "The bright teacher looked lovely on the hill before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1006.868,
+   "t1": 1009.838,
+   "text": "The wooden violin glowed softly under the stone bridge late in the evening.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1010.726,
+   "t1": 1013.356,
+   "text": "The quiet bakery smelled of cinnamon by the old mill after lunch.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1013.845,
+   "t1": 1016.255,
+   "text": "The yellow ferry looked lovely by the old mill all afternoon.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1016.86,
+   "t1": 1019.2,
+   "text": "The dusty kitten stood still on the hill in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1019.681,
+   "t1": 1021.981,
+   "text": "The yellow boat stood still under the stone bridge this morning.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1022.515,
+   "t1": 1024.955,
+   "text": "The red lighthouse sat empty by the old mill before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1025.379,
+   "t1": 1027.729,
+   "text": "The narrow garden gate caught the light by the old mill this morning.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1028.147,
+   "t1": 1030.627,
+   "text": "The round river stood still beside the garden wall before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1031.229,
+   "t1": 1034.039,
+   "text": "The quiet bakery glowed softly under the stone bridge during the fair.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1034.771,
+   "t1": 1037.421,
+   "text": "The quiet lantern sat empty at the edge of town in early spring.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1038.365,
+   "t1": 1040.985,
+   "text": "The old violin looked lovely under the stone bridge before the rain.",
+   "voice": "george",
+   "kind": "speech",
+   "trial": 26
+  },
+  {
+   "t0": 1050.135,
+   "t1": 1053.165,
+   "text": "The dusty lighthouse glowed softly at the edge of town all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 1053.629,
+   "t1": 1056.359,
+   "text": "The small notebook turned golden across the square after lunch.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 1057.197,
+   "t1": 1060.367,
+   "text": "The tall violin drifted slowly under the stone bridge all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 1060.996,
+   "t1": 1063.986,
+   "text": "The narrow garden gate seemed calm behind the library all afternoon.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 1064.717,
+   "t1": 1067.827,
+   "text": "The narrow lighthouse smelled of cinnamon near the harbor late in the evening.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 1068.463,
+   "t1": 1071.323,
+   "text": "The narrow river rested beside the garden wall late in the evening.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 1071.69,
+   "t1": 1074.39,
+   "text": "The wooden kitten turned golden near the harbor in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 1074.749,
+   "t1": 1077.629,
+   "text": "The narrow market stall sat empty across the square during the fair.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 1078.417,
+   "t1": 1081.527,
+   "text": "The bright violin turned golden beside the garden wall in early spring.",
+   "voice": "vera",
+   "kind": "speech",
+   "trial": 27
+  },
+  {
+   "t0": 1090.617,
+   "t1": 1093.587,
+   "text": "The gentle lantern sat empty in the courtyard late in the evening.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 1095.022,
+   "t1": 1098.092,
+   "text": "The gentle bicycle sat empty by the old mill before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 1098.878,
+   "t1": 1102.058,
+   "text": "The bright ferry turned golden along the canal during the fair.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 1102.809,
+   "t1": 1105.809,
+   "text": "The narrow bakery stood still along the canal before the rain.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 1107.073,
+   "t1": 1109.513,
+   "text": "The bright lantern waited on the hill during the fair.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 1109.955,
+   "t1": 1112.955,
+   "text": "The tall market stall drifted slowly across the square this morning.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 1113.428,
+   "t1": 1116.258,
+   "text": "The tall blanket caught the light behind the library during the fair.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 1116.951,
+   "t1": 1119.631,
+   "text": "The tall teacher seemed calm across the square this morning.",
+   "voice": "javert",
+   "kind": "speech",
+   "trial": 28
+  },
+  {
+   "t0": 1128.811,
+   "t1": 1131.681,
+   "text": "The old orchard turned golden beside the garden wall all afternoon.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 1132.461,
+   "t1": 1134.501,
+   "text": "The bright ferry rested on the hill on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 1135.308,
+   "t1": 1137.798,
+   "text": "The gentle teacher seemed calm on the hill before the rain.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 1138.238,
+   "t1": 1140.568,
+   "text": "The dusty boat looked lovely near the harbor during the fair.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 1141.319,
+   "t1": 1144.019,
+   "text": "The dusty orchard stood still under the stone bridge after lunch.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 1144.483,
+   "t1": 1147.063,
+   "text": "The narrow fountain sat empty near the harbor before the rain.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 1147.639,
+   "t1": 1150.459,
+   "text": "The yellow bakery turned golden under the stone bridge after lunch.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 1150.833,
+   "t1": 1153.363,
+   "text": "The yellow market stall caught the light along the canal on Sunday.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 1154.135,
+   "t1": 1156.795,
+   "text": "The yellow orchard stood still behind the library late in the evening.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  },
+  {
+   "t0": 1157.537,
+   "t1": 1160.037,
+   "text": "The round kitten rested by the old mill late in the evening.",
+   "voice": "fantine",
+   "kind": "speech",
+   "trial": 29
+  }
+ ],
+ "trials": [
+  {
+   "id": 0,
+   "kind": "long",
+   "start": 12.05,
+   "end": 43.188,
+   "inner_pauses": [
+    0.606,
+    1.069,
+    1.39,
+    0.529,
+    1.074,
+    1.183,
+    0.629,
+    0.758
+   ]
+  },
+  {
+   "id": 1,
+   "kind": "long",
+   "start": 52.388,
+   "end": 84.962,
+   "inner_pauses": [
+    0.591,
+    0.616,
+    0.45,
+    0.428,
+    0.527,
+    0.76,
+    0.622,
+    0.91
+   ]
+  },
+  {
+   "id": 2,
+   "kind": "long",
+   "start": 94.192,
+   "end": 117.381,
+   "inner_pauses": [
+    0.521,
+    0.597,
+    0.714,
+    0.547,
+    0.54
+   ]
+  },
+  {
+   "id": 3,
+   "kind": "long",
+   "start": 126.481,
+   "end": 148.533,
+   "inner_pauses": [
+    0.47,
+    1.519,
+    0.703,
+    1.64
+   ]
+  },
+  {
+   "id": 4,
+   "kind": "long",
+   "start": 157.663,
+   "end": 181.05,
+   "inner_pauses": [
+    0.712,
+    0.761,
+    0.894,
+    0.664,
+    0.626
+   ]
+  },
+  {
+   "id": 5,
+   "kind": "long",
+   "start": 190.16,
+   "end": 222.313,
+   "inner_pauses": [
+    0.805,
+    0.412,
+    1.426,
+    0.546,
+    0.444,
+    0.719,
+    0.644,
+    1.414,
+    0.583
+   ]
+  },
+  {
+   "id": 6,
+   "kind": "long",
+   "start": 231.693,
+   "end": 266.482,
+   "inner_pauses": [
+    0.588,
+    0.757,
+    0.799,
+    1.045,
+    0.698,
+    0.686,
+    0.506,
+    0.919,
+    0.751
+   ]
+  },
+  {
+   "id": 7,
+   "kind": "long",
+   "start": 275.632,
+   "end": 307.511,
+   "inner_pauses": [
+    0.424,
+    0.594,
+    0.434,
+    0.776,
+    0.459,
+    0.761,
+    0.824,
+    0.547
+   ]
+  },
+  {
+   "id": 8,
+   "kind": "long",
+   "start": 316.621,
+   "end": 349.89,
+   "inner_pauses": [
+    0.684,
+    0.709,
+    0.443,
+    1.242,
+    0.622,
+    1.564,
+    0.385
+   ]
+  },
+  {
+   "id": 9,
+   "kind": "long",
+   "start": 359.02,
+   "end": 385.782,
+   "inner_pauses": [
+    0.588,
+    0.715,
+    0.751,
+    0.39,
+    0.427,
+    0.73,
+    0.401
+   ]
+  },
+  {
+   "id": 10,
+   "kind": "long",
+   "start": 395.592,
+   "end": 426.372,
+   "inner_pauses": [
+    0.486,
+    0.514,
+    0.645,
+    0.629,
+    0.741,
+    0.656,
+    0.582,
+    0.562,
+    0.628,
+    0.497
+   ]
+  },
+  {
+   "id": 11,
+   "kind": "long",
+   "start": 435.702,
+   "end": 464.402,
+   "inner_pauses": [
+    0.653,
+    0.6,
+    0.555,
+    0.494,
+    0.755,
+    0.525,
+    0.847,
+    0.434,
+    0.477
+   ]
+  },
+  {
+   "id": 12,
+   "kind": "long",
+   "start": 473.542,
+   "end": 501.914,
+   "inner_pauses": [
+    0.509,
+    0.483,
+    0.556,
+    0.7,
+    0.489,
+    0.714,
+    0.459,
+    0.642
+   ]
+  },
+  {
+   "id": 13,
+   "kind": "long",
+   "start": 511.004,
+   "end": 549.429,
+   "inner_pauses": [
+    0.68,
+    0.689,
+    1.324,
+    1.031,
+    1.52,
+    0.763,
+    0.619,
+    0.636,
+    0.693
+   ]
+  },
+  {
+   "id": 14,
+   "kind": "long",
+   "start": 558.549,
+   "end": 581.85,
+   "inner_pauses": [
+    0.362,
+    0.398,
+    0.406,
+    0.622,
+    0.607,
+    0.501,
+    0.395
+   ]
+  },
+  {
+   "id": 15,
+   "kind": "long",
+   "start": 590.95,
+   "end": 619.248,
+   "inner_pauses": [
+    0.457,
+    0.759,
+    0.476,
+    0.461,
+    0.515,
+    0.69,
+    0.53,
+    0.45
+   ]
+  },
+  {
+   "id": 16,
+   "kind": "long",
+   "start": 628.608,
+   "end": 663.397,
+   "inner_pauses": [
+    0.919,
+    0.819,
+    0.679,
+    0.782,
+    0.372,
+    0.724,
+    0.868,
+    0.736
+   ]
+  },
+  {
+   "id": 17,
+   "kind": "long",
+   "start": 672.527,
+   "end": 699.852,
+   "inner_pauses": [
+    0.606,
+    0.463,
+    1.158,
+    0.487,
+    0.892,
+    0.749
+   ]
+  },
+  {
+   "id": 18,
+   "kind": "long",
+   "start": 709.002,
+   "end": 737.031,
+   "inner_pauses": [
+    0.492,
+    1.418,
+    0.549,
+    1.688,
+    2.082
+   ]
+  },
+  {
+   "id": 19,
+   "kind": "long",
+   "start": 746.151,
+   "end": 772.497,
+   "inner_pauses": [
+    0.507,
+    0.765,
+    0.726,
+    0.542,
+    0.448,
+    0.698
+   ]
+  },
+  {
+   "id": 20,
+   "kind": "long",
+   "start": 781.597,
+   "end": 806.206,
+   "inner_pauses": [
+    0.77,
+    1.243,
+    0.487,
+    0.411,
+    0.627,
+    0.434,
+    0.737
+   ]
+  },
+  {
+   "id": 21,
+   "kind": "long",
+   "start": 815.586,
+   "end": 842.913,
+   "inner_pauses": [
+    0.543,
+    0.848,
+    0.713,
+    1.078,
+    0.613,
+    0.703,
+    0.499
+   ]
+  },
+  {
+   "id": 22,
+   "kind": "long",
+   "start": 852.133,
+   "end": 883.755,
+   "inner_pauses": [
+    0.783,
+    0.489,
+    0.423,
+    0.387,
+    0.64,
+    0.579,
+    0.65,
+    0.501
+   ]
+  },
+  {
+   "id": 23,
+   "kind": "long",
+   "start": 892.855,
+   "end": 920.733,
+   "inner_pauses": [
+    0.622,
+    1.237,
+    0.707,
+    0.515,
+    0.472,
+    0.565
+   ]
+  },
+  {
+   "id": 24,
+   "kind": "long",
+   "start": 929.873,
+   "end": 959.591,
+   "inner_pauses": [
+    0.78,
+    0.68,
+    0.471,
+    0.443,
+    0.712,
+    0.53,
+    0.386,
+    0.436
+   ]
+  },
+  {
+   "id": 25,
+   "kind": "long",
+   "start": 968.711,
+   "end": 994.967,
+   "inner_pauses": [
+    0.679,
+    0.575,
+    0.47,
+    0.745,
+    0.615,
+    1.254,
+    0.596,
+    1.392
+   ]
+  },
+  {
+   "id": 26,
+   "kind": "long",
+   "start": 1004.067,
+   "end": 1040.985,
+   "inner_pauses": [
+    0.681,
+    0.888,
+    0.489,
+    0.605,
+    0.481,
+    0.534,
+    0.424,
+    0.418,
+    0.602,
+    0.732,
+    0.944
+   ]
+  },
+  {
+   "id": 27,
+   "kind": "long",
+   "start": 1050.135,
+   "end": 1081.527,
+   "inner_pauses": [
+    0.464,
+    0.838,
+    0.629,
+    0.731,
+    0.636,
+    0.367,
+    0.359,
+    0.788
+   ]
+  },
+  {
+   "id": 28,
+   "kind": "long",
+   "start": 1090.617,
+   "end": 1119.631,
+   "inner_pauses": [
+    1.435,
+    0.786,
+    0.751,
+    1.264,
+    0.442,
+    0.473,
+    0.693
+   ]
+  },
+  {
+   "id": 29,
+   "kind": "long",
+   "start": 1128.811,
+   "end": 1160.037,
+   "inner_pauses": [
+    0.78,
+    0.807,
+    0.44,
+    0.751,
+    0.464,
+    0.576,
+    0.374,
+    0.772,
+    0.742
+   ]
+  }
+ ]
+}

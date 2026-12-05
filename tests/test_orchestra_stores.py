@@ -1,0 +1,209 @@
+"""The CLIs' session stores, read only (stores.py): listing, reading a session, and the writers holding one, on stores
+written here in a temporary home (Claude Code, Codex) and on the list/export output of OpenCode and Antigravity.
+Run: python3 -m unittest discover -s tests -p 'test_orchestra_stores.py'"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+from orchestra_util import wait  # noqa: E402
+from voice_line import door as doors  # noqa: E402
+from voice_line.orchestra import stores as S  # noqa: E402
+
+CID = "aaaaaaaa-1111-2222-3333-444444444444"
+XID = "bbbbbbbb-1111-2222-3333-444444444444"
+
+
+def write_jsonl(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def claude_rows(prompt="Fix the login redirect", ended=True, titled=True):
+    rows = [{"type": "user", "cwd": "/w/app", "sessionId": CID, "message": {"role": "user", "content": prompt}},
+            {"type": "assistant", "message": {"model": "claude-opus-5-5", "stop_reason": "tool_use", "content": [
+                {"type": "text", "text": "Looking."}, {"type": "tool_use", "name": "Read", "id": "t1", "input": {}}]}},
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1",
+                                                                       "content": "file"}]}},
+            {"type": "assistant", "message": {"model": "claude-opus-5-5", "stop_reason": "end_turn",
+                                              "content": [{"type": "text", "text": "Fixed it."}]}},
+            {"type": "permission-mode", "permissionMode": "acceptEdits"}]
+    if titled:
+        rows += [{"type": "ai-title", "aiTitle": "Login redirect fix"}, {"type": "custom-title", "customTitle": "Login fix"}]
+    if ended:
+        rows.append({"type": "system", "subtype": "turn_duration"})
+    else:
+        rows.append({"type": "user", "message": {"role": "user", "content": "and the logout too"}})
+    return rows
+
+
+def codex_rows():
+    return [{"type": "session_meta", "payload": {"id": XID, "cwd": "/w/api", "base_instructions": {"text": "x" * 70000}}},
+            {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": "<environment_context>...</environment_context>"}]}},
+            {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": "Add the rate limit"}]}},
+            {"type": "event_msg", "payload": {"type": "task_started"}},
+            {"type": "turn_context", "payload": {"model": "gpt-small", "cwd": "/w/api", "sandbox_policy": {
+                "type": "workspace-write"}, "collaboration_mode": {"settings": {"reasoning_effort": "high"}}}},
+            {"type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": "{}"}},
+            {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [
+                {"type": "output_text", "text": "Done: limit added."}]}},
+            {"type": "event_msg", "payload": {"type": "task_complete"}}]
+
+
+class Claude(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = pathlib.Path(self.tmp.name)
+        write_jsonl(self.home / ".claude/projects/-w-app" / f"{CID}.jsonl", claude_rows())
+        self.store = S.ClaudeStore(self.home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_list_reads_name_folder_model_and_state(self):
+        [s] = self.store.list()
+        self.assertEqual((s.cli, s.id, s.title, s.first, s.folder), ("claude", CID, "Login fix", "Fix the login redirect", "/w/app"))
+        self.assertEqual((s.model, s.permission, s.ended), ("claude-opus-5-5", "acceptEdits", True))
+
+    def test_read_gives_turns_with_tools_counted(self):
+        v = self.store.read(CID, 4)
+        self.assertEqual(v["turns"], [{"he": "Fix the login redirect", "said": "Looking. Fixed it.", "tools": 1}])
+        self.assertEqual(v["title"], "Login fix")
+
+    def test_the_lines_own_talker_sessions_and_unfinished_turns(self):
+        sid = "cccccccc-1111-2222-3333-444444444444"
+        write_jsonl(self.home / ".claude/projects/-w" / f"{sid}.jsonl", claude_rows("(call note: the call has started)"))
+        self.assertEqual([s.id for s in self.store.list()], [CID])
+        write_jsonl(self.home / ".claude/projects/-w-app" / f"{CID}.jsonl", claude_rows(ended=False))
+        self.assertFalse(self.store.find(CID).ended)
+
+    def test_a_registry_file_counts_only_with_a_live_matching_process(self):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            reg = self.home / ".claude/sessions"
+            reg.mkdir(parents=True)
+            (reg / f"{p.pid}.json").write_text(json.dumps({"pid": p.pid, "sessionId": CID, "kind": "interactive",
+                                                            "status": "busy", "procStart": doors._proc_start(p.pid)}))
+            (reg / "1.json").write_text(json.dumps({"pid": 1, "sessionId": "gone", "procStart": "0"}))
+            (reg / f"{p.pid}.secret.key").write_text("never read")
+            w = self.store.writers()
+            self.assertEqual(list(w), [CID])
+            self.assertEqual((w[CID].kind, w[CID].status, w[CID].pid), ("terminal", "busy", p.pid))
+            self.assertEqual(self.store.writers(own={p.pid}), {})      # (the line's own run is not a foreign writer)
+        finally:
+            p.kill()
+            p.wait()
+
+
+class Codex(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = pathlib.Path(self.tmp.name)
+        self.path = self.home / f".codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-{XID}.jsonl"
+        write_jsonl(self.path, codex_rows())
+        write_jsonl(self.home / ".codex/session_index.jsonl",
+                    [{"id": XID, "thread_name": "old name"}, {"id": XID, "thread_name": "Rate limit"}])
+        self.store = S.CodexStore(self.home)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_list_and_read(self):
+        [s] = self.store.list()
+        self.assertEqual((s.title, s.first, s.folder, s.model, s.effort, s.permission, s.ended),
+                         ("Rate limit", "Add the rate limit", "/w/api", "gpt-small", "high", "workspace-write", True))
+        v = self.store.read(XID)
+        self.assertEqual(v["turns"], [{"he": "Add the rate limit", "said": "Done: limit added.", "tools": 1}])
+
+    def test_subagent_sessions_are_not_listed(self):
+        sub = "dddddddd-1111-2222-3333-444444444444"
+        write_jsonl(self.home / f".codex/sessions/2026/12/01/rollout-2026-12-01T11-00-00-{sub}.jsonl",
+                    [{"type": "session_meta", "payload": {"id": sub, "cwd": "/w", "thread_source": "subagent"}}])
+        self.assertEqual([s.id for s in self.store.list()], [XID])
+
+    def test_a_process_holding_the_rollout_open_is_a_writer(self):
+        code = "import os, time; f = open(os.environ['ROLLOUT'], 'a'); time.sleep(30)"     # (the id not on its command line)
+        p = subprocess.Popen([sys.executable, "-c", code, "codex"], env=dict(os.environ, ROLLOUT=str(self.path)))
+        try:
+            self.assertTrue(wait(lambda: XID in self.store.writers(), 5))
+            self.assertEqual(self.store.writers()[XID].how, "open file")
+            self.assertEqual(self.store.writers(own={p.pid}), {})
+        finally:
+            p.kill()
+            p.wait()
+
+
+class OpenCodeAndAgy(unittest.TestCase):
+    def test_opencode_list_read_and_writer(self):
+        rows = [{"id": "ses_a", "title": "Port the plan", "updated": 1_790_000_000_000, "directory": "/w/oc"}]
+        export = {"info": {"title": "Port the plan", "directory": "/w/oc", "time": {"updated": 1_790_000_000_000}},
+                  "messages": [
+                      {"info": {"role": "user", "agent": "build", "model": {"providerID": "p", "modelID": "m"}},
+                       "parts": [{"type": "text", "text": "Port it"}]},
+                      {"info": {"role": "assistant", "providerID": "p", "modelID": "m", "time": {"created": 1}},
+                       "parts": [{"type": "tool"}, {"type": "text", "text": "Porting."}]}]}
+
+        def run_json(argv, timeout=30):
+            return rows if argv[1:3] == ["session", "list"] else export
+        st = S.OpenCodeStore("opencode", run_json)
+        [s] = st.list()
+        self.assertEqual((s.id, s.title, s.folder), ("ses_a", "Port the plan", "/w/oc"))
+        v = st.read("ses_a")
+        self.assertEqual((v["model"], v["permission"], v["ended"]), ("p/m", "build", False))
+        self.assertEqual(v["turns"], [{"he": "Port it", "said": "Porting.", "tools": 1}])
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "opencode", "-s", "ses_a"])
+        try:
+            self.assertTrue(wait(lambda: "ses_a" in st.writers(), 5))
+        finally:
+            p.kill()
+            p.wait()
+
+    def test_agy_list_from_its_documented_table(self):
+        text = ("Saved conversations: 2 (total 102.9 MB)\n\nID SIZE MODIFIED STATUS TITLE\n"
+                "3c587aa5-f234-4b1e-9d04-3a1f8c2b9e41 81.3 MB 2026-11-20 14:30 idle (untitled)\n"
+                "9b2a4c11-e081-4f3d-a516-2e8c4b7d1a93 14.2 MB 2026-11-27 09:15 active Fix cache miss\n")
+        st = S.AgyStore("agy", lambda argv, timeout=30: text)
+        ls = st.list()
+        self.assertEqual([(s.id[:8], s.title) for s in ls], [("9b2a4c11", "Fix cache miss"), ("3c587aa5", "")])
+        self.assertEqual(list(st.writers()), ["9b2a4c11-e081-4f3d-a516-2e8c4b7d1a93"])
+        v = st.read("3c587aa5-f234-4b1e-9d04-3a1f8c2b9e41")
+        self.assertIn("no export", v["note"])
+
+    def test_a_missing_cli_lists_nothing(self):
+        st = S.OpenCodeStore("opencode", lambda argv, timeout=30: None)
+        self.assertEqual(st.list(), [])
+        self.assertIsNone(st.read("ses_x"))
+
+
+@unittest.skipUnless(os.environ.get("VOICE_LINE_REAL_STORES") == "1", "real stores: set VOICE_LINE_REAL_STORES=1")
+class RealStoresReadOnly(unittest.TestCase):
+    """This machine's own stores, read only: every installed CLI lists, a session reads, nothing is written."""
+
+    def test_each_installed_store_lists_and_reads(self):
+        for cli, cls in S.STORES.items():
+            st = cls()
+            if not st.available():
+                continue
+            with self.subTest(cli=cli):
+                t0 = time.monotonic()
+                rows = st.list(200)
+                self.assertIsInstance(rows, list)
+                if rows and cli in ("claude", "codex"):
+                    named = next((s for s in rows if s.first or s.title), None)
+                    if named is not None:
+                        self.assertIsNotNone(st.read(named.id, 2))
+                self.assertLess(time.monotonic() - t0, 60)
+                st.writers()
+
+
+if __name__ == "__main__":
+    unittest.main()

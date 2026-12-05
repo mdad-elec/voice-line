@@ -1,0 +1,420 @@
+# The voice line's configuration: every setting of the line (voice-line serve) and the WebRTC leg
+# (voice-line rtc). Copy this file to voice-line.toml at the root of the checkout (or anywhere, and name it
+# with --config PATH or VOICE_LINE_CONFIG) and fill in the three required settings: session.provider,
+# session.id and copy.model. Every other line shows the default; leave it commented out to keep it.
+# Any setting can be overridden by an environment variable VOICE_LINE_<SECTION>_<KEY>.
+# `voice-line check-config` prints the effective configuration with secrets masked.
+# Relative paths are taken relative to this file's folder; ~ is your home folder.
+
+# ---- The line: its port, its state and the page key
+[line]
+# Loopback port the line listens on. Variable: VOICE_LINE_LINE_PORT.
+#port = 8820
+# Folder of the voice thread and the call records (created with mode 0700). Variable: VOICE_LINE_LINE_STATE_DIR.
+#state_dir = "~/.local/state/voice-line"
+# File holding the page key (one line). Read on every request, never logged. The WebRTC leg uses the same key. Make
+# one with: voice-line make-key. Variable: VOICE_LINE_LINE_KEY_FILE.
+#key_file = "~/.config/voice-line/key"
+# A command that prints the page key, run once at start. Used instead of key_file when set. Variable:
+# VOICE_LINE_LINE_KEY_COMMAND.
+#key_command = ""
+# The line also answers under this path, and the call page opened from the WebRTC leg reaches the line here. Your
+# HTTPS front end forwards it to the line. Variable: VOICE_LINE_LINE_PATH.
+#path = "/voice/"
+# The product label at the top of the call page. Variable: VOICE_LINE_LINE_LABEL.
+#label = "Voice line W"
+# Shown at the top of the call page, beside the label, when the working session has no name of its own. Empty: the
+# CLI's name (Claude Code, Codex). Variable: VOICE_LINE_LINE_TITLE.
+#title = ""
+# Protocol only: no speech model is loaded, so the line can neither hear nor speak (protocol checks and tests).
+# Variable: VOICE_LINE_LINE_NO_AUDIO.
+#no_audio = false
+# A call page that stops answering loses the call within this long. Unit: s. Variable: VOICE_LINE_LINE_HEARTBEAT_S.
+#heartbeat_s = 10.0
+
+# ---- The working session: the coding-agent session the line copies on each call
+[session]
+# Which CLI the working session runs in: claude (Claude Code) or codex (Codex CLI). Required. Variable:
+# VOICE_LINE_SESSION_PROVIDER.
+provider = ""
+# The working session's id. Required. Variable: VOICE_LINE_SESSION_ID.
+id = ""
+# Codex only: the folder the copy runs in (the working session's folder). Empty: the line's own working folder.
+# Variable: VOICE_LINE_SESSION_WORKING_DIR.
+#working_dir = ""
+# How often the working session's presence and record are read. Unit: s. Variable: VOICE_LINE_SESSION_POLL_S.
+#poll_s = 0.2
+
+# ---- The copy: the fork of the working session that answers the caller
+[copy]
+# The model the copy answers on. A fast model suits a phone call. `claude --help` (under --model) and `codex debug
+# models` list the names your CLI accepts. Required. Variable: VOICE_LINE_COPY_MODEL.
+model = ""
+# The copy's phone instructions. Empty: the packaged voice_line/prompts/phone.md. Variable:
+# VOICE_LINE_COPY_PROMPT_FILE.
+#prompt_file = ""
+# A turn of the copy whose process puts out nothing at all for this long has hung: it is ended as one that died. Unit:
+# s. Variable: VOICE_LINE_COPY_SILENT_TURN_S.
+#silent_turn_s = 180.0
+# Codex: the longest his next words wait for the turn before to be told ended. Unit: s. Variable:
+# VOICE_LINE_COPY_TURN_END_WAIT_S.
+#turn_end_wait_s = 5.0
+# Codex: the longest a retry waits to read whether the copy's saved session already holds his words; past it, they are
+# sent again. Unit: s. Variable: VOICE_LINE_COPY_SAVED_CHECK_S.
+#saved_check_s = 2.0
+# Entries of the working session's record that arrive within this of each other go to the copy as one update. Unit: s.
+# Variable: VOICE_LINE_COPY_UPDATE_SETTLE_S.
+#update_settle_s = 1.0
+
+# ---- The talker as orchestrator of the coding-CLI sessions on this machine (docs/orchestrator.md)
+[orchestra]
+# The talker starts fresh on each call, seeded with how the CLIs work and an index of their sessions, and runs them
+# with its tools. session.id is then not used; session.provider is the CLI the talker itself runs on and copy.model
+# its model. Variable: VOICE_LINE_ORCHESTRA_ON.
+#on = false
+# The CLIs whose sessions the talker sees and runs. Variable: VOICE_LINE_ORCHESTRA_CLIS.
+#clis = ["claude", "codex", "opencode", "agy"]
+# The session index's budget in the talker's seed (counted as characters / 4). Unit: tokens. Variable:
+# VOICE_LINE_ORCHESTRA_INDEX_TOKENS.
+#index_tokens = 2500
+# Sessions active within this many days come first in the index; older ones fill what is left of its budget. Unit:
+# days. Variable: VOICE_LINE_ORCHESTRA_RECENT_DAYS.
+#recent_days = 7.0
+# Exchanges read_session gives by default. Variable: VOICE_LINE_ORCHESTRA_READ_TURNS.
+#read_turns = 6
+# The budget of the seed's digests: what each active or recent session did since the previous call, from its own
+# transcript. Unit: tokens. Variable: VOICE_LINE_ORCHESTRA_DIGEST_TOKENS.
+#digest_tokens = 4000
+# Sessions active within this many hours get a digest (and the digest never reaches further back than this). Unit: h.
+# Variable: VOICE_LINE_ORCHESTRA_DIGEST_HOURS.
+#digest_hours = 24.0
+# During a call, the active sessions are read again this often; what changed reaches the talker between turns. Unit:
+# s. Variable: VOICE_LINE_ORCHESTRA_WATCH_S.
+#watch_s = 20.0
+
+# ---- The hand-off: how what the line passes on reaches the working session, and the watch over it (docs/handoff.md)
+[handoff]
+# inbox: the session's own inbox (Claude Code) or `codex queue`. headless: the session's own CLI resumes the session
+# itself, one turn per hand-off, in its folder. command: handoff.command gets the text on its stdin. auto: command
+# when set, else the inbox while a live process holds the session, else headless. Empty: the platform's own (inbox;
+# headless on Windows, where the line has no inbox transport). Variable: VOICE_LINE_HANDOFF_DRIVER.
+#driver = ""
+# The command the hand-off text is piped to (driver command), split as this system's shell splits it; the session id
+# is in $HANDOFF_SESSION_ID. Its exit status is its word. Give programs by full path: a service's PATH is short.
+# Variable: VOICE_LINE_HANDOFF_COMMAND.
+#command = ""
+# The CLI the headless driver starts, as a command line. Empty: claude or codex (as session.provider) found on PATH.
+# Variable: VOICE_LINE_HANDOFF_PROGRAM.
+#program = ""
+# Extra arguments for the headless resume (for example a permission mode). Arguments that would resume another session
+# or a copy are refused. Variable: VOICE_LINE_HANDOFF_ARGS.
+#args = ""
+# A hand-off with no turn started on it within this long, or whose turn had a tool call refused, is told in the call
+# as not gone through (0: no watch). Unit: s. Variable: VOICE_LINE_HANDOFF_WATCH_S.
+#watch_s = 0.0
+# Headless: how long a hand-off waits for another process to let go of the session before it fails (two writers would
+# split its record). Unit: s. Variable: VOICE_LINE_HANDOFF_HOLD_S.
+#hold_s = 600.0
+
+# ---- Speech models: where `voice-line fetch-models` puts them and the line loads them
+[models]
+# The Hugging Face home holding Moonshine and Pocket TTS (its hub/ cache). Set as HF_HOME for the line's process.
+# Variable: VOICE_LINE_MODELS_HF_HOME.
+#hf_home = "~/.local/share/voice-line/models/hf"
+# Folder of the Parakeet ONNX model (the second recogniser). Missing: the line hears with one recogniser. Variable:
+# VOICE_LINE_MODELS_PARAKEET_DIR.
+#parakeet_dir = "~/.local/share/voice-line/models/parakeet-v2"
+# Never reach the model hub at run time (sets HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE). Fetch the models first.
+# Variable: VOICE_LINE_MODELS_OFFLINE.
+#offline = true
+
+# ---- The line's voice
+[speech]
+# The Pocket TTS voice. alba is CC-BY-4.0; see THIRD_PARTY.md before choosing another (some voices are
+# non-commercial). Variable: VOICE_LINE_SPEECH_VOICE.
+#voice = "alba"
+# CPU threads for the speaking voice. More threads spin more than they help on this model: measured 2026-12-05, a
+# reply made at the same speed with 1 thread as with 4, for a fifth of the CPU. Unit: threads. Variable:
+# VOICE_LINE_SPEECH_THREADS.
+#threads = 1
+# Longest pause inside one spoken reply. Unit: s. Variable: VOICE_LINE_SPEECH_MAX_PAUSE_S.
+#max_pause_s = 0.24
+# Frames generated after the voice model's end-of-speech mark. Unit: frames. Variable: VOICE_LINE_SPEECH_EOS_FRAMES.
+#eos_frames = 2
+# Lower the voice by this much while the caller may be speaking (0: never; negative values lower it). Unit: dB.
+# Variable: VOICE_LINE_SPEECH_DUCK_DB.
+#duck_db = 0.0
+
+# ---- The hearing sound: one short sound when his words have ended and are being read
+[hearing_sound]
+# Play it: once per turn of his, when his voice has ended and his words are being read (before the line has them), if
+# the line is quiet by then. Never over the line's voice or his. Off by default. Variable:
+# VOICE_LINE_HEARING_SOUND_ON.
+#on = false
+# The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on this machine. Empty: a generated
+# soft tick. A missing or unreadable file stops the start. Variable: VOICE_LINE_HEARING_SOUND_FILE.
+#file = ""
+# Played this much higher (lower when negative), as a tape played faster (slower): pitch and speed change together, so
+# lower is also longer. Unit: semitones. Variable: VOICE_LINE_HEARING_SOUND_PITCH_SEMITONES.
+#pitch_semitones = 0.0
+# Its loudness: the sound's peak is set to this (0 is full scale). A level at which the line's voice detector would
+# take it for speech stops the start. Unit: dBFS. Variable: VOICE_LINE_HEARING_SOUND_LEVEL_DB.
+#level_db = -30.0
+
+# ---- The tool-call sound: one sound for each tool call the working session starts
+[tool_sound]
+# Play it: once for each tool call of the working session, when it starts (it does not repeat while the call runs).
+# Calls that start together never stack: their sounds play one after another, at most max_queued waiting, the rest
+# skipped. Never over the line's voice or his. On every call: the WebRTC leg or the page plays it. Variable:
+# VOICE_LINE_TOOL_SOUND_ON.
+#on = true
+# The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on this machine. Empty: a generated
+# soft tick. A missing or unreadable file stops the start. Variable: VOICE_LINE_TOOL_SOUND_FILE.
+#file = ""
+# Played this much higher (lower when negative), as a tape played faster (slower): pitch and speed change together, so
+# lower is also longer. Unit: semitones. Variable: VOICE_LINE_TOOL_SOUND_PITCH_SEMITONES.
+#pitch_semitones = 0.0
+# Its loudness: the sound's peak is set to this (0 is full scale). A level at which the line's voice detector would
+# take it for speech stops the start. Unit: dBFS. Variable: VOICE_LINE_TOOL_SOUND_LEVEL_DB.
+#level_db = -30.0
+# Tool calls that start while a sound is playing wait for it, at most this many; further ones are skipped. A waiting
+# sound not played within 2 s is dropped. Unit: sounds. Variable: VOICE_LINE_TOOL_SOUND_MAX_QUEUED.
+#max_queued = 3
+# A second sound, played once when the tool calls have all finished after running at least end_after_s. Empty: none.
+# Variable: VOICE_LINE_TOOL_SOUND_END_FILE.
+#end_file = ""
+# The peak of the end_file sound. Unit: dBFS. Variable: VOICE_LINE_TOOL_SOUND_END_LEVEL_DB.
+#end_level_db = -30.0
+# The end_file sound plays only when the tool calls ran at least this long (short calls give their start sound only).
+# Unit: s. Variable: VOICE_LINE_TOOL_SOUND_END_AFTER_S.
+#end_after_s = 4.0
+
+# ---- The thinking sound: heard while the line works and no tool call is running, changing as it goes on
+[thinking_sound]
+# Play it: once when the copy or the working session starts working with no tool call running (or when no working
+# sound has started for every_s), and again every every_s while that goes on. Never over the line's voice or his;
+# never together with another working sound. Variable: VOICE_LINE_THINKING_SOUND_ON.
+#on = true
+# The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on this machine. Empty: a generated
+# soft tick. A missing or unreadable file stops the start. Variable: VOICE_LINE_THINKING_SOUND_FILE.
+#file = ""
+# Played this much higher (lower when negative), as a tape played faster (slower): pitch and speed change together, so
+# lower is also longer. Unit: semitones. Variable: VOICE_LINE_THINKING_SOUND_PITCH_SEMITONES.
+#pitch_semitones = -5.0
+# Its loudness: the sound's peak is set to this (0 is full scale). A level at which the line's voice detector would
+# take it for speech stops the start. Unit: dBFS. Variable: VOICE_LINE_THINKING_SOUND_LEVEL_DB.
+#level_db = -30.0
+# While the thinking goes on, the sound starts again this long after the last tool-call or thinking sound began. Unit:
+# s. Variable: VOICE_LINE_THINKING_SOUND_EVERY_S.
+#every_s = 16.0
+# The sound evolving over a long piece of work: further sounds, each from a time after the work began, for example
+# [{after_s = 8.0, file = "b.ogg"}, {after_s = 20.0, file = "c.ogg", level_db = -20.0}]. Each step has after_s and
+# file, and may have level_db (default: this section's) and pitch_semitones (default 0). Before the first step: file.
+# At most 8 steps. Variable: VOICE_LINE_THINKING_SOUND_STEPS.
+#steps = []
+
+# ---- Hearing the caller: recognisers, and when his turn starts and ends
+[hearing]
+# The first recogniser. whisper needs the whisper extra (faster-whisper), which the default install leaves out.
+# Variable: VOICE_LINE_HEARING_ENGINE.
+#engine = "moonshine"
+# Moonshine model size. fetch-models fetches base only. Variable: VOICE_LINE_HEARING_MOONSHINE_SIZE.
+#moonshine_size = "base"
+# CPU threads for the first recogniser (Moonshine). Unit: threads. Variable: VOICE_LINE_HEARING_MOONSHINE_THREADS.
+#moonshine_threads = 6
+# Whisper model name, with engine = whisper. Variable: VOICE_LINE_HEARING_WHISPER_MODEL.
+#whisper_model = "small.en"
+# CPU threads for Whisper, with engine = whisper. Unit: threads. Variable: VOICE_LINE_HEARING_WHISPER_THREADS.
+#whisper_threads = 6
+# CPU threads for the second recogniser (Parakeet). Unit: threads. Variable: VOICE_LINE_HEARING_PARAKEET_THREADS.
+#parakeet_threads = 3
+# CPU threads for the Moonshine instance that shows his words live on the page. With engine = moonshine it shares the
+# first recogniser's model (and its threads), so this has no effect there. Unit: threads. Variable:
+# VOICE_LINE_HEARING_PARTIAL_THREADS.
+#partial_threads = 2
+# How often the page gets a reading of his open turn (0: never). Unit: s. Variable:
+# VOICE_LINE_HEARING_PARTIAL_EVERY_S.
+#partial_every_s = 0.25
+# Voice activity that opens his turn. Unit: probability. Variable: VOICE_LINE_HEARING_VAD_ON.
+#vad_on = 0.5
+# The same while the line's voice is playing. Unit: probability. Variable: VOICE_LINE_HEARING_VAD_ON_VOICE.
+#vad_on_voice = 0.8
+# Voice needed before his turn opens. Unit: s. Variable: VOICE_LINE_HEARING_START_S.
+#start_s = 0.2
+# Silence before the end-of-turn model is first asked. Unit: s. Variable: VOICE_LINE_HEARING_PAUSE_S.
+#pause_s = 0.5
+# Silence at which the end-of-turn model is asked again. Unit: s. Variable: VOICE_LINE_HEARING_HOLD_S.
+#hold_s = 1.0
+# End-of-turn probability at which a short sound ends at the first ask. Unit: probability. Variable:
+# VOICE_LINE_HEARING_FAST_PROB.
+#fast_prob = 0.95
+# Silence at which the end-of-turn model is first asked whether his turn may end before pause_s (0: never). It is
+# asked again every early_end_every_s until pause_s. The model runs on this machine (Smart Turn v3.2, in the
+# pipecat-ai package); no audio leaves it. Unit: s. Variable: VOICE_LINE_HEARING_EARLY_END_S.
+#early_end_s = 0.2
+# How often the end-of-turn model is asked again between early_end_s and pause_s (0: asked once, at early_end_s). Each
+# ask holds the hearing for its run (tens of ms). Unit: s. Variable: VOICE_LINE_HEARING_EARLY_END_EVERY_S.
+#early_end_every_s = 0.0
+# End-of-turn probability at which his turn ends at an early ask. Under it, the turn waits for the asks and the
+# silence that end it today (pause_s, max_pause_s). Never asked for a sound over the line's voice that the gate has
+# not confirmed as his. Unit: probability. Variable: VOICE_LINE_HEARING_EARLY_END_PROB.
+#early_end_prob = 0.97
+# The early end is asked only while his turn holds at most this much voice in his stretch of talk (turns following
+# each other with gaps under floor.long_turn_quiet_s). Inside a longer answer the model is sure at each sentence's end
+# (measured on test audio, 2026-12-03). Unit: s. Variable: VOICE_LINE_HEARING_EARLY_END_MAX_VOICE_S.
+#early_end_max_voice_s = 4.0
+# Silence at which both recognisers start reading his turn so far, before the turn has ended (0: only at its end). If
+# he goes on, that reading is dropped; if the turn ends with no voice after it, it is the turn's reading. What is
+# admitted is judged as before, at the end. Unit: s. Variable: VOICE_LINE_HEARING_EARLY_READ_S.
+#early_read_s = 0.15
+# A long turn: an early reading of at least this much of his turn that both recognisers read cleanly is kept when he
+# goes on, and only the rest is read at the end; any doubt in a part reads the whole turn again (0: never kept). Unit:
+# s. Variable: VOICE_LINE_HEARING_EARLY_READ_SEGMENT_S.
+#early_read_segment_s = 6.0
+# An early reading is used at the end only if no window after it reached this voice activity (a soft word under the
+# turn's voice threshold is read). Unit: probability. Variable: VOICE_LINE_HEARING_EARLY_READ_TAIL_VAD.
+#early_read_tail_vad = 0.3
+# Silence that ends his turn whatever the end-of-turn model says. Unit: s. Variable: VOICE_LINE_HEARING_MAX_PAUSE_S.
+#max_pause_s = 0.6
+# The same for a turn with 4 s of voice or more. Unit: s. Variable: VOICE_LINE_HEARING_LONG_MAX_PAUSE_S.
+#long_max_pause_s = 0.6
+# Past this, a long turn is split at his next pause. Unit: s. Variable: VOICE_LINE_HEARING_SOFT_TURN_S.
+#soft_turn_s = 20.0
+# The pause a long turn is split at. Unit: s. Variable: VOICE_LINE_HEARING_SPLIT_PAUSE_S.
+#split_pause_s = 0.25
+# A turn is cut here whatever he does (Moonshine reads at most 30 s). Unit: s. Variable:
+# VOICE_LINE_HEARING_MAX_TURN_S.
+#max_turn_s = 28.0
+# Mean token log-probability under which a reading of three words or more is unsure. Unit: log-probability. Variable:
+# VOICE_LINE_HEARING_MIN_LOGPROB.
+#min_logprob = -0.6
+# The same for a reading of one or two words. Unit: log-probability. Variable: VOICE_LINE_HEARING_MIN_LOGPROB_SHORT.
+#min_logprob_short = -1.2
+# Share of low-confidence tokens that makes a reading unsure. Unit: share. Variable: VOICE_LINE_HEARING_MAX_LOW_SHARE.
+#max_low_share = 0.25
+# Whisper only: no-speech probability over which a segment is dropped. Unit: probability. Variable:
+# VOICE_LINE_HEARING_MAX_NO_SPEECH.
+#max_no_speech = 0.6
+# Word probability under which a word counts as low-confidence. Unit: probability. Variable:
+# VOICE_LINE_HEARING_MIN_WORD_PROB.
+#min_word_prob = 0.35
+
+# ---- Telling the caller's voice from the line's own echo while the line speaks
+[gate]
+# Voice activity that counts for the gate. Unit: probability. Variable: VOICE_LINE_GATE_VAD.
+#vad = 0.6
+# Windows (32 ms each) of voice before the gate reacts. Unit: windows. Variable: VOICE_LINE_GATE_WINS.
+#wins = 3
+# Windows of voice in all before the gate confirms the caller. Unit: windows. Variable: VOICE_LINE_GATE_CONFIRM_WINS.
+#confirm_wins = 10
+# Windows with no caller before the gate releases. Unit: windows. Variable: VOICE_LINE_GATE_RELEASE_WINS.
+#release_wins = 6
+# Windows the gate may stay open without confirmation. Unit: windows. Variable: VOICE_LINE_GATE_DUCK_MAX_WINS.
+#duck_max_wins = 28
+# Windows the line's own voice may take to reach the microphone. Unit: windows. Variable: VOICE_LINE_GATE_LAG_WINS.
+#lag_wins = 10
+# Level over the echo estimate on the raw microphone that counts as the caller. Unit: dB. Variable:
+# VOICE_LINE_GATE_K_RAW_DB.
+#k_raw_db = 6.0
+# The same after the echo canceller. Unit: dB. Variable: VOICE_LINE_GATE_K_CAN_DB.
+#k_can_db = 10.0
+# After the line's voice starts, a loud burst this soon is taken as echo. Unit: s. Variable: VOICE_LINE_GATE_ONSET_S.
+#onset_s = 2.0
+# Level over the echo estimate a burst at onset needs to count as the caller. Unit: dB. Variable:
+# VOICE_LINE_GATE_ONSET_EXCESS_DB.
+#onset_excess_db = 26.0
+# Echo path at or under this level: the recognisers take the raw microphone. Unit: dB. Variable:
+# VOICE_LINE_GATE_CLEAN_DB.
+#clean_db = -25.0
+# Measurements needed before the echo estimate is trusted. Unit: windows. Variable: VOICE_LINE_GATE_MIN_SAMPLES.
+#min_samples = 12
+# Start each call from the steady echo estimate. Variable: VOICE_LINE_GATE_STEADY_PRIOR.
+#steady_prior = true
+# Percentile of the echo estimate used on the raw microphone. Unit: percentile. Variable: VOICE_LINE_GATE_RAW_PCT.
+#raw_pct = 90.0
+# Percentile of the echo estimate used after the canceller. Unit: percentile. Variable: VOICE_LINE_GATE_CAN_PCT.
+#can_pct = 100.0
+# Microphone sound at least this coherent with the line's own waveform is the line's own. Unit: coherence. Variable:
+# VOICE_LINE_GATE_COHERENT.
+#coherent = 0.65
+# A window the echo canceller removed more than this of is the line's own (0: off). Unit: dB. Variable:
+# VOICE_LINE_GATE_RESID_DB.
+#resid_db = 10.0
+# His voice coming back within this of his last voice, while the line's reply is in its onset (onset_s), is judged
+# against the echo as measured in the steady part, not with onset_excess_db: the second half of his sentence after a
+# pause is his, not a burst of the line's own onset. The canceller and waveform tests still apply (0: off). Unit: s.
+# Variable: VOICE_LINE_GATE_CONTINUATION_S.
+#continuation_s = 3.0
+# Windows of near-end signal alone before the voice pauses. Unit: windows. Variable: VOICE_LINE_GATE_NEAR_SLOW_WINS.
+#near_slow_wins = 20
+
+# ---- Turn-taking: when the line may start speaking
+[floor]
+# Nothing of the line's starts this soon after his last voice. Unit: s. Variable: VOICE_LINE_FLOOR_QUIET_AFTER_HIM_S.
+#quiet_after_him_s = 0.3
+# A turn of his this long may be a pause to think ... Unit: s. Variable: VOICE_LINE_FLOOR_LONG_TURN_S.
+#long_turn_s = 4.0
+# ... so after it the line waits this long after his last voice. (1.8 s since 2026-12-05: the reply is now made during
+# this wait and starts when it is up; before, it started about 0.3 s after 1.5 s.) Unit: s. Variable:
+# VOICE_LINE_FLOOR_LONG_TURN_QUIET_S.
+#long_turn_quiet_s = 1.8
+# A voice paused for a sound resumes this long after it if no turn of his opened. Unit: s. Variable:
+# VOICE_LINE_FLOOR_NEAR_RESUME_S.
+#near_resume_s = 0.5
+# His voice starting this soon after his words went to the copy goes in as their continuation. Unit: s. Variable:
+# VOICE_LINE_FLOOR_CONTINUE_S.
+#continue_s = 2.0
+
+# ---- The WebRTC leg: the call's audio between the browser and the line
+[rtc]
+# live: accept peers over the network (a real call). loopback: peers on 127.0.0.1 only (tests). Variable:
+# VOICE_LINE_RTC_MODE.
+#mode = "loopback"
+# Loopback port the leg listens on. The leg reaches the line on line.port. Variable: VOICE_LINE_RTC_PORT.
+#port = 8821
+# Extra ICE servers, for example [{urls = ["stun:stun.example.org:3478"]}]. Empty: host candidates only, enough on one
+# LAN. Variable: VOICE_LINE_RTC_ICE_SERVERS.
+#ice_servers = []
+# TURN URLs of your own TURN server (coturn with use-auth-secret). Variable: VOICE_LINE_RTC_TURN_URLS.
+#turn_urls = []
+# File holding the TURN shared secret, read once. Variable: VOICE_LINE_RTC_TURN_SECRET_FILE.
+#turn_secret_file = ""
+# A command that prints the TURN shared secret, run once. Used instead of turn_secret_file when set. Variable:
+# VOICE_LINE_RTC_TURN_SECRET_COMMAND.
+#turn_secret_command = ""
+# Lifetime of each short-lived TURN credential. Unit: s. Variable: VOICE_LINE_RTC_TURN_TTL_S.
+#turn_ttl_s = 21600
+# The leg also serves the call page under this path. Your HTTPS front end forwards it to the leg. Variable:
+# VOICE_LINE_RTC_PATH.
+#path = "/rtc/"
+# A peer that has not connected this long after the answer ends the call. Unit: s. Variable: VOICE_LINE_RTC_CONNECT_S.
+#connect_s = 20.0
+# The longest the leg waits for the line to accept a call. Unit: s. Variable: VOICE_LINE_RTC_LINE_START_S.
+#line_start_s = 15.0
+
+# ---- Measurement lines in the log
+[logging]
+# One log line on what the microphone delivered, this often during a call. Unit: s. Variable:
+# VOICE_LINE_LOGGING_MIC_REPORT_S.
+#mic_report_s = 5.0
+
+# ---- The one-off echo recording tool (python -m voice_line.capture), not started by the units
+[capture]
+# Where the one take is kept. Variable: VOICE_LINE_CAPTURE_DIR.
+#dir = "~/.local/state/voice-line/capture"
+# Loopback port of the recording page. Variable: VOICE_LINE_CAPTURE_PORT.
+#port = 8830
+
+# ---- Test hooks. Leave unset in a real install
+[test]
+# A folder that stands in for the working session (markers go to a file there). Variable: VOICE_LINE_TEST_DOOR_DIR.
+#door_dir = ""
+# With door_dir only: a command that stands in for the copy. Variable: VOICE_LINE_TEST_TALKER_COMMAND.
+#talker_command = ""
+# The leg delays its audio by up to this much. Unit: ms. Variable: VOICE_LINE_TEST_RTC_JITTER_MS.
+#rtc_jitter_ms = 0.0
+# The leg drops this share of its audio packets. Unit: share. Variable: VOICE_LINE_TEST_RTC_DROP.
+#rtc_drop = 0.0
+# Live mode only: an origin allowed to call the leg from a page served elsewhere. Variable:
+# VOICE_LINE_TEST_RTC_ALLOW_ORIGIN.
+#rtc_allow_origin = ""

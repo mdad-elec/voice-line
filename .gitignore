@@ -1,0 +1,61 @@
+# Python caches, build artefacts and virtual environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+.venv-*/
+venv/
+env/
+
+# Node (the page check's playwright-core)
+node_modules/
+package.json
+package-lock.json
+
+# Runtime state, call records and transcripts (never tracked)
+runtime/
+state/
+state-*/
+kept-calls/
+calls/
+transcripts/
+evidence/
+*.jsonl.bak
+.last-call-*
+.lab_*
+
+# Audio captures and recordings
+*.wav
+*.opus
+*.ogg
+*.mp3
+*.flac
+*.webm
+*.pcm
+*.npy
+
+# Models and fetched assets
+models/
+samples/
+test-voices/
+
+# Local configuration and keys (voice-line.example.toml is the tracked template)
+voice-line.toml
+*.local.toml
+.env
+*.env.local
+*.token
+token
+key
+MIGRATE-LIVE.md
+
+# Test and harness output
+tests/data/
+h10-test/
+j-test/
+e2e/
