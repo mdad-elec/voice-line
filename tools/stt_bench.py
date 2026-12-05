@@ -49,7 +49,7 @@ from voice_line.hearing import normalized  # noqa: E402
 
 
 def live_guard():
-    """Reuse the live-lab guard, extending the probe to J's state route."""
+    """Reuse the live-lab guard, extending the probe to the line's state route."""
     if LEGACY is None:
         print("no live-call guard (BENCH_OLD_TREE unset): make sure no call is open on a live line", file=sys.stderr)
         return MemoryGuard()

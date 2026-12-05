@@ -1,4 +1,4 @@
-"""Prompt step 2: the short phone rule rides on each of his messages to the fork (not only in the system prompt), and stays
+"""Prompt step 2: the short phone rule rides on each of the caller's messages to the fork (not only in the system prompt), and stays
 out of the call transcript. Also the run guard for live smoke runs (tools/replay_guard.py): caps, preflight, fork-record removal."""
 import json
 import os
@@ -44,7 +44,7 @@ class Phone_rule(unittest.TestCase):
         os.environ.pop("FAKE_FORK_LOG", None)
         self.tmp.cleanup()
 
-    def test_each_of_his_messages_carries_the_rule_after_his_words(self):
+    def test_each_of_callers_messages_carries_the_rule_after_callers_words(self):
         sent, transcript = self.run_call()
         his = sent[1]
         self.assertIn("what is the state of the build", his)

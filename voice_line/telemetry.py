@@ -3,12 +3,12 @@
 Every number is measured on the line at a named point; the page only shows them. Fed by line.Line (on the line's own loop,
 never from an audio thread) and by the WebRTC leg's RTCP statistics (net_reading, sent over the leg's socket every few seconds).
 
-One turn of his, from his speech end to the first sound of the answer:
-    heard     his speech end (the audio shell's voice_ended_ago) -> his words final (HisTurnEnd)
-    waited    his words final -> sent to the talker (non-zero when an update or pick-up turn was in flight)
+One turn of the caller's, from the caller's speech end to the first sound of the answer:
+    heard     the caller's speech end (the audio shell's voice_ended_ago) -> the caller's words final (HisTurnEnd)
+    waited    the caller's words final -> sent to the talker (non-zero when an update or pick-up turn was in flight)
     thinking  sent -> the talker's first whole sentence (first token: -> its first text)
     speaking  first sentence -> its first sound out (the page/leg reports the piece playing)
-    total     his speech end -> first sound out: what he waits
+    total     the caller's speech end -> first sound out: what the caller waits
 """
 from __future__ import annotations
 
@@ -129,14 +129,14 @@ class Telemetry:
             self._pickup_line()
             self._changed()
 
-    # ------------------------------------------------------------------------------------------------- his turn
+    # ------------------------------------------------------------------------------------------------- the caller's turn
     def heard(self, at, voice_ended_ago=0.0, typed=False):
-        """His words final (HisTurnEnd) or typed. A turn in parts (`more`) is timed from its last part."""
+        """The caller's words final (HisTurnEnd) or typed. A turn in parts (`more`) is timed from its last part."""
         with self.lock:
             self.heard_last = (at - (voice_ended_ago or 0.0), at, typed)
 
     def words_in(self, at):
-        """His words went to the talker's side (ToTalker). Earlier words that got no sound yet are closed as superseded."""
+        """The caller's words went to the talker's side (ToTalker). Earlier words that got no sound yet are closed as superseded."""
         with self.lock:
             for t in list(self.open):
                 if t.first_sound is None:

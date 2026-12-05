@@ -1,10 +1,10 @@
-"""The early reading (2026-12-03): his words are read at his first short pause, not after the turn has ended.
+"""The early reading (2026-12-03): the caller's words are read at the caller's first short pause, not after the turn has ended.
 
 Before: the turn ended after max_pause_s of silence (0.6 s) and only then did both recognisers read the whole recording
-(0.3-0.9 s more). Now, at early_read_s of silence (0.2 s), both recognisers start on his turn so far:
+(0.3-0.9 s more). Now, at early_read_s of silence (0.2 s), both recognisers start on the caller's turn so far:
 
     pause      -> read the turn so far (one reading at a time; never twice for the same pause)
-    he goes on -> that reading is dropped, or (a long turn, early_read_segment_s or more, both readings clean) kept as a
+    the caller goes on -> that reading is dropped, or (a long turn, early_read_segment_s or more, both readings clean) kept as a
                   closed part, so the next readings start after it
     turn ends  -> no voice after the reading (nothing in the tail reached early_read_tail_vad): the reading IS the turn's
                   reading, ready or nearly; else the rest is read now (from the last kept part, or the whole turn)
@@ -99,7 +99,7 @@ class EarlyRead:
         if not self.on or not det.open or det.turn is None:
             return None
         j = self.job
-        if j is not None and det.speech_wins != j.pause:        # he went on after that reading's pause
+        if j is not None and det.speech_wins != j.pause:        # the caller went on after that reading's pause
             if not j.task.done():
                 return None                                     # one reading at a time: wait for it
             self.job = None
@@ -121,7 +121,7 @@ class EarlyRead:
         last = None
         if j is not None and j.start == base and j.end <= audio_len:
             if j.pause == speech_wins and max(quiet_confs[j.quiet_n:], default=0.0) < self.tail_vad:
-                last = j                                        # nothing of his after it: it is this turn's reading
+                last = j                                        # nothing of the caller's after it: it is this turn's reading
             elif j.pause != speech_wins and self.segment_bytes and j.end - j.start >= self.segment_bytes:
                 parts.append(j)                                 # went on, then ended at its longest length: may be kept
                 base = j.end                                    # (the reader keeps it only if it read cleanly)

@@ -5,7 +5,7 @@ machine runs the same session at once. Events go to `on_event(run, event)` on th
 
     ("session", id)              the run's session id (a new session learns it here)
     ("text", text)               a whole message the session wrote
-    ("tool", name)               a tool it started
+    ("tool", name, input)        a tool it started
     ("done", status, detail)     the run is over: finished | stopped | failed, with why; the lock is released before this
 """
 from __future__ import annotations

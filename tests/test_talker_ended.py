@@ -1,5 +1,5 @@
 """The ended marker always posts (design rule: the working session reads the rest of the call at "ended", so an
-unflagged ruling arrives late, never not at all): when the page just closes, when the fork dies, when the line restarts mid-call,
+unflagged decision arrives late, never not at all): when the page just closes, when the fork dies, when the line restarts mid-call,
 and again later when the door refuses it at the moment of the end."""
 import pathlib
 import sys

@@ -1,7 +1,7 @@
 # The voice line on macOS
 
-The line runs on a Mac as two launchd agents, the twins of the Linux user units (`voice-line install-service` writes both). What differs between the
-systems is in `voice_line/system.py`; everything else is the same code.
+On macOS the line runs as two launchd agents, the twins of the Linux user units (`voice-line install-service` writes
+both). What differs between the systems is in `voice_line/system.py`; everything else is the same code.
 
 ## What it needs
 
@@ -23,8 +23,7 @@ Python 3.13, `pip --no-cache-dir`). Keep 3 GB free before you start.
 
     brew install python@3.13
     python3.13 -m venv .venv
-    .venv/bin/pip install --no-cache-dir '.[test]'     # on macOS the PyPI torch wheel is the CPU build: no index URL
-    .venv/bin/python -m unittest discover -s tests       # hermetic: no model, no network, no session
+    .venv/bin/pip install --no-cache-dir .            # on macOS the PyPI torch wheel is the CPU build: no index URL
     .venv/bin/voice-line fetch-models                    # shows the licences, asks, then fetches the models
     deploy/macos/install.sh                              # the configuration file, the page key and the two agents
 
@@ -79,10 +78,12 @@ tailnet only (not `funnel`, which would put the line on the internet). With the 
 Then, on the phone, with Tailscale on: `https://<machine>.<tailnet>.ts.net:8443/rtc/?k=<the page key>`. A link to
 `line.path` redirects to the page under `rtc.path`. The media goes directly between the phone and the Mac.
 
-## What has run on a Mac
+## Verified on macOS
 
-Calls with the speech models through the WebRTC leg from `tools/rtc_call.py` (an aiortc caller playing spoken WAVs), with the
-agents under launchd and through `tailscale serve`: hearing, the copy's reply, the voice back, and the hand-off
-(`docs/handoff.md`). Loading the models takes 7 to 13 s at start. A phone has called the line over the tailnet. macOS 15 and
-later may ask before a program reaches devices on the local network: a call whose media never connects, with "No route to
-host" in `rtc.log`, points there first (System Settings › Privacy & Security › Local Network).
+Calls through the WebRTC leg with the agents under launchd and through `tailscale serve`, including from a phone over
+the tailnet: hearing, the spoken reply and the hand-off (`docs/handoff.md`). Loading the models takes 7 to 13 s at
+start.
+
+If a call's media never connects and `rtc.log` shows "No route to host", check the Local Network permission first
+(System Settings › Privacy & Security › Local Network): macOS 15 and later may ask before a program reaches devices on
+the local network.

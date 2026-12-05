@@ -3,8 +3,8 @@ Design rule: silence when nothing is happening; the sounds as behaviour, one per
 a long think, and one sound per tool call.
 
 Three states, each with its own sounds:
-  hearing   ([hearing_sound], off by default) his voice has ended and his words are being read: one short sound, once
-            per turn of his;
+  hearing   ([hearing_sound], off by default) the caller's voice has ended and the caller's words are being read: one short sound, once
+            per turn of the caller's;
   tool      ([tool_sound]) one sound for each tool call the working session starts (it does not repeat while the call
             runs); optionally one more (`end_file`) when the tool calls have all finished after running a while;
   thinking  ([thinking_sound]) the copy or the working session works with no tool call running: a sound at once, again
@@ -20,13 +20,13 @@ voice detector would take for speech at its level: every sound is checked.
 When (`Conductor`, pure, one per call; the line decides, the WebRTC leg or the page only plays and stops):
   - one sound at a time, never stacked, never cut by another working sound: a sound due while one plays waits for its
     end (and `GAP_S`);
-  - never over the line's voice or his: no play starts unless the floor is quiet, and a play sounding when either voice
+  - never over the line's voice or the caller's: no play starts unless the floor is quiet, and a play sounding when either voice
     starts is stopped at once (a 15 ms fade);
-  - hearing: due when a reading of his words starts; it may play while the reading goes on (his voice has ended); it is
+  - hearing: due when a reading of the caller's words starts; it may play while the reading goes on (the caller's voice has ended); it is
     dropped if not played within STALE_S;
   - tool: each tool call started adds one sound; while one plays, at most `max_queued` wait (further ones are skipped:
     a burst of calls is a short run of sounds, not a pile); a waiting one not played within STALE_S is dropped (it would
-    no longer mark its call). No tool or thinking sound plays while his words are being read;
+    no longer mark its call). No tool or thinking sound plays while the caller's words are being read;
   - tool end (with `end_file`): when the tool calls running have all finished and they ran at least `end_after_s`;
   - thinking: due when thinking starts, unless a tool or thinking sound began less than `every_s` ago (then at that
     time), and again every `every_s`; which sound plays is the last step whose `after_s` has passed since the work
@@ -226,7 +226,7 @@ def length_s(name, rate=RATE):
 
 def voice_confidence(pcm16k):
     """The highest voice confidence the line's own detector (Silero, through its turn detector) gives a sound, and whether
-    a turn of his would open on it."""
+    a turn of the caller's would open on it."""
     from . import ears as E
     det = E.TurnDetector()
     top, opened = 0.0, False
@@ -238,7 +238,7 @@ def voice_confidence(pcm16k):
 
 
 def check_not_speech(name):
-    """At the line's start: a sound at its level must not be taken for his voice. -> its top confidence, or SoundError."""
+    """At the line's start: a sound at its level must not be taken for the caller's voice. -> its top confidence, or SoundError."""
     from . import ears as E
     s = plan().sounds[name]
     top, opened = voice_confidence(sample(name, 16000))
@@ -257,7 +257,7 @@ def load(check=True):
 
 def allowed(*, floor_open, speaking, his_open, his_quiet_s, his_hold_s=None):
     """Pure: is the floor quiet enough for a working sound? Nothing of the line's voice in the mouth, waiting or still
-    sounding, no voice of his (`his_open`: his turn is open) and none in the last floor.quiet_after_him_s."""
+    sounding, no voice of the caller's (`his_open`: the caller's turn is open) and none in the last floor.quiet_after_him_s."""
     hold = QUIET_AFTER_HIM_S if his_hold_s is None else his_hold_s
     return bool(floor_open and not speaking and not his_open and his_quiet_s >= hold)
 
@@ -360,7 +360,7 @@ class Conductor:
             self.hear_due = None
             return self._play(now, "hearing")
         if hearing:
-            return None             # (his words are being read: the hearing sound only)
+            return None             # (the caller's words are being read: the hearing sound only)
         if self.tool_q:
             self.tool_q.pop(0)
             self.last_work = now

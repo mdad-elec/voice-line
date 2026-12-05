@@ -1,5 +1,5 @@
 """My sentences on the page ahead of the voice (the view, Core.screen): each one shown as soon as it is written, in order,
-before and while it sounds; marked said only once it sounded to its end; and when his voice cuts in or his new words
+before and while it sounds; marked said only once it sounded to its end; and when the caller's voice cuts in or the caller's new words
 supersede a reply, a sentence shown ahead that never sounded is marked as the record words it (cut off / not said), never as
 said. The row of a sentence keeps one id through all of it, so the page updates it in place.
 Run: python3 -m unittest tests.test_text_ahead"""
@@ -35,7 +35,7 @@ class Ahead(unittest.TestCase):
         self.assertEqual([r[2] for r in rows], ["ahead"] * 3)
         self.assertFalse(any(e["k"] == "me" for e in s.entries))     # (the thread still says nothing was said)
 
-    def test_a_sentence_written_while_his_voice_is_on_is_shown_too(self):
+    def test_a_sentence_written_while_callers_voice_is_on_is_shown_too(self):
         s = Sim()
         asked(s, "how is the build")
         s.hold_mouth = True
@@ -61,7 +61,7 @@ class Ahead(unittest.TestCase):
 
 
 class NeverSaidNeverLooksSaid(unittest.TestCase):
-    def test_his_words_over_my_voice_cut_the_sentence_in_the_air_and_the_rest(self):
+    def test_callers_words_over_my_voice_cut_the_sentence_in_the_air_and_the_rest(self):
         s = Sim()
         asked(s, "how is the build")
         reply(s)
@@ -78,11 +78,11 @@ class NeverSaidNeverLooksSaid(unittest.TestCase):
         self.assertEqual([e["text"] for e in s.entries if e["k"] == "me"], [S1])
         self.assertEqual([e["text"] for e in s.entries if e["k"] == "cut"], [S2])
 
-    def test_his_new_words_supersede_a_reply_that_never_sounded(self):
+    def test_callers_new_words_supersede_a_reply_that_never_sounded(self):
         s = Sim()
         asked(s, "how is the build")
         s.hold_mouth = True
-        s.feed(C.HisVoiceOn())                        # (he speaks again before the reply could start)
+        s.feed(C.HisVoiceOn())                        # (the caller speaks again before the reply could start)
         for t in (S1, S2):
             s.feed(C.TalkerSays(t, 1))
         self.assertEqual([r[2] for r in mine(s)], ["ahead", "ahead"])
@@ -99,7 +99,7 @@ class NeverSaidNeverLooksSaid(unittest.TestCase):
         s.feed(C.CallEnd("he hung up"))
         self.assertEqual([said for _, _, said in mine(s)], ["cut", "unsaid", "unsaid"])
 
-    def test_a_cut_that_proved_not_his_is_not_left_as_cut(self):
+    def test_a_cut_that_proved_not_callers_is_not_left_as_cut(self):
         s = Sim()
         asked(s, "how is the build")
         reply(s, 1, S1)

@@ -2,7 +2,7 @@
 
   readiness   whether the line is really ready, and the true steps on the way (the page shows a loading panel at its top until
               it is: no orb, no text). Before a call: the speech models (and the working session's presence, shown, never
-              waited for: the line keeps his words while it is away). During a call: its sound connected, the copy started, the
+              waited for: the line keeps the caller's words while it is away). During a call: its sound connected, the copy started, the
               copy's first read of the session (the pick-up) answered. Once a call has been ready it stays ready for that call.
   tool lines  the working session's tool calls, one line each, as they appear in its record: the kind of tool (the page draws
               an icon for it) and the command itself (the shell command, the path read or edited, the search pattern, the
@@ -27,7 +27,13 @@ def step(sid, label, state, note=""):
     return {"id": sid, "label": label, "state": state, "note": note}
 
 
-def readiness(*, models, there, there_why="", call=None, media_wait=False, copy=None, pickup=None, latched=False):
+LABELS = {"session": "working session", "copy": "copy of the session", "pickup": "reading the session"}
+# (the orchestrator mode: no single working session and no copy of one; it reads every session at pick-up)
+ORCHESTRA_LABELS = {"session": "your sessions", "copy": "starting up", "pickup": "reading your sessions"}
+
+
+def readiness(*, models, there, there_why="", call=None, media_wait=False, copy=None, pickup=None, latched=False,
+              labels=None):
     """-> {"ready", "call", "steps"}.
     models      "loading" | "ready"                       the speech models (or the protocol-only start)
     there       True | False | None                      the working session's presence (None: not looked at yet)
@@ -35,30 +41,32 @@ def readiness(*, models, there, there_why="", call=None, media_wait=False, copy=
     media_wait  the call's sound has not connected yet
     copy        None (not started yet) | "up" | "failed: <why>"
     pickup      None (not sent yet) | "reading" | "done" | "failed: <why>"
-    latched     this call was ready once: it stays ready"""
+    latched     this call was ready once: it stays ready
+    labels      the steps' words (LABELS; ORCHESTRA_LABELS in the orchestrator mode)"""
+    w = dict(LABELS, **(labels or {}))
     steps = [step("models", "speech models", "done" if models == "ready" else "working"),
-             step("session", "working session", "working" if there is None else "done" if there else "away",
+             step("session", w["session"], "working" if there is None else "done" if there else "away",
                   "" if there in (None, True) else (there_why or "not running"))]
     ready = models == "ready"
     if call:
         audio = step("audio", "call audio", "working" if media_wait else "done")
         if media_wait:
-            cp = step("copy", "copy of the session", "waiting")
+            cp = step("copy", w["copy"], "waiting")
         elif copy is None:
-            cp = step("copy", "copy of the session", "working")
+            cp = step("copy", w["copy"], "working")
         elif copy == "up":
-            cp = step("copy", "copy of the session", "done")
+            cp = step("copy", w["copy"], "done")
         else:
-            cp = step("copy", "copy of the session", "failed", copy.partition(": ")[2] or "did not start")
+            cp = step("copy", w["copy"], "failed", copy.partition(": ")[2] or "did not start")
         if cp["state"] in ("waiting", "failed") or pickup is None:
-            pk = step("pickup", "reading the session", "waiting" if cp["state"] != "failed" else "failed",
+            pk = step("pickup", w["pickup"], "waiting" if cp["state"] != "failed" else "failed",
                       "" if cp["state"] != "failed" else "no copy")
         elif pickup == "done":
-            pk = step("pickup", "reading the session", "done")
+            pk = step("pickup", w["pickup"], "done")
         elif pickup == "reading":
-            pk = step("pickup", "reading the session", "working")
+            pk = step("pickup", w["pickup"], "working")
         else:
-            pk = step("pickup", "reading the session", "failed", pickup.partition(": ")[2] or "it stopped")
+            pk = step("pickup", w["pickup"], "failed", pickup.partition(": ")[2] or "it stopped")
         steps += [audio, cp, pk]
         ready = latched or (ready and all(s["state"] == "done" for s in (audio, cp, pk)))
         if latched:

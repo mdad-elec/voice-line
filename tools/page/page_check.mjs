@@ -12,7 +12,7 @@
 // chromium` as root installs them); without root, unpack those packages somewhere and give their lib folder as CHROME_LIBS.
 // --stand-in [shots dir]: no model at all. The talker is the stand-in fork (tests/fake_fork.py) and the working session a TEST
 // door (a session-shaped file). Asserts the call's numbers panel shows real numbers (network from the leg's RTCP, the last
-// turn's parts, tokens, pick-up) and covers neither his live words nor the call button, at 390 and 1440 px wide; screenshots.
+// turn's parts, tokens, pick-up) and covers neither the caller's live words nor the call button, at 390 and 1440 px wide; screenshots.
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -46,7 +46,7 @@ fs.mkdirSync(shots, { recursive: true });
 const work = path.join(run, 'work');
 const W = STAND_IN ? null : sh(python, [path.join(root, 'tools/page/codex_work.py'), 'setup', work]).trim().split('\n').at(-1);
 console.log(JSON.stringify({ working_session: W, stand_in: STAND_IN }));
-// his side: (clip, silence before it in seconds)
+// the caller's side: (clip, silence before it in seconds)
 // (PAGE_CHECK_SCRIPT: another script as JSON, e.g. a first clip that lands during the pick-up)
 const SCRIPT = process.env.PAGE_CHECK_SCRIPT ? JSON.parse(process.env.PAGE_CHECK_SCRIPT) : STAND_IN ? [['q_status', 8.0], ['brief_live_with', 7.0], ['meant_prs', 7.0]]
   : [['brief_waiting', 22.0], ['yes_two', 16.0], ['number_two_why', 40.0], ['barge', 7.5], ['chat_bye', 16.0]];
@@ -115,7 +115,7 @@ try {
   await page.waitForFunction(() => { const st = window.voiceLine.state(); return st.on && st.rtc && st.path === 'connected'; }, null, { timeout: 45000 });
   await sleep(plan.total * 1000);
   await page.screenshot({ path: path.join(run, 'after.png'), fullPage: true });
-  // ---- the call's numbers: real numbers on the panel, and it covers nothing of his, at phone and desk widths
+  // ---- the call's numbers: real numbers on the panel, and it covers nothing of the caller's, at phone and desk widths
   const numbers = async (w) => {
     await page.setViewportSize({ width: w, height: w > 600 ? 900 : 844 });
     await sleep(2500);                                          // (two readings of the leg; the panel is redrawn at most once a second)
@@ -124,7 +124,7 @@ try {
       const r = e => { if (!e) return null; const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }; };
       const hit = (a, b) => !!a && !!b && a.w > 0 && b.w > 0 && a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
       const tele = r(document.getElementById('tele')), call = r(document.getElementById('call')), scroller = r(document.getElementById('scroller'));
-      // (his and my rows as they are seen: clipped to the conversation's scroller, which hides what is scrolled away)
+      // (the caller's and my rows as they are seen: clipped to the conversation's scroller, which hides what is scrolled away)
       const words = [...document.querySelectorAll('.ct-u-wrap, .ct-asst')].map(r).filter(b => b.b > scroller.t && b.t < scroller.b)
         .map(b => ({ ...b, t: Math.max(b.t, scroller.t), b: Math.min(b.b, scroller.b) }));
       const shown = getComputedStyle(document.getElementById('tele')).display !== 'none';
@@ -162,7 +162,7 @@ try {
   const starts = m.filter((e, i) => { if (e.k !== 'out_on') return false; const off = m.slice(0, i).reverse().find(x => x.k === 'out_off');
     return !off || e.t - off.at >= 500; });
   const onset0 = (m.find(e => e.k === 'mic_onset') || {}).t;
-  // (a sound of mine that started while his voice was on: when (wall clock and script time) and inside which of his windows)
+  // (a sound of mine that started while the caller's voice was on: when (wall clock and script time) and inside which of the caller's windows)
   R.overlaps = starts.filter(e => inside(e.t)).map(e => { const w = mics.find(([x, y]) => e.t >= x + 150 && e.t <= y);
     return { wall: new Date(origin0 + e.t).toISOString(), script_s: onset0 === undefined ? null : +((e.t - onset0) / 1000 + plan.clips[0].start).toFixed(2),
       his_window_s: w ? [+((w[0] - onset0) / 1000 + plan.clips[0].start).toFixed(2), +((w[1] - onset0) / 1000 + plan.clips[0].start).toFixed(2)] : null }; });
@@ -201,7 +201,7 @@ try {
     every_utterance_reached_the_copy: { pass: share.every(s => s.words >= 0.6), share },
     none_reached_the_working_session_directly: { pass: wUser.every(t => t.startsWith('[my phone call') || t === 'Continue.' || t.startsWith('Create notes.txt')),
       working_user_messages: wUser.map(t => t.slice(0, 60)) },
-    // (each of his turns: my answer sounded (said, or cut by his voice), or his next words came first and I answered both)
+    // (each of the caller's turns: my answer sounded (said, or cut by the caller's voice), or the caller's next words came first and I answered both)
     each_reply_spoken: { pass: call.filter(l => / {2}(I said|I was cut before saying|superseded): /.test(l)).length >= he.length,
       said: call.filter(l => l.includes('  I said:')).length, cut: call.filter(l => l.includes('  I was cut before saying:')).length,
       superseded: call.filter(l => l.includes('  superseded:')).length, his_lines: he.length },

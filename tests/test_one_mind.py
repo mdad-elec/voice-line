@@ -124,7 +124,7 @@ class A_first_person(Call):
         self.say("give me the slow one")
         self.say("and the other thing")
         for text in self.sent():
-            own = re.sub(r"«[^»]*»", "", text)                                   # (quoted words: his, or mine as said)
+            own = re.sub(r"«[^»]*»", "", text)                                   # (quoted words: the caller's, or mine as said)
             own = own.replace(runtime.PHONE_RULE, "")                             # (the rule names the parties it forbids)
             lines = own.splitlines()
             own = "\n".join(ln for i, ln in enumerate(lines)
@@ -138,7 +138,7 @@ class A_first_person(Call):
             self.assertIn(name, runtime.PHONE_RULE)
         self.assertIn("never name another party", runtime.PHONE_RULE)
 
-    def test_his_words_are_not_labelled_typed_to_the_session(self):
+    def test_callers_words_are_not_labelled_typed_to_the_session(self):
         self.say("hello there")
         rows = [r for r in self.line.core.screen()["rows"] if r["who"] == "he"]
         self.assertTrue(rows)
@@ -231,8 +231,8 @@ class C_flag_tag(Call):
         self.assertEqual(len(self.markers("decided")), 1)
         self.assertIn("  fault: two flags in one reply; the last kind counts (do -> decided)", self.record())
 
-    def test_a_tag_in_a_sentence_cut_by_his_voice_still_posts(self):
-        # (the tag streamed, then his voice cut the reply before the sentence ended: the order was given before the cut)
+    def test_a_tag_in_a_sentence_cut_by_callers_voice_still_posts(self):
+        # (the tag streamed, then the caller's voice cut the reply before the sentence ended: the order was given before the cut)
         self.line.fork_turn += 1
         self.line.from_fork.put(("tag", "flag: do"))
         self.line.from_fork.put(("end", "interrupted"))

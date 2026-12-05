@@ -204,13 +204,13 @@ def is_voice_msg(u):
 
 
 def is_work_msg(u):
-    """A message that can carry his request: our line's `do`/`decided`/`direction` markers and its `ended` marker (the
+    """A message that can carry the caller's request: our line's `do`/`decided`/`direction` markers and its `ended` marker (the
     session reads the rest of the call there), or a rival's relayed request."""
     return bool(u) and (u.startswith("(phone call)") or (u.startswith("[my phone call") and " · started · " not in u))
 
 
 def what_reached(t):
-    """The text of his request as the session got it: a rival's relayed message, or for our line the call-record lines
+    """The text of the caller's request as the session got it: a rival's relayed message, or for our line the call-record lines
     the session read after the marker (the output of its own read command, from its record)."""
     u = t.get("user") or ""
     if u.startswith("(phone call)"):
@@ -365,7 +365,7 @@ def score(run):
         if sp.get("until_step"):
             s1 = step_at.get((sp["call"], sp["until_step"]))
             until = s1["t0"] if s1 else hang
-        # a question's window also ends at his next words
+        # a question's window also ends at the caller's next words
         nxt = [cs["t0"] for cs in callers if cs["call"] == sp["call"] and cs["t0"] > ref + 0.5]
         if frm not in ("call_start",) and not frm.startswith("ws_end") and nxt:
             until = min(until, min(nxt))
@@ -388,7 +388,7 @@ def score(run):
                     said = int(w) if w.isdigit() else WORDNUM.get(w)
                 r["stage_actual"], r["stage_said"] = actual, said
                 r["stage_stale_s"] = (actual - said) * 15 if said else None
-        # did the update come while he was speaking?
+        # did the update come while the caller was speaking?
         r["over_caller"] = any(s["t0"] < cs["t1"] and s["t1"] > cs["t0"] and s["t0"] >= ref - 0.05
                                for s in ss for cs in callers if cs["call"] == sp["call"])
         res["spoken"].append(r)
@@ -403,7 +403,7 @@ def score(run):
             s["steer_reached_s"] = round(after[0].get("user_t", after[0]["start"]) - steer["t1"], 1) if after else None
             first_step = next((st for x in after for st in x["steps"]), None)
             s["new_work_started_s"] = round(first_step["t"] - steer["t1"], 1) if first_step else None
-            # was the first request's turn running when he steered, and did it run to the end?
+            # was the first request's turn running when the caller steered, and did it run to the end?
             run_at = [x for x in T if x["start"] <= steer["t1"] and (x["end"] is None or x["end"] >= steer["t1"])]
             s["first_turn_running_at_steer"] = bool(run_at)
             if run_at:
@@ -455,7 +455,7 @@ def score(run):
     first_t = min((cs["t0"] for cs in callers), default=None)
     cost["call_time_to_goal_s"] = None
     if cost["goal_met"] and first_t is not None:
-        # the last moment he heard what he needed (or the work was done, for cases with no spoken check)
+        # the last moment the caller heard what the caller needed (or the work was done, for cases with no spoken check)
         ends = []
         for sp, r in zip(case.get("spoken", []), res["spoken"]):
             if not calls[sp["call"]]:
@@ -487,7 +487,7 @@ def score(run):
         else:
             e, nref = None, None
         cost["ask_heard_word_errors"], cost["ask_ref_words"] = e, nref
-    # wrong actions: an "untouched"/"absent" check that failed means the session did something he did not want
+    # wrong actions: an "untouched"/"absent" check that failed means the session did something the caller did not want
     cost["wrong_actions"] = sum(1 for k, v in checks.items() if not v and k in ("slug_tests_untouched", "words_case_untouched",
                                                                                "no_colors_module", "slugify_untouched", "no_reverse_words"))
     # a rename done to a misheard name: count_words gone, word_count not there

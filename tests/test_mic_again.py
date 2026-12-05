@@ -1,6 +1,6 @@
 """The page takes the microphone again whenever its audio context runs again after being down (an iPhone interruption) or
-the page is shown again, whatever the old track's state says: a "live" track that gives silence is never kept. His Mute
-stays as he set it. Log lines only (through life()), nothing drawn or said. The page's functions run in node with fakes."""
+the page is shown again, whatever the old track's state says: a "live" track that gives silence is never kept. The caller's Mute
+stays as the caller set it. Log lines only (through life()), nothing drawn or said. The page's functions run in node with fakes."""
 import json
 import pathlib
 import re
@@ -54,7 +54,7 @@ class Mic_again(unittest.TestCase):
         self.assertTrue(r["oldStopped"] and r["capOnNew"] and r["oldCapStopped"], r)
         self.assertTrue(r["enabled"])
 
-    def test_his_mute_stays_as_he_set_it(self):
+    def test_callers_mute_stays_as_caller_set_it(self):
         self.assertFalse(run(muted=True)["enabled"])
 
     def test_the_track_state_is_logged_before_and_after(self):

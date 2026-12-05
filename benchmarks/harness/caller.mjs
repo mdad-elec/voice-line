@@ -111,8 +111,8 @@ setTimeout(() => {
   if (A.launch && stackProc.pid) { try { process.kill(-stackProc.pid, 'SIGKILL'); } catch {} }
   process.kill(process.pid, 'SIGKILL');
 }, (plan.total + TAIL + 600) * 1000).unref();
-// sockets of the stack's processes whose peer is not loopback (proof that nothing goes off this PC; local interface
-// addresses of this PC are listed too and judged in the report)
+// sockets of the stack's processes whose peer is not loopback (proof that nothing goes off this machine; local interface
+// addresses of this machine are listed too and judged in the report)
 function outside(when) {
   try {
     const pids = new Set(tree(stackProc.pid).map(String));

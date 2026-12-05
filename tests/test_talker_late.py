@@ -1,4 +1,4 @@
-"""(detail, to report, 2026-11-29) A reply that arrives after he has moved on is never spoken; the copy answers once, knowing
+"""(2026-11-29) A reply that arrives after the caller has moved on is never spoken; the copy answers once, knowing
 both. And nothing is spoken after the call ended; a reply still pending is written to the call transcript as not said."""
 import json
 import os
@@ -29,9 +29,9 @@ class Core_supersede(unittest.TestCase):
         self.c.step(C.Presence(True), 0.0)
         self.c.step(C.Copy(True), 0.0)
 
-    def test_held_reply_that_never_sounded_is_dropped_when_he_speaks_again(self):
+    def test_held_reply_that_never_sounded_is_dropped_when_caller_speaks_again(self):
         c = self.c
-        c.step(C.HisVoiceOn(), 1.0)                          # (he is speaking: the talker's sentences are held)
+        c.step(C.HisVoiceOn(), 1.0)                          # (the caller is speaking: the talker's sentences are held)
         c.step(C.TalkerSays("Old answer one.", 1), 1.1)
         c.step(C.TalkerSays("Old answer two.", 1), 1.2)
         self.assertTrue(all(p.state == "held" for p in c.pieces))
@@ -83,7 +83,7 @@ class Line_late(unittest.TestCase):
     def transcript(self):
         return next(self.d.glob("calls/*.txt")).read_text()
 
-    def test_he_moves_on_before_the_reply_sounds_it_is_never_spoken_and_the_copy_answers_both(self):
+    def test_caller_moves_on_before_the_reply_sounds_it_is_never_spoken_and_the_copy_answers_both(self):
         self.line.feed(he("give me the slow one"))
         time.sleep(0.2)
         self.line.pump()
@@ -99,10 +99,10 @@ class Line_late(unittest.TestCase):
         self.assertIn("and what about the backups", last)
         self.assertIn("  superseded: ", self.transcript())
 
-    def test_a_turn_still_answering_keeps_its_own_numbers_when_his_next_words_arrive(self):
-        """His next words arrive while the copy is still answering (its reply is sounding): the copy takes them and
+    def test_a_turn_still_answering_keeps_its_own_numbers_when_callers_next_words_arrive(self):
+        """The caller's next words arrive while the copy is still answering (its reply is sounding): the copy takes them and
         answers after this reply. The sentences and the end that still come from the running turn count for it, not
-        for his new words (numbers only: what is said and when is unchanged)."""
+        for the caller's new words (numbers only: what is said and when is unchanged)."""
         ends, real = [], self.line.telemetry.turn_end
         self.line.telemetry.turn_end = lambda ft, sub, at: (ends.append((ft, sub)), real(ft, sub, at))
         n = len(self.m.said)

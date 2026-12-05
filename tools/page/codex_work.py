@@ -1,5 +1,5 @@
 """The talker page check's Codex working session (throwaway, smallest model).
-  codex_work.py setup <dir>              -> prints the new session id (a trivial task leaving two choices for him)
+  codex_work.py setup <dir>              -> prints the new session id (a trivial task leaving two choices for the caller)
   codex_work.py run <id> <dir> <calls>   the working session's side: each time a flag marker is queued (a "flag raised"
                                          line appears in a call transcript), run one turn of the working session"""
 import json

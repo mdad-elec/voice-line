@@ -5,7 +5,9 @@ from __future__ import annotations
 NOTES = {
     "claude": ("Claude Code: a running turn takes a message at its next step (send_message now steers it, nothing is "
                "interrupted); model and permission mode change at once on a running turn; effort from its next turn. "
-               "Open in a terminal: a message is handed to its own inbox (it takes it at its next step); a background "
+               "Open in a terminal: typed into its tmux pane when it runs in tmux, else handed to its own inbox; an "
+               "idle one starts on it at once, a running one takes it at its next step. Busy only means a turn is "
+               "running (its transcript): background shells or subagents still going do not make it busy. A background "
                "one can be stopped, an interactive one cannot. Title can be given at start."),
     "codex": ("Codex: one process per turn; send_message now on a running turn interrupts it and resumes it with the "
               "message. Permission is the sandbox. Open in a terminal: a message is queued into it with Codex's own queue "

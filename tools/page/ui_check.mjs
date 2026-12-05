@@ -11,10 +11,10 @@
 //     text; then the orb and the text;
 //   3 a working stretch of the (stand-in) working session: its tool calls appear under the orb as icon + command, a
 //     secret-looking value masked; the tool-call sound plays (ticks in the call's audio, measured on the page from the
-//     line's track) while nobody speaks, stops when his voice starts, and stays off once the work has ended;
-//   4 the line heard only his utterances (the working sound was never taken for his voice);
+//     line's track) while nobody speaks, stops when the caller's voice starts, and stays off once the work has ended;
+//   4 the line heard only the caller's utterances (the working sound was never taken for the caller's voice);
 //   5 my text ahead of my voice: a long reply (typed "long" to the stand-in copy) is on the page, gray, before its sound
-//     starts; the words light up as the sound goes out; his "Stop." cuts it, and what never sounded is marked, not said.
+//     starts; the words light up as the sound goes out; the caller's "Stop." cuts it, and what never sounded is marked, not said.
 // Screenshots: runtime/ui-check/1-before-ready.png, 2-call-loading.png, 3-ready-orb.png, 4-tool-lines.png,
 // 5-text-ahead.png, 6-reading.png, 7-cut.png.
 // Environment: CHECK_PYTHON, PLAYWRIGHT_DIR, TEST_VOICES (tools/make_test_voices.py), CHROMIUM, CHROME_LIBS, as page_check.mjs.
@@ -32,12 +32,12 @@ const { chromium } = require('playwright-core');
 const python = process.env.CHECK_PYTHON || 'python3';
 const run = path.join(root, 'runtime/ui-check');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const GAP = 32;                     // seconds of the microphone's silence before his words (pick-up, ready, a working stretch)
+const GAP = 32;                     // seconds of the microphone's silence before the caller's words (pick-up, ready, a working stretch)
 fs.rmSync(run, { recursive: true, force: true });
 fs.mkdirSync(run, { recursive: true });
-const CLIP = process.env.UI_CHECK_CLIP || 'chat_hello';   // his one utterance (a clip of TEST_VOICES)
-const STOP = process.env.UI_CHECK_STOP_CLIP || 'cmd_stop';  // his word that cuts a long reply (5)
-const STOP_GAP = 40;                // seconds of silence between his two clips
+const CLIP = process.env.UI_CHECK_CLIP || 'chat_hello';   // the caller's one utterance (a clip of TEST_VOICES)
+const STOP = process.env.UI_CHECK_STOP_CLIP || 'cmd_stop';  // the caller's word that cuts a long reply (5)
+const STOP_GAP = 40;                // seconds of silence between the caller's two clips
 execFileSync(python, [path.join(root, 'tools/page/make_wav.py'), run, JSON.stringify([[CLIP, GAP], [STOP, STOP_GAP]])], { cwd: root });
 const plan = JSON.parse(fs.readFileSync(path.join(run, 'plan.json'), 'utf8'));
 const tokenFile = path.join(run, 'token');
@@ -144,10 +144,10 @@ try {
   const want = ['pytest -q tests', 'def readiness /srv/app', '/srv/app/README.md', 'curl -s -H "x-api-key: •••" https://example.org/v1/status'];
   R.checks.tool_lines_icons_and_commands = { pass: tools.length === 4 && tools.every(t => t.icon) && tools.map(t => t.text).join('\n') === want.join('\n')
     && tools.map(t => t.kind).join(',') === 'shell,search,read,shell' && !tools.some(t => t.text.includes(FAKE_KEY)) && tools[0].opacity > tools[3].opacity, tools };
-  // his words come at GAP s of the microphone; wait for them, the reply, then end the work
+  // the caller's words come at GAP s of the microphone; wait for them, the reply, then end the work
   await page.waitForFunction(() => (window.voiceLineMetrics || []).some(e => e.k === 'mic_onset'), null, { timeout: 60000 });
   await page.waitForFunction(() => (window.voiceLineMetrics || []).some(e => e.k === 'mic_off'), null, { timeout: 30000 });
-  await sleep(9000);                                         // (his reply, then a working stretch again: the work is not over)
+  await sleep(9000);                                         // (the caller's reply, then a working stretch again: the work is not over)
   const tEnd = await page.evaluate(() => performance.now());
   sessionRows([{ type: 'assistant', timestamp: at(), isSidechain: false, message: { role: 'assistant', content: [{ type: 'text', text: 'All checks passed.' }] } },
     { type: 'system', subtype: 'turn_duration', timestamp: at(), durationMs: 10 }]);
@@ -177,7 +177,7 @@ try {
     && gaps.every(g => g > 7.5 && g < 8.8) };
   R.checks.working_sound_stops_when_he_speaks = { pass: stopMs <= 500 && R.working_sound.during_his_voice === 0 };
   R.checks.working_sound_stops_when_the_work_ends = { pass: R.working_sound.after_the_work_ended === 0 && tail > 4000 };
-  // ---- 5 my text ahead of my voice, the reading highlight, and his cut
+  // ---- 5 my text ahead of my voice, the reading highlight, and the caller's cut
   await page.evaluate(() => {
     window.uiText = { seen: {}, sound: {}, lit: {}, said: {} };
     setInterval(() => { const now = performance.now(), T = window.uiText, rd = window.voiceLine.reading;
@@ -214,7 +214,7 @@ try {
   R.checks.highlight_advances_while_sound_plays = { pass: R.text.lit_steps_per_sentence_max >= 3 };
   R.checks.cut_in_leaves_nothing_looking_said = { pass: neverSounded.length >= 1 && neverSounded.every(p => T.said[p] === 'cut' || T.said[p] === 'unsaid')
     && marks.length >= 1 && marks.every(x => x.mark === 'cut off' || x.mark === 'not said') };
-  // ---- 4 the line heard his utterances and nothing else (its own thread, read only)
+  // ---- 4 the line heard the caller's utterances and nothing else (its own thread, read only)
   const thread = fs.readFileSync(path.join(state, 'thread.jsonl'), 'utf8').split('\n').filter(Boolean).map(JSON.parse);
   const he = thread.filter(e => e.k === 'he' && !e.typed);
   R.checks.only_his_words_heard = { pass: he.length === plan.clips.length, he: he.map(e => e.text), noise: thread.filter(e => e.k === 'noise').length };

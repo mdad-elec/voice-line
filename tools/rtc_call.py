@@ -6,9 +6,9 @@
 A real aiortc peer offers to the leg as the phone's page does (POST <leg>/offer, Opus both ways, the "control" data channel),
 plays `--lead` seconds of silence, then each WAV (any rate, mono or stereo) with `--gap` seconds of silence after each, then
 `--tail` seconds, and hangs up. It records what the line sends: its voice (out/voice.wav, 48 kHz mono) and every message on the
-data channel with its time (out/events.jsonl). It prints JSON: per utterance, when his speech ended, the line's first `say`
+data channel with its time (out/events.jsonl). It prints JSON: per utterance, when the caller's speech ended, the line's first `say`
 after it and its text, the first sound of the voice after it, and every `say` until the next utterance with the time it came
-and the time its sound began (all in seconds from the end of his speech). The key is read from the
+and the time its sound began (all in seconds from the end of the caller's speech). The key is read from the
 file and never printed or written. Works against a live leg (rtc.mode = "live": any host candidate) or a loopback leg (--loopback).
 Whatever the WAVs say reaches the working session behind the line: point the line at a throwaway session."""
 from __future__ import annotations
@@ -48,7 +48,7 @@ def load_wav(path):
 
 
 class Mic(MediaStreamTrack):
-    """His microphone: the script's samples in real time, 20 ms frames; the time each utterance ends is noted."""
+    """The caller's microphone: the script's samples in real time, 20 ms frames; the time each utterance ends is noted."""
     kind = "audio"
 
     def __init__(self, parts, t0):
@@ -166,7 +166,7 @@ async def main(a):
     says = [e for e in events if e.get("type") == "say"]
 
     def sound_after(t, end):
-        """Seconds from the end of his speech to the first sound of the voice at or after a `say` at clock time t."""
+        """Seconds from the end of the caller's speech to the first sound of the voice at or after a `say` at clock time t."""
         x = next((o for o in onsets if o >= t - 0.05), None)
         return round(x - end, 3) if x is not None else None
     turns = []

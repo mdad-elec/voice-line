@@ -21,6 +21,7 @@ import uuid
 from .. import door as doors
 from . import clis as C
 from . import digest as DG
+from . import keys
 from . import index as ix
 from . import runs as R
 from . import stores as S
@@ -35,7 +36,8 @@ TOOLS = {
         "description": "Read a session's full transcript, a page at a time: its state, model, effort, permission mode, "
                        "folder and running turn, then its exchanges (his prompts, its replies, tool calls counted; "
                        "full=true lists each tool call and its result, cut; notice-only turns are counted, not shown) "
-                       "and background work. The last `turns` exchanges, or by time: since= / before= ('3h', '40m', "
+                       "and background work; an active session is read in full by default (its last 12 exchanges with "
+                       "their tool calls), an idle one briefly. The last `turns` exchanges, or by time: since= / before= ('3h', '40m', "
                        "'1d' or an ISO time); at=<a turn's time> gives that one turn whole.",
         "properties": {"session": {"type": "string", "description": "handle (c3) or cli:id"},
                        "turns": {"type": "integer"}, "since": {"type": "string"}, "before": {"type": "string"},
@@ -75,6 +77,7 @@ TOOLS = {
         "properties": {"cli": {"type": "string", "enum": list(C.CLIS)}}, "required": ["cli"]},
 }
 
+ACTIVE_TURNS = 12           # read_session's default for an active session (running, or written to lately)
 CLAUDE_MODELS = "Claude Code takes an alias (fable, opus, sonnet, haiku) or a full model name."
 START_WAIT_S = 20.0         # start and fork wait this long for the new session's id, so the answer carries its handle
 
@@ -91,7 +94,8 @@ def _home_short(path):
 
 class Orchestrator:
     def __init__(self, state_dir, *, clis=C.CLIS, on_update=None, on_busy=None, stores=None, adapters=None,
-                 read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None):
+                 read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None,
+                 typer=None):
         self.state = pathlib.Path(state_dir)
         self.locks = self.state / "locks"
         self.clis = tuple(c for c in clis if c in C.CLIS)
@@ -102,6 +106,9 @@ class Orchestrator:
         self.read_turns, self.index_tokens, self.recent_days = read_turns, index_tokens, recent_days
         self.quiet_s, self.clock = quiet_s, clock
         self.inbox_post = inbox_post or (lambda sid, text: doors.ClaudeCodeDoor(sid).post(text))
+        self.on_tool = lambda name, inp: None     # (set by the line: a driven session's tool call, for the call page)
+        self.driven = set()                         # (cli, id) the talker sent to or started on this call
+        self.typer = typer or keys.find      # (the CLI's process -> a way to type into its terminal, or None)
         self.mu = threading.RLock()
         self.handles, self.keys, self.counts = {}, {}, {}
         self.runs = {}              # (cli, id) -> Run: the one run of each session here
@@ -193,20 +200,36 @@ class Orchestrator:
         if writers is None:
             writers = self._writers(cli)
         w = writers.get(sid)
-        if w is not None:
-            busy = w.status in ("", "busy", "running", "active", "waiting")
-            return ("running-terminal" if busy else "open-terminal"), w
         s = meta
         if s is None and cli in ("claude", "codex"):
             try:
                 s = self.stores[cli].find(sid)
             except Exception:  # noqa: BLE001
                 s = None
+        if w is not None:
+            # Busy means a turn is running, as the session's own transcript shows it (his message or a tool loop with no
+            # turn end yet), never that its process is alive or the CLI's own status word: a terminal session whose
+            # turn ended stays "busy" there while background shells or subagents run, and it takes a message at once.
+            return ("running-terminal" if self.turn_open(cli, sid, s) else "open-terminal"), w
         if s is not None and s.ended is False and self.clock() - s.last < S.FRESH_S:
             # its turn has not ended and its file was written a moment ago, by no process seen here (another
             # machine's view of a shared folder, an app outside this system): a writer, not seen
             return "running?", S.Writer(None, "unknown", "busy", "its record is being written")
         return "idle", None
+
+    def turn_open(self, cli, sid, meta=None):
+        """A turn is running in the session, by its own transcript (Claude Code, Codex: its last turn has no end;
+        OpenCode: its last reply is not completed). Antigravity keeps no readable transcript: never judged busy."""
+        if cli in ("claude", "codex"):
+            s = meta if meta is not None else self.stores[cli].find(sid)
+            return bool(s is not None and s.ended is False)
+        if cli == "opencode":
+            try:
+                v = self.stores[cli].read(sid, 1)
+            except Exception:  # noqa: BLE001
+                v = None
+            return bool(v is not None and v.get("ended") is False)
+        return False
 
     def _own_pids(self):
         with self.mu:
@@ -218,9 +241,14 @@ class Orchestrator:
         except Exception:  # noqa: BLE001
             return {}
 
-    def t_read_session(self, session, turns=None, since=None, before=None, full=False, at=None):
+    def t_read_session(self, session, turns=None, since=None, before=None, full=None, at=None):
         cli, sid = self.resolve(session)
         n = max(1, min(int(turns or self.read_turns), 40))
+        active = cli != "agy" and self._active(cli, sid)
+        if full is None:                    # (an active session is read deep by default: enough to discuss it)
+            full = active
+        if active and not turns:
+            n = max(n, ACTIVE_TURNS)
         if cli == "agy":                    # (no transcript to read: the list row and the turns run from here)
             view = self.stores[cli].read(sid, n)
             if view is None:
@@ -237,6 +265,15 @@ class Orchestrator:
             raise LookupError(f"{cli}:{sid} is not in {self.adapters[cli].label}'s store")
         head = self._read_head(cli, sid, s.name(), s.folder, s.model, s.effort, s.permission, s.last)
         return "\n".join(head + DG.read(self, cli, sid, n, since, before, bool(full), at))
+
+    def _active(self, cli, sid):
+        if (cli, sid) in self.runs or self.turn_open(cli, sid):
+            return True
+        try:
+            s = self.stores[cli].find(sid)
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(s and self.clock() - s.last < DG.ACTIVE_S)
 
     def _read_head(self, cli, sid, title, folder, model, effort, permission, last):
         state, w = self.state_of(cli, sid)
@@ -303,6 +340,7 @@ class Orchestrator:
         cli, sid = self.resolve(session)
         a = self._ready(cli)
         key, h = (cli, sid), self.handle(cli, sid)
+        self.driven.add(key)
         with self.mu:
             run = self.runs.get(key)
             if run is not None:
@@ -343,25 +381,38 @@ class Orchestrator:
         return own.merged(s)
 
     def _to_terminal(self, cli, sid, h, text, when, w):
-        """A session run by another process: never resumed. Where the CLI hands a message to its own running process, that
-        process writes it (one writer)."""
-        if cli == "claude" and w.how == "registry":
-            if when == "after_turn" and w.status in ("busy", "running"):
-                with self.mu:
-                    self.terminal_wait.setdefault((cli, sid), []).append(text)
-                self._watch_terminal()
-                return f"{h} is open in a terminal and busy: your message goes into it when its status reads idle."
+        """A session held by another process (his terminal or an app): never resumed (one writer). The message goes in
+        as he would type it, into that terminal, where the terminal allows it (keys.find: a tmux pane); otherwise
+        through the CLI's own hand-over to its running process (Claude Code's inbox, codex queue); else it is refused.
+        after_turn while a turn runs (by its transcript): it waits for that turn's end."""
+        if when == "after_turn" and self.turn_open(cli, sid):
+            with self.mu:
+                self.terminal_wait.setdefault((cli, sid), []).append(text)
+            self._watch_terminal()
+            return f"{h} is in a turn in its terminal: your message goes in when that turn ends."
+        return self._deliver_terminal(cli, sid, h, text, w)
+
+    def _deliver_terminal(self, cli, sid, h, text, w):
+        target = self.typer(w.pid) if w is not None and w.pid else None
+        if target is not None:
+            ok, why = target.type(text)
+            if ok:
+                return f"typed into {h}'s terminal ({target.how}), as if he typed it."
+            fallback = f" (typing failed: {why})"
+        else:
+            fallback = ""
+        if cli == "claude" and w is not None and w.how == "registry":
             ok, why = self.inbox_post(sid, text)
-            return (f"handed to {h}, open in a terminal: it takes it at its next step." if ok
+            return (f"handed to {h} through its inbox{fallback}: it takes it now if idle, else at its next step." if ok
                     else f"{h} is open in a terminal and its inbox refused: {why}")
         if cli == "codex":
             r = subprocess.run([self.adapters["codex"].binary, "queue", "--thread", sid, "--message", text],
                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             if r.returncode == 0:
-                return f"queued into {h}, open in a terminal: it takes it at its next turn."
+                return f"queued into {h}{fallback}: it takes it at its next turn."
             return f"{h} is open in a terminal and Codex refused the queue: {(r.stderr.strip().splitlines() or ['?'])[-1][:160]}"
-        return (f"{h} is open in a terminal ({w.how}); {self.adapters[cli].label} has no way to hand it a message from "
-                "outside, so I do not write into it.")
+        return (f"{h} is open in a terminal ({w.how if w else 'unknown'}){fallback}; its CLI takes no message from "
+                "outside and its terminal cannot be typed into from here, so I do not write into it.")
 
     def _watch_terminal(self):
         if getattr(self, "_tw", None) and self._tw.is_alive():
@@ -373,22 +424,21 @@ class Orchestrator:
                     waiting = dict(self.terminal_wait)
                 if not waiting:
                     return
-                writers = self._writers("claude")
                 for key, texts in waiting.items():
-                    w = writers.get(key[1])
-                    if w is not None and w.status in ("busy", "running"):
+                    cli, sid = key
+                    if self.turn_open(cli, sid):
                         continue
                     with self.mu:
                         self.terminal_wait.pop(key, None)
                     h = self.handle(*key)
+                    w = self._writers(cli).get(sid)
                     if w is None:
-                        self.on_update(f"{h}: its terminal closed; {len(texts)} message(s) for it not sent "
+                        self.on_update(f"{h}: its terminal closed; {len(texts)} waiting message(s) not sent "
                                        "(it is idle now: send again to resume it).")
                         continue
                     for t in texts:
-                        ok, why = self.inbox_post(key[1], t)
-                        self.on_update(f"{h}: handed your waiting message to it in its terminal." if ok
-                                       else f"{h}: its inbox refused the waiting message: {why}")
+                        self.on_update(f"{h}: its turn ended; your waiting message: "
+                                       + self._deliver_terminal(cli, sid, h, t, w))
         self._tw = threading.Thread(target=loop, daemon=True)
         self._tw.start()
 
@@ -487,10 +537,14 @@ class Orchestrator:
                     self.runs[(cli, ev[1])] = run
                 if run.fresh:
                     self.folders[(cli, ev[1])] = run.cwd
+                    self.driven.add((cli, ev[1]))
                 if run.fresh and run.settings != C.Settings():   # (a new session's settings carry to its next turns)
                     self.settings.setdefault((cli, ev[1]), run.settings)
             self.handle(cli, ev[1])
             run.got_id.set()
+            return
+        if kind == "tool":                  # (the session it drives: under the orb on the call page)
+            self.on_tool(ev[1], ev[2] if len(ev) > 2 else {})
             return
         h = self.handle(cli, run.session_id) if run.session_id else f"a new {run.adapter.label} session"
         if kind == "text":

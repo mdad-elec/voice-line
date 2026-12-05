@@ -1,9 +1,9 @@
 """A turn of the copy whose process dies before any of its reply was spoken is not lost in silence.
 
 Codex (one process per turn): the same turn is run once more with the same words; if that also fails, the copy is down and
-his words are kept (the existing sentences, as when the copy could not start). A turn that dies after part of its reply was
+the caller's words are kept (the existing sentences, as when the copy could not start). A turn that dies after part of its reply was
 said is not run again. Claude Code (one process per call): a turn in flight when the process dies, with nothing of it said,
-leaves his words kept, as for a copy that died between turns. Stand-ins only: a fake `codex` on PATH, the fake fork.
+leaves the caller's words kept, as for a copy that died between turns. Stand-ins only: a fake `codex` on PATH, the fake fork.
 Run: python3 -m unittest discover -s tests -p 'test_turn_dies.py'"""
 import json
 import os
@@ -26,7 +26,7 @@ from test_talker import FAKE, wait  # noqa: E402
 
 # one invocation of the fake codex per line of the plan: die (exit 1, no output), ok (a whole turn), part (one message, then
 # exit 1), slow (a whole turn after two seconds), talkslow (one message, then the turn's end two seconds later),
-# diesaved (thread started and his words saved, then exit 1), hang (thread started, then silent without dying)
+# diesaved (thread started and the caller's words saved, then exit 1), hang (thread started, then silent without dying)
 FAKE_CODEX = r'''#!/usr/bin/env python3
 import json, os, sys
 plan = os.environ["FAKE_CODEX_PLAN"]
@@ -148,11 +148,11 @@ class Codex_turn(Fake_codex):
         self.assertTrue(t.alive)
 
 
-class Line_keeps_his_words(Fake_codex):
-    """The line, with the Codex copy: a turn lost twice keeps his words (first-absence sentence once), nothing re-sent."""
+class Line_keeps_callers_words(Fake_codex):
+    """The line, with the Codex copy: a turn lost twice keeps the caller's words (first-absence sentence once), nothing re-sent."""
 
-    def test_codex_turn_lost_keeps_his_words(self):
-        self.plan.write_text("ok die die")       # (the pick-up turn answers; his turn fails twice)
+    def test_codex_turn_lost_keeps_callers_words(self):
+        self.plan.write_text("ok die die")       # (the pick-up turn answers; the caller's turn fails twice)
         door = doors.FileDoor(self.d / "door")
         cfg = claude.TalkerConfig(command=None, calls_dir=self.d / "calls",
                                     make=lambda call, s, e, lg, tool, usage, tag: codex.CodexForkTalker(
@@ -174,7 +174,7 @@ class Line_keeps_his_words(Fake_codex):
 
 
 class Claude_turn(unittest.TestCase):
-    def test_a_turn_in_flight_when_the_process_dies_keeps_his_words(self):
+    def test_a_turn_in_flight_when_the_process_dies_keeps_callers_words(self):
         with tempfile.TemporaryDirectory() as d:
             d = pathlib.Path(d)
             door = doors.FileDoor(d / "door")

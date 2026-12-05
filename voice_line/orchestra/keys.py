@@ -1,0 +1,80 @@
+"""Typing into a terminal session he already runs, without restarting or touching it (docs/orchestrator.md, "Passing his
+words into a running session").
+
+    find(pid)            -> a Target for the terminal the CLI process `pid` runs in, or None
+    Target.type(text)    the text goes into that terminal's input as a paste, then Enter, as if he typed it
+
+Only where the terminal itself offers it to other programs of the same user: a tmux pane (when he already works in
+tmux): `tmux load-buffer` + `paste-buffer -p` + `send-keys Enter`. A plain terminal emulator's PTY cannot be written to
+as input from outside: TIOCSTI is off by default since Linux 6.2 (dev.tty.legacy_tiocsti=0) and, on another process's
+terminal, needs CAP_SYS_ADMIN even when on; this module does not use it."""
+from __future__ import annotations
+
+import os
+import pathlib
+import shutil
+import subprocess
+
+
+
+def _parent(pid):
+    try:
+        raw = pathlib.Path(f"/proc/{pid}/stat").read_text()
+        return int(raw[raw.rfind(")") + 2:].split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def ancestors(pid, limit=12):
+    out = []
+    while pid and pid > 1 and len(out) < limit:
+        out.append(pid)
+        pid = _parent(pid)
+    return out
+
+
+class Tmux:
+    how = "tmux"
+
+    def __init__(self, pane, binary="tmux"):
+        self.pane, self.binary = pane, binary
+
+    def type(self, text):
+        buf = f"voice-line-{os.getpid()}"
+        steps = [([self.binary, "load-buffer", "-b", buf, "-"], text),
+                 ([self.binary, "paste-buffer", "-p", "-d", "-b", buf, "-t", self.pane], None),
+                 ([self.binary, "send-keys", "-t", self.pane, "Enter"], None)]
+        for argv, data in steps:
+            try:
+                r = subprocess.run(argv, input=data, capture_output=True, text=True, timeout=10)
+            except (OSError, subprocess.TimeoutExpired) as x:
+                return False, f"tmux: {type(x).__name__}"
+            if r.returncode != 0:
+                return False, f"tmux: {(r.stderr.strip().splitlines() or ['failed'])[-1][:160]}"
+        return True, ""
+
+
+def _tmux_for(chain, binary="tmux"):
+    if shutil.which(binary) is None:
+        return None
+    try:
+        r = subprocess.run([binary, "list-panes", "-a", "-F", "#{pane_pid} #{pane_id}"], capture_output=True, text=True,
+                           timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    panes = {}
+    for ln in r.stdout.splitlines() if r.returncode == 0 else []:
+        pid, _, pane = ln.partition(" ")
+        if pid.isdigit():
+            panes[int(pid)] = pane.strip()
+    for pid in chain:
+        if pid in panes:
+            return Tmux(panes[pid], binary)
+    return None
+
+
+def find(pid, tmux="tmux"):
+    """-> Tmux | None for the terminal the process `pid` (a CLI's own process) runs in."""
+    if not pid:
+        return None
+    return _tmux_for(ancestors(pid), tmux)

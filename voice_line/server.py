@@ -37,7 +37,7 @@ PORT = CFG.line.port
 SESSION = CFG.session.id
 ORCHESTRA = CFG.orchestra.on        # the talker as orchestrator of the CLI sessions (docs/orchestrator.md): no working session
 DOOR_POLL_S = CFG.session.poll_s    # the session record is read this often
-HELD_TICK_S = 0.02                  # a held sentence of mine starts within this of his quiet time being up
+HELD_TICK_S = 0.02                  # a held sentence of mine starts within this of the caller's quiet time being up
 NO_AUDIO = CFG.line.no_audio
 PROVIDER_NAMES = {"claude": "Claude Code", "codex": "Codex"}
 PREFIXES = tuple(dict.fromkeys(("", CFG.line.path.rstrip("/"))))   # (served at the root and under line.path)
@@ -139,7 +139,7 @@ class ProtocolAudio:
 
 
 class Lease:
-    """The call lease (K's semantics, in memory): one call at a time; a generation fences callbacks of an older page or audio task;
+    """The call lease (in memory): one call at a time; a generation fences callbacks of an older page or audio task;
     a page that stops answering loses the call at the next heartbeat."""
 
     def __init__(self):
@@ -219,7 +219,8 @@ class Server:
             self.orch, self.bridge, talker = orchestra.setup(
                 CFG, STATE, provider, model, wake=self.wake, on_update=lambda text: self.line.add_update(text), log=log,
                 inbox_post=self.orchestra_post,
-                in_call=lambda: getattr(self, "line", None) is not None and self.line.call_rec is not None)
+                in_call=lambda: getattr(self, "line", None) is not None and self.line.call_rec is not None,
+                on_tool=lambda name, inp: self.line.add_tool(name, inp))
         elif provider == "codex":
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
             text = (prompt.read_text() if prompt.exists() else "") + codex.CODEX_NOTE
@@ -231,7 +232,7 @@ class Server:
             talker = claude.TalkerConfig(command=None, calls_dir=STATE / "calls", make=make, presence=codex.presence_point,
                                            wake=lambda: self.loop.call_soon_threadsafe(self.line.pump))
         else:
-            # (design rule) a fork of the working session per call answers him; his words do not go into the working
+            # (design rule) a fork of the working session per call answers the caller; the caller's words do not go into the working
             # session; the talker's flag posts a content-free marker through the door
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
             talker = claude.TalkerConfig(
@@ -304,7 +305,8 @@ class Server:
             models="ready" if (self.ready["audio"] or self.ready["protocol"]) else "loading",
             there=core.there, there_why=ln.there_why, call=call,
             media_wait=ln.media_wait is not None and ln.media_wait == call,
-            copy=ln.copy_state, pickup=ln.pickup, latched=bool(call) and self.ready_call == call)
+            copy=ln.copy_state, pickup=ln.pickup, latched=bool(call) and self.ready_call == call,
+            labels=page_state.ORCHESTRA_LABELS if ORCHESTRA else None)
         if call and r["ready"]:
             self.ready_call = call      # (a call that was ready once stays ready: the loading never comes back mid-call)
         return {"type": "ready", **r}
@@ -330,7 +332,7 @@ class Server:
 
     def sound_check(self):
         """The working sounds (working_sound.Conductor): a play or a stop, told to the call's page (the WebRTC leg on a
-        WebRTC call) when it is due. Run at every input the line takes, at every voice window of his (Audio.on_voice) and
+        WebRTC call) when it is due. Run at every input the line takes, at every voice window of the caller's (Audio.on_voice) and
         every poll."""
         a, page = self.audio, self.lease.page
         if not (self.sound and page is not None and hasattr(a, "audible") and self.line.call_rec is not None):
@@ -339,7 +341,7 @@ class Server:
         core = self.line.core
         speaking = a.audible() or bool(core.pieces)
         his_at = max(getattr(a, "raw_voice_at", -1e9), getattr(a, "near_voice_at", -1e9))
-        reading = (a.reader_busy or not a.readings.empty()) and not a.det.open     # (his voice ended, his words being read)
+        reading = (a.reader_busy or not a.readings.empty()) and not a.det.open     # (the caller's voice ended, the caller's words being read)
         quiet = working_sound.allowed(floor_open=bool(core.call) and core.floor == C.OPEN and not core.pieces,
                                       speaking=speaking, his_open=a.det.open, his_quiet_s=now - his_at)
         act = self.sound.step(now, quiet=quiet, hearing=reading, tool_starts=self.line.tool_starts,
@@ -440,7 +442,7 @@ class Server:
             await audio.end()
 
     async def held_loop(self):
-        """A sentence of mine held only by his quiet time starts when that time is up, not at the next poll of the session."""
+        """A sentence of mine held only by the caller's quiet time starts when that time is up, not at the next poll of the session."""
         while True:
             await asyncio.sleep(HELD_TICK_S)
             try:
@@ -558,7 +560,7 @@ def make_app():
                              "ready": r["ready"], "steps": r["steps"], "working_sound": srv.sound_on})
 
     async def test_heard(request: Request):
-        """TESTS ONLY (exists only with test.door_dir): his utterance with two differing readings, as the audio shell would
+        """TESTS ONLY (exists only with test.door_dir): the caller's utterance with two differing readings, as the audio shell would
         hand it over, so the page check can see an unsure row without depending on a recogniser disagreeing."""
         need(request)
         j = await request.json()

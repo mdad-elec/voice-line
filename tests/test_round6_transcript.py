@@ -1,4 +1,4 @@
-"""Round 6, design rule: the transcription is streamed in place and quickly. Partial readings every 0.3 s from his first
+"""Round 6, design rule: the transcription is streamed in place and quickly. Partial readings every 0.3 s from the caller's first
 0.3 s of sound, on their own recogniser (the final readings never wait), in segments so earlier words stay put, never for my
 own echo (the near-end signal decides, as for whose sound it was).
 Run: python3 -m unittest discover -s tests -p 'test_round6_transcript.py'"""

@@ -79,7 +79,7 @@ class Parsers(unittest.TestCase):
         self.assertEqual(a.parse('{"type":"system","subtype":"init","session_id":"s"}'), [("session", "s")])
         ev = a.parse(json.dumps({"type": "assistant", "message": {"content": [
             {"type": "text", "text": "hello"}, {"type": "tool_use", "name": "Bash"}]}}))
-        self.assertEqual(ev, [("text", "hello"), ("tool", "Bash")])
+        self.assertEqual(ev, [("text", "hello"), ("tool", "Bash", {})])
         self.assertEqual(a.parse(json.dumps({"type": "assistant", "parent_tool_use_id": "t",
                                              "message": {"content": [{"type": "text", "text": "sub"}]}})), [])
         self.assertEqual(a.parse('{"type":"result","subtype":"success"}'), [("end", "finished", "")])
@@ -90,7 +90,8 @@ class Parsers(unittest.TestCase):
         a = C.adapter("codex")
         self.assertEqual(a.parse('{"type":"thread.started","thread_id":"t"}'), [("session", "t")])
         self.assertEqual(a.parse('{"type":"item.completed","item":{"type":"agent_message","text":"hi"}}'), [("text", "hi")])
-        self.assertEqual(a.parse('{"type":"item.started","item":{"type":"command_execution"}}'), [("tool", "shell")])
+        self.assertEqual(a.parse('{"type":"item.started","item":{"type":"command_execution","command":"ls"}}'),
+                         [("tool", "shell", {"command": "ls"})])
         self.assertEqual(a.parse('{"type":"turn.completed"}'), [("end", "finished", "")])
         self.assertEqual(a.parse('{"type":"turn.failed","error":{"message":"quota"}}'), [("end", "failed", "quota")])
 
@@ -99,7 +100,7 @@ class Parsers(unittest.TestCase):
         self.assertEqual(a.parse('{"type":"step_start","sessionID":"ses_1","part":{}}'), [("session", "ses_1")])
         self.assertEqual(a.parse('{"type":"text","sessionID":"ses_1","part":{"type":"text","text":" hi "}}'),
                          [("text", "hi")])
-        self.assertEqual(a.parse('{"type":"tool_use","sessionID":"ses_1","part":{"tool":"bash"}}'), [("tool", "bash")])
+        self.assertEqual(a.parse('{"type":"tool_use","sessionID":"ses_1","part":{"tool":"bash"}}'), [("tool", "bash", {})])
         self.assertEqual(a.parse('{"type":"error","sessionID":"ses_1","error":{"name":"E","data":{"message":"m"}}}'),
                          [("end", "failed", "m")])
 
@@ -113,7 +114,7 @@ class Parsers(unittest.TestCase):
             '{"event":"step_update","step_update":{"conversation_id":"c3","step_index":4,"state":"DONE","step_type":"tool","tool_name":"run_command"}}',
             '{"event":"result","result":{"conversation_id":"c3","status":"SUCCESS","response":"apple\\n"}}']
         evs = [e for ln in doc for e in a.parse(ln)]
-        self.assertEqual(evs, [("session", "c3"), ("text", "apple"), ("tool", "run_command"), ("end", "finished", "")])
+        self.assertEqual(evs, [("session", "c3"), ("text", "apple"), ("tool", "run_command", {}), ("end", "finished", "")])
         self.assertEqual(a.parse('{"event":"result","result":{"status":"INTERRUPTED"}}'), [("end", "stopped", "")])
 
 

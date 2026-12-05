@@ -1,7 +1,7 @@
 """The door. One small interface into the working session, the same door typing uses:
 
     door.present()  -> Presence(there, why, pid)             level: asked of the session itself every time
-    door.post(text) -> (ok, why)                             a call marker, as given (never his words); nothing is added
+    door.post(text) -> (ok, why)                             a call marker, as given (never the caller's words); nothing is added
     door.record()   -> path of the session's own record (its transcript), read by record.Follower
     door.session_name() -> the session's own name as its CLI records it, or None (shown at the top of the call page;
                        read only: nothing is ever written to the CLI's session store)

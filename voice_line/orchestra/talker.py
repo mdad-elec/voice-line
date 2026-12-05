@@ -17,7 +17,7 @@ from . import orchestrator as O
 PROMPT = pathlib.Path(__file__).resolve().parent.parent / "prompts" / "orchestra.md"
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
-# (detail, to report) the texts below ride on his messages, on updates and on the pick-up, as in the fork mode (line.py)
+# the texts below ride on the caller's messages, on updates and on the pick-up, as in the fork mode (line.py)
 TURN_RULE = ("(phone rule: I answer him in one short sentence, two at most, never more than three, and my first sentence "
              "comes before any slow tool call. I name sessions by what they are about, never by handle or id. For a "
              "running session, urgent words (stop, a correction, an answer it waits for) go in now; the rest wait for "
@@ -34,7 +34,7 @@ PICKUP = ("(call note: the call has started (call {call}). He is on the phone no
           "deployed, background work that came back, a session waiting for him, what is running now), in two or three "
           "short spoken sentences, naming each session by what it is about; then I offer more. If no session did "
           "anything since then, I say so in a few words.)")
-PICKUP_LAST = 30            # lines of the last call record given at pick-up (what he heard)
+PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)
 
 
 class NoDoor:
@@ -53,7 +53,7 @@ class NoDoor:
         return None
 
 
-def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=4000):
+def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000):
     """The talker's instructions, how the CLIs and tools work, the index (the last refresh; never built on the call path
     unless none was built yet), and the digests of the sessions active since `since` (the previous call's end)."""
     prompt = pathlib.Path(prompt_file) if prompt_file else PROMPT
@@ -62,6 +62,7 @@ def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=4000):
         if digester.warmed is not None:
             digester.refresh()          # (incremental: only what was appended since the last background look)
             digester.start_call()
+            orch.driven.clear()
             parts.append(digester.render(since, digest_tokens))
         else:
             parts.append("## Active and recent sessions\n(still being read as the line starts: use read_session.)")
@@ -96,7 +97,7 @@ def mcp_env():
 
 
 def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, prompt_file=None, inbox_post=None,
-          in_call=lambda: False):
+          in_call=lambda: False, on_tool=None):
     """-> (orchestrator, bridge, TalkerConfig) for the server. inbox_post: how a message reaches a Claude Code session open
     in a terminal (the server's hand-off for session.id; default: its inbox)."""
     from ..providers import claude
@@ -107,15 +108,17 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     br = B.Bridge(orch, sock).start()
     orch.start_refresh()
     hours = cfg.orchestra.digest_hours
-    digester = DG.Digester(orch, hours)
-    warm = DG.Warm(digester, on_update, in_call, watch_s=cfg.orchestra.watch_s).start()
+    digester = DG.Digester(orch, hours, cfg.orchestra.active_tokens)
+    if on_tool is not None:
+        orch.on_tool = on_tool
+    warm = DG.Warm(digester, on_update, in_call, watch_s=cfg.orchestra.watch_s, on_tool=orch.on_tool).start()
     atexit.register(warm.close)
     atexit.register(orch.close)          # (the line stops: its runs are interrupted, then killed)
     atexit.register(br.close)
     argv, env = mcp_argv(sock), mcp_env()
     calls = pathlib.Path(state) / "calls"
     common = dict(calls_dir=calls, wake=wake, turn_rule=TURN_RULE, pickup=lambda call: pickup(call, calls),
-                  update_head=UPDATE_HEAD, update_rule=UPDATE_RULE, work_busy=orch.busy)
+                  update_head=UPDATE_HEAD, update_rule=UPDATE_RULE, work_busy=orch.busy, show_own_tools=True)
 
     def text(call):
         t0 = time.monotonic()

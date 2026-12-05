@@ -59,7 +59,7 @@ class Record_facts(unittest.TestCase):
             self.assertEqual(facts[2][1:3], ("Bash", "a\nb"))
             self.assertEqual(facts[2][4], 3)
 
-    def test_presence_is_his_last_typed_message_and_the_reply_he_saw(self):
+    def test_presence_is_callers_last_typed_message_and_the_reply_caller_saw(self):
         with tempfile.TemporaryDirectory() as d:
             rec = pathlib.Path(d) / "r.jsonl"
             write(rec, [row_user_typed("first", 0), row_said("one", 1), row_end(2), row_user_typed("second ask", 3),
@@ -129,7 +129,7 @@ class Line_with_fork(unittest.TestCase):
             self.line.pump()
             time.sleep(0.01)
 
-    def test_the_pick_up_turn_is_first_and_says_where_he_left_and_what_he_heard(self):
+    def test_the_pick_up_turn_is_first_and_says_where_caller_left_and_what_caller_heard(self):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: (self.line.pump(), self.mouth.said)[1] == ["Hello.", "Here is what is new."]), self.mouth.said)
         first = self.sent()[0]
@@ -166,7 +166,7 @@ class Line_with_fork(unittest.TestCase):
         self.assertNotIn("Here is my long answer from the desk.", " ".join(self.mouth.said))
         self.assertFalse(any(e.get("k") == "reply" for e in self.line.core.entries))
 
-    def test_no_delivery_while_he_speaks(self):
+    def test_no_delivery_while_caller_speaks(self):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: (self.line.pump(), len(self.mouth.said))[1] == 2))
         self.settle()
@@ -182,7 +182,7 @@ class Line_with_fork(unittest.TestCase):
         self.settle()
         self.assertEqual(len(self.mouth.said), 2, "an update with nothing to say is not spoken")
 
-    def test_his_words_during_the_pick_up_interrupt_it_and_go_next(self):
+    def test_callers_words_during_the_pick_up_interrupt_it_and_go_next(self):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: len(self.sent()) == 1))
         self.line.feed(C.HisTurnEnd("hello, what is going on", evidence={"lexical_uncertain": False}))

@@ -80,10 +80,10 @@ SCHEMA = [
                          "voice_line/prompts/phone.md."),
         "silent_turn_s": S(180.0, "float", "s", "A turn of the copy whose process puts out nothing at all for this long has "
                            "hung: it is ended as one that died."),
-        "turn_end_wait_s": S(5.0, "float", "s", "Codex: the longest his next words wait for the turn before to be told "
+        "turn_end_wait_s": S(5.0, "float", "s", "Codex: the longest the caller's next words wait for the turn before to be told "
                              "ended."),
         "saved_check_s": S(2.0, "float", "s", "Codex: the longest a retry waits to read whether the copy's saved session "
-                           "already holds his words; past it, they are sent again."),
+                           "already holds the caller's words; past it, they are sent again."),
         "update_settle_s": S(1.0, "float", "s", "Entries of the working session's record that arrive within this of "
                              "each other go to the copy as one update."),
     }),
@@ -97,7 +97,10 @@ SCHEMA = [
         "recent_days": S(7.0, "float", "days", "Sessions active within this many days come first in the index; older "
                          "ones fill what is left of its budget."),
         "read_turns": S(6, "int", "", "Exchanges read_session gives by default."),
-        "digest_tokens": S(4000, "int", "tokens", "The budget of the seed's digests: what each active or recent session "
+        "active_tokens": S(2500, "int", "tokens", "For a session running now or active in the last 30 minutes: how much "
+                           "of its current and recent turns, in full (tool calls with short results, background work), "
+                           "its digest carries; read_session reads such a session in full by default."),
+        "digest_tokens": S(8000, "int", "tokens", "The budget of the seed's digests: what each active or recent session "
                            "did since the previous call, from its own transcript."),
         "digest_hours": S(24.0, "float", "h", "Sessions active within this many hours get a digest (and the digest "
                           "never reaches further back than this)."),
@@ -142,9 +145,9 @@ SCHEMA = [
         "duck_db": S(0.0, "float", "dB", "Lower the voice by this much while the caller may be speaking (0: never; "
                      "negative values lower it)."),
     }),
-    ("hearing_sound", "The hearing sound: one short sound when his words have ended and are being read", {
-        "on": S(False, "bool", "", "Play it: once per turn of his, when his voice has ended and his words are being read "
-                "(before the line has them), if the line is quiet by then. Never over the line's voice or his. Off by "
+    ("hearing_sound", "The hearing sound: one short sound when the caller's words have ended and are being read", {
+        "on": S(False, "bool", "", "Play it: once per turn of the caller's, when the caller's voice has ended and the caller's words are being read "
+                "(before the line has them), if the line is quiet by then. Never over the line's voice or the caller's. Off by "
                 "default."),
         "file": S("", "path", "", "The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on "
                   "this machine. Empty: a generated soft tick. A missing or unreadable file stops the start."),
@@ -156,7 +159,7 @@ SCHEMA = [
     ("tool_sound", "The tool-call sound: one sound for each tool call the working session starts", {
         "on": S(True, "bool", "", "Play it: once for each tool call of the working session, when it starts (it does not "
                 "repeat while the call runs). Calls that start together never stack: their sounds play one after another, "
-                "at most max_queued waiting, the rest skipped. Never over the line's voice or his. On every call: the "
+                "at most max_queued waiting, the rest skipped. Never over the line's voice or the caller's. On every call: the "
                 "WebRTC leg or the page plays it."),
         "file": S("", "path", "", "The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on "
                   "this machine. Empty: a generated soft tick. A missing or unreadable file stops the start."),
@@ -175,7 +178,7 @@ SCHEMA = [
     ("thinking_sound", "The thinking sound: heard while the line works and no tool call is running, changing as it goes on", {
         "on": S(True, "bool", "", "Play it: once when the copy or the working session starts working with no tool call "
                 "running (or when no working sound has started for every_s), and again every every_s while that goes on. "
-                "Never over the line's voice or his; never together with another working sound."),
+                "Never over the line's voice or the caller's; never together with another working sound."),
         "file": S("", "path", "", "The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on "
                   "this machine. Empty: a generated soft tick. A missing or unreadable file stops the start."),
         "pitch_semitones": S(-5.0, "float", "semitones", "Played this much higher (lower when negative), as a tape "
@@ -189,7 +192,7 @@ SCHEMA = [
                    "level_db = -20.0}]. Each step has after_s and file, and may have level_db (default: this section's) "
                    "and pitch_semitones (default 0). Before the first step: file. At most 8 steps."),
     }),
-    ("hearing", "Hearing the caller: recognisers, and when his turn starts and ends", {
+    ("hearing", "Hearing the caller: recognisers, and when the caller's turn starts and ends", {
         "engine": S("moonshine", "moonshine|whisper", "", "The first recogniser. whisper needs the whisper extra "
                     "(faster-whisper), which the default install leaves out."),
         "moonshine_size": S("base", "base|tiny", "", "Moonshine model size. fetch-models fetches base only."),
@@ -197,42 +200,42 @@ SCHEMA = [
         "whisper_model": S("small.en", "str", "", "Whisper model name, with engine = whisper."),
         "whisper_threads": S(6, "int", "threads", "CPU threads for Whisper, with engine = whisper."),
         "parakeet_threads": S(3, "int", "threads", "CPU threads for the second recogniser (Parakeet)."),
-        "partial_threads": S(2, "int", "threads", "CPU threads for the Moonshine instance that shows his words live "
+        "partial_threads": S(2, "int", "threads", "CPU threads for the Moonshine instance that shows the caller's words live "
                              "on the page. With engine = moonshine it shares the first recogniser's model (and its threads), "
                              "so this has no effect there."),
-        "partial_every_s": S(0.25, "float", "s", "How often the page gets a reading of his open turn (0: never)."),
-        "vad_on": S(0.5, "float", "probability", "Voice activity that opens his turn."),
+        "partial_every_s": S(0.25, "float", "s", "How often the page gets a reading of the caller's open turn (0: never)."),
+        "vad_on": S(0.5, "float", "probability", "Voice activity that opens the caller's turn."),
         "vad_on_voice": S(0.8, "float", "probability", "The same while the line's voice is playing."),
-        "start_s": S(0.2, "float", "s", "Voice needed before his turn opens."),
+        "start_s": S(0.2, "float", "s", "Voice needed before the caller's turn opens."),
         "pause_s": S(0.5, "float", "s", "Silence before the end-of-turn model is first asked."),
         "hold_s": S(1.0, "float", "s", "Silence at which the end-of-turn model is asked again."),
         "fast_prob": S(0.95, "float", "probability", "End-of-turn probability at which a short sound ends at the first "
                        "ask."),
-        "early_end_s": S(0.2, "float", "s", "Silence at which the end-of-turn model is first asked whether his turn may end "
+        "early_end_s": S(0.2, "float", "s", "Silence at which the end-of-turn model is first asked whether the caller's turn may end "
                          "before pause_s (0: never). It is asked again every early_end_every_s until pause_s. The model runs "
                          "on this machine (Smart Turn v3.2, in the pipecat-ai package); no audio leaves it."),
         "early_end_every_s": S(0.0, "float", "s", "How often the end-of-turn model is asked again between early_end_s and "
                                "pause_s (0: asked once, at early_end_s). Each ask holds the hearing for its run (tens of ms)."),
-        "early_end_prob": S(0.97, "float", "probability", "End-of-turn probability at which his turn ends at an early ask. "
+        "early_end_prob": S(0.97, "float", "probability", "End-of-turn probability at which the caller's turn ends at an early ask. "
                             "Under it, the turn waits for the asks and the silence that end it today (pause_s, max_pause_s). "
-                            "Never asked for a sound over the line's voice that the gate has not confirmed as his."),
-        "early_end_max_voice_s": S(4.0, "float", "s", "The early end is asked only while his turn holds at most this much "
-                                   "voice in his stretch of talk (turns following each other with gaps under "
+                            "Never asked for a sound over the line's voice that the gate has not confirmed as the caller's."),
+        "early_end_max_voice_s": S(4.0, "float", "s", "The early end is asked only while the caller's turn holds at most this much "
+                                   "voice in the caller's stretch of talk (turns following each other with gaps under "
                                    "floor.long_turn_quiet_s). Inside a longer answer the model is sure at each sentence's end "
                                    "(measured on test audio, 2026-12-03)."),
-        "early_read_s": S(0.15, "float", "s", "Silence at which both recognisers start reading his turn so far, before the "
-                          "turn has ended (0: only at its end). If he goes on, that reading is dropped; if the turn ends with "
+        "early_read_s": S(0.15, "float", "s", "Silence at which both recognisers start reading the caller's turn so far, before the "
+                          "turn has ended (0: only at its end). If the caller goes on, that reading is dropped; if the turn ends with "
                           "no voice after it, it is the turn's reading. What is admitted is judged as before, at the end."),
-        "early_read_segment_s": S(6.0, "float", "s", "A long turn: an early reading of at least this much of his turn that "
-                                  "both recognisers read cleanly is kept when he goes on, and only the rest is read at the "
+        "early_read_segment_s": S(6.0, "float", "s", "A long turn: an early reading of at least this much of the caller's turn that "
+                                  "both recognisers read cleanly is kept when the caller goes on, and only the rest is read at the "
                                   "end; any doubt in a part reads the whole turn again (0: never kept)."),
         "early_read_tail_vad": S(0.3, "float", "probability", "An early reading is used at the end only if no window after it "
                                  "reached this voice activity (a soft word under the turn's voice threshold is read)."),
-        "max_pause_s": S(0.6, "float", "s", "Silence that ends his turn whatever the end-of-turn model says."),
+        "max_pause_s": S(0.6, "float", "s", "Silence that ends the caller's turn whatever the end-of-turn model says."),
         "long_max_pause_s": S(0.6, "float", "s", "The same for a turn with 4 s of voice or more."),
-        "soft_turn_s": S(20.0, "float", "s", "Past this, a long turn is split at his next pause."),
+        "soft_turn_s": S(20.0, "float", "s", "Past this, a long turn is split at the caller's next pause."),
         "split_pause_s": S(0.25, "float", "s", "The pause a long turn is split at."),
-        "max_turn_s": S(28.0, "float", "s", "A turn is cut here whatever he does (Moonshine reads at most 30 s)."),
+        "max_turn_s": S(28.0, "float", "s", "A turn is cut here whatever the caller does (Moonshine reads at most 30 s)."),
         "min_logprob": S(-0.6, "float", "log-probability", "Mean token log-probability under which a reading of three "
                          "words or more is unsure."),
         "min_logprob_short": S(-1.2, "float", "log-probability", "The same for a reading of one or two words."),
@@ -262,21 +265,21 @@ SCHEMA = [
                       "is the line's own."),
         "resid_db": S(10.0, "float", "dB", "A window the echo canceller removed more than this of is the line's own "
                       "(0: off)."),
-        "continuation_s": S(3.0, "float", "s", "His voice coming back within this of his last voice, while the line's reply "
+        "continuation_s": S(3.0, "float", "s", "The caller's voice coming back within this of the caller's last voice, while the line's reply "
                             "is in its onset (onset_s), is judged against the echo as measured in the steady part, not with "
-                            "onset_excess_db: the second half of his sentence after a pause is his, not a burst of the line's "
+                            "onset_excess_db: the second half of the caller's sentence after a pause is the caller's, not a burst of the line's "
                             "own onset. The canceller and waveform tests still apply (0: off)."),
         "near_slow_wins": S(20, "int", "windows", "Windows of near-end signal alone before the voice pauses."),
     }),
     ("floor", "Turn-taking: when the line may start speaking", {
-        "quiet_after_him_s": S(0.3, "float", "s", "Nothing of the line's starts this soon after his last voice."),
-        "long_turn_s": S(4.0, "float", "s", "A turn of his this long may be a pause to think ..."),
-        "long_turn_quiet_s": S(1.8, "float", "s", "... so after it the line waits this long after his last voice. (1.8 s "
+        "quiet_after_him_s": S(0.3, "float", "s", "Nothing of the line's starts this soon after the caller's last voice."),
+        "long_turn_s": S(4.0, "float", "s", "A turn of the caller's this long may be a pause to think ..."),
+        "long_turn_quiet_s": S(1.8, "float", "s", "... so after it the line waits this long after the caller's last voice. (1.8 s "
                                "since 2026-12-05: the reply is now made during this wait and starts when it is up; before, it "
                                "started about 0.3 s after 1.5 s.)"),
-        "near_resume_s": S(0.5, "float", "s", "A voice paused for a sound resumes this long after it if no turn of his "
+        "near_resume_s": S(0.5, "float", "s", "A voice paused for a sound resumes this long after it if no turn of the caller's "
                            "opened."),
-        "continue_s": S(2.0, "float", "s", "His voice starting this soon after his words went to the copy goes in as "
+        "continue_s": S(2.0, "float", "s", "The caller's voice starting this soon after the caller's words went to the copy goes in as "
                         "their continuation."),
     }),
     ("rtc", "The WebRTC leg: the call's audio between the browser and the line", {

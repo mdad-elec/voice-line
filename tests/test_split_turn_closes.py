@@ -1,6 +1,6 @@
 """A long passage is split at a short pause once the recording passes its soft length; the split part goes to the core as
-`more` so the parts stay one group. When he stops right there, no later part comes: his turn must still end, within the
-silence wait plus the recognisers' time, and not wait for his next word. When he goes on, the part stays `more`."""
+`more` so the parts stay one group. When the caller stops right there, no later part comes: the caller's turn must still end, within the
+silence wait plus the recognisers' time, and not wait for the caller's next word. When the caller goes on, the part stays `more`."""
 import asyncio
 import pathlib
 import sys
@@ -48,10 +48,10 @@ async def read_split(pattern_after):
 
 
 class Split_turn(unittest.IsolatedAsyncioTestCase):
-    async def test_he_stops_at_the_split_and_his_turn_ends(self):
+    async def test_caller_stops_at_the_split_and_callers_turn_ends(self):
         self.assertEqual(await read_split([(False, 3.0)]), [False])
 
-    async def test_he_goes_on_after_the_split_and_the_part_stays_more(self):
+    async def test_caller_goes_on_after_the_split_and_the_part_stays_more(self):
         self.assertEqual(await read_split([(True, 2.0)]), [True])
 
 

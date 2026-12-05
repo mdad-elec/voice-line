@@ -1,7 +1,7 @@
-"""Round 9 item 2 (mechanics, no behaviour change he can hear except less silence): the copy's sentences that are waiting
+"""Round 9 item 2 (mechanics, no behaviour change the caller can hear except less silence): the copy's sentences that are waiting
 together go to the mouth as ONE turn, so the first sentence is synthesised alone and played at once while
 the rest is synthesised behind it on the same voice stream (no wait for each sentence to finish before the next is made).
-What is said, and what a barge-in tells the copy he did not hear, are unchanged.
+What is said, and what a barge-in tells the copy the caller did not hear, are unchanged.
 Run: python3 -m unittest discover -s tests -p 'test_reply_stream.py'"""
 import pathlib
 import sys

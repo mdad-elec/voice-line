@@ -1,7 +1,7 @@
 // The real-path proof (2026-11-29): one Chromium call through the line's OWN installed leg and line (already
-// running on their ports), forced through the relay (relay=1: the page offers relay candidates only), his side a short
+// running on their ports), forced through the relay (relay=1: the page offers relay candidates only), the caller's side a short
 // scripted conversation from the synthetic fixture voices. Passes when the call path is connected over a relay pair,
-// his words reached the line (I heard) and my voice reached the page (its sound started), for at least one full turn.
+// the caller's words reached the line (I heard) and my voice reached the page (its sound started), for at least one full turn.
 // Never prints the key. Chromium only.
 //   PROOF_LINE_PORT=<the line's port> PROOF_LEG_PORT=<the leg's port> PROOF_KEY_FILE=<key file> PROOF_STATE=<the line's state dir> \
 //     node tools/page/real_path_proof.mjs
@@ -30,8 +30,8 @@ if (!LINE || !LEG || !STATE || !process.env.PROOF_KEY_FILE) {
 const run = path.join(root, 'runtime/real-path-proof');
 fs.rmSync(run, { recursive: true, force: true });
 fs.mkdirSync(run, { recursive: true });
-// his side: (clip, silence before it); the first after the pick-up has had time to speak. These reach a real copy of the
-// working session: every sentence must be unmistakably a test, never an order, an approval or a ruling.
+// the caller's side: (clip, silence before it); the first after the pick-up has had time to speak. These reach a real copy of the
+// working session: every sentence must be unmistakably a test, never an order, an approval or a decision.
 const SCRIPT = JSON.parse(process.env.PROOF_SCRIPT || '[["chat_hello", 20.0], ["chat_how", 16.0]]');
 execFileSync(python, [path.join(root, 'tools/page/make_wav.py'), run, JSON.stringify(SCRIPT)], { cwd: root });
 const plan = JSON.parse(fs.readFileSync(path.join(run, 'plan.json'), 'utf8'));
