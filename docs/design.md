@@ -5,13 +5,13 @@ This document describes how the line works at the commit it is in, and the rules
 
 ## 1. One mind in two seats
 
-The person calling is talking to the same agent he works with at the computer. On each call the line makes a copy (a
-fork) of the working session. The copy has the session's whole history and answers him; the working session carries on
+The person calling is talking to the same agent the caller works with at the computer. On each call the line makes a copy (a
+fork) of the working session. The copy has the session's whole history and answers the caller; the working session carries on
 with the work. Everything the line writes to the copy and into the call record is in the first person ("I heard",
 "I said"), and the copy is told never to name another party (no "session", "copy", "agent"), so on the phone there is
 one "I".
 
-His words never go into the working session. What crosses from the call to the working session is a marker with no
+The caller's words never go into the working session. What crosses from the call to the working session is a marker with no
 content of its own, which names lines of the call record. What crosses the other way is the working session's own
 record, read by the line and passed to the copy as updates.
 
@@ -33,7 +33,7 @@ a speech model that does not load at start.
 | core | `voice_line/core.py` | `Core.step(input, at) -> [effects]`. Pure: no I/O, no clock, no model. The floor, the thread, the fixed sentences. |
 | line | `voice_line/line.py` | Feeds the core, carries out its effects, runs the copy, writes the call record, posts markers, passes updates. |
 | audio shell | `voice_line/audio.py` with `ears.py`, `moonshine.py`, `voice.py`, `echo.py`, `gate.py`, `speech.py`, `frames.py` | Microphone frames to sound inputs (`HisVoiceOn`, `HisTurnEnd`, `NearVoice`, ...); `Say` effects to a voice stream. No conversation state. |
-| hearing boundary | `voice_line/hearing.py` | Decides whether a sound is his speech (acoustic attribution) before its words are used. |
+| hearing boundary | `voice_line/hearing.py` | Decides whether a sound is the caller's speech (acoustic attribution) before its words are used. |
 | WebRTC leg | `voice_line/rtc.py` | A WebRTC peer for the phone and a client of the line's page socket. |
 | copy | `voice_line/providers/claude.py` (Claude Code), `voice_line/providers/codex.py` (Codex) | One copy per call. |
 | door | `voice_line/door.py` (Claude Code), `voice_line/providers/codex.py` (Codex) | `present()`, `post(text)`, `record()`. |
@@ -86,7 +86,7 @@ claude -p --resume <session> --fork-session --model <copy.model>
 
 `--fork-session` makes a new session id, so nothing is written into the working session's record.
 `--system-prompt-snapshot off` is needed: with the default, a resumed fork sends its parent's recorded system prompt and
-the appended phone instructions never reach the model. His words go in as user turns; text comes out as it streams; an
+the appended phone instructions never reach the model. The caller's words go in as user turns; text comes out as it streams; an
 interrupt is the stream-json control message. The process runs with the home directory as its working directory.
 
 ### Codex
@@ -101,37 +101,37 @@ before any of its reply was said is run once more with the same words; a second 
 
 - `voice_line/prompts/phone.md` (or `copy.prompt_file`), appended to the system prompt (Claude Code) or given as developer instructions (Codex, with a note
   that its one tool is a read-only shell).
-- With each of his messages, a phone rule (`PHONE_RULE` in `voice_line/line.py`): one short sentence, two at most, never more
-  than three; first sentence before any look-up; speak as "I"; end with one flag tag when he asks for an act, gives a
-  ruling, or a design talk has settled.
-- His words carry one fixed first line, then the words as heard and nothing else:
+- With each of the caller's messages, a phone rule (`PHONE_RULE` in `voice_line/line.py`): one short sentence, two at most, never more
+  than three; first sentence before any look-up; speak as "I"; end with one flag tag when the caller asks for an act, gives a
+  decision, or a design talk has settled.
+- The caller's words carry one fixed first line, then the words as heard and nothing else:
   `[voice line · as heard · HH:MM:SSZ · record line <n>]` (`typed` for words typed on the page), with `· continued`
-  when he started speaking again within 2.0 s of his last words being passed (`CONTINUE_S`), and `· unsure` plus a
+  when the caller started speaking again within 2.0 s of the caller's last words being passed (`CONTINUE_S`), and `· unsure` plus a
   `(second reading: ...)` line when the two recognisers disagree.
 
 ### Pick-up
 
-The copy's first turn is a note built by the line (`pickup_note`): the call has started; when he was last at the
-computer (his last typed message and where the reply he saw ended, from the session's record); the lines of his last
-call record that say what he heard and what not; a list of older call records; and a rule to greet him in one or two
+The copy's first turn is a note built by the line (`pickup_note`): the call has started; when the caller was last at the
+computer (the caller's last typed message and where the reply the caller saw ended, from the session's record); the lines of the caller's last
+call record that say what the caller heard and what not; a list of older call records; and a rule to greet the caller in one or two
 sentences, most important first.
 
 Claude Code queues notices about the parent's background tasks into a fork's first turn ("failed", "stopped", "didn't
 finish before the previous session ended"). They describe the copy's own new process, which has none of them. The line
 cannot remove them, so the pick-up note states that such notices are about the copy's own process.
 
-The pick-up turn is not interrupted when his first words arrive during it. It is the copy's first read of the whole
-session, and an interrupted read is thrown away and paid again. Nothing it still says after his words arrive is
-spoken; it is written as not said and told to the copy once, with his words, which go next.
+The pick-up turn is not interrupted when the caller's first words arrive during it. It is the copy's first read of the whole
+session, and an interrupted read is thrown away and paid again. Nothing it still says after the caller's words arrive is
+spoken; it is written as not said and told to the copy once, with the caller's words, which go next.
 
 ### Updates from the working session
 
 The follower turns each new line of the working session's record into a fact: text it wrote, a tool step, a tool
 result, a message it took in, a turn end. The line passes them to the copy as one update, headed "at the computer,
-since the last update, I wrote and did the following", with a rule to speak only if he would want to hear it now and
+since the last update, I wrote and did the following", with a rule to speak only if the caller would want to hear it now and
 otherwise reply `[silent]`. An update is delivered:
 
-- only between the copy's turns, never while he or the voice is speaking, and never ahead of his waiting words;
+- only between the copy's turns, never while the caller or the voice is speaking, and never ahead of the caller's waiting words;
 - after the entries have settled for 1.0 s (`UPDATE_SETTLE_S`), so close entries go together;
 - with an input or result longer than 600 characters (`INLINE_CHARS`) given by its line in the record, which the copy
   can read itself;
@@ -140,19 +140,19 @@ otherwise reply `[silent]`. An update is delivered:
 
 The first look at the record starts at its end: the history before the call is the copy's memory, not news.
 
-### What he did not hear
+### What the caller did not hear
 
-When his voice cuts a reply, the copy's turn is interrupted and its next turn (his words or an update) carries a note:
-what of the reply he heard and what he did not. Sentences that never sounded are told the same way. Each note is given
+When the caller's voice cuts a reply, the copy's turn is interrupted and its next turn (the caller's words or an update) carries a note:
+what of the reply the caller heard and what the caller did not. Sentences that never sounded are told the same way. Each note is given
 once, with the next turn, and never carried past it. "What he heard" is matched on this call only, because the copy's
 turn numbers start from 1 again at every call.
 
-If his new words arrive before any answer to his previous words has sounded, the copy's turn is stopped and the next
+If the caller's new words arrive before any answer to the caller's previous words has sounded, the copy's turn is stopped and the next
 message carries both: the copy answers once.
 
 ### The flag
 
-The copy passes work on with one tag at the end of its reply: `[flag: do]` (an act now), `[flag: decided]` (a ruling),
+The copy passes work on with one tag at the end of its reply: `[flag: do]` (an act now), `[flag: decided]` (a decision),
 or `[flag: direction]` / `[flag: direction from <n>]` (a settled design talk, from call-record line <n>). No text in square
 brackets is ever spoken: a bracket silences the voice until its closing bracket, nested brackets included, and an
 unclosed one silences the rest of the reply. A tag is raised when the reply ends, is cut, or the call ends, so an order
@@ -175,62 +175,62 @@ A raised flag posts a marker:
 | `[my phone call <call> · <kind> · read <path> lines A-B]` | a flag was raised | "not delivered" is written in the call record |
 | `[my phone call <call> · ended · record <path> · last line <n>]` | the call ended | kept and posted again at every poll until it goes |
 
-The ended marker always goes, so the working session reads the rest of the call there: a ruling the copy did not flag
+The ended marker always goes, so the working session reads the rest of the call there: a decision the copy did not flag
 arrives late, never not at all. After a restart, every call record with no end line gets its end line and its ended
 marker.
 
 ## 6. The floor and turn-taking
 
-The floor has four states: `open`, `his`, `mine`, `both`. His voice starting or stopping and the line's voice starting
+The floor has four states: `open`, `his`, `mine`, `both`. The caller's voice starting or stopping and the line's voice starting
 or stopping move it (`FLOOR` in `voice_line/core.py`). One sentence is in the mouth at a time; the sentences of one reply go to
 the mouth as one voice stream, so there is no new synthesis gap between them.
 
 All timings below are defaults; the ones a deployer may need are settings (`[hearing]`, `[gate]`, `[floor]` in
 `voice-line.example.toml`), the rest are constants in the code. Windows are 32 ms (Silero's window at 16 kHz).
 
-**His turn starts** when voice activity passes 0.5 (0.8 while the line's voice is playing) for 0.2 s.
+**The caller's turn starts** when voice activity passes 0.5 (0.8 while the line's voice is playing) for 0.2 s.
 
-**His turn ends** (`voice_line/ears.py`):
+**The caller's turn ends** (`voice_line/ears.py`):
 
 - at `hearing.early_end_s` of silence (0.2 s), Smart Turn is asked once (`early_end_every_s` repeats it until 0.5 s); a
-  turn it gives `early_end_prob` (0.97) or more ends there (the early end), while his stretch of talk holds at most
-  `early_end_max_voice_s` (4 s) of voice. His stretch: turns that follow each other with gaps under 1.5 s
+  turn it gives `early_end_prob` (0.97) or more ends there (the early end), while the caller's stretch of talk holds at most
+  `early_end_max_voice_s` (4 s) of voice. The caller's stretch: turns that follow each other with gaps under 1.5 s
   (`floor.long_turn_quiet_s`), the same stretch the floor's long quiet uses. Under that, nothing changes. A sound over
-  the line's voice that the gate has not confirmed as his is never asked early. Smart Turn runs on this machine's CPU (v3.2, int8, in the
+  the line's voice that the gate has not confirmed as the caller's is never asked early. Smart Turn runs on this machine's CPU (v3.2, int8, in the
   pipecat-ai package); no audio leaves the machine;
 - at 0.5 s of silence, Smart Turn is asked; a short sound (under 1.5 s of voice) ends there if Smart Turn gives it 0.95
   or more ("Stop.", "Go on.");
 - otherwise 0.6 s of silence ends any turn, short or long. (A second ask at 1.0 s is still in the code but falls after
   the 0.6 s end, so it does not fire.)
-- past 20 s, the recording is split at his next 0.25 s pause and the part is marked `more`; the core keeps the parts
-  as one group. If his voice does not come back after the part, the part closes his turn. 28 s is the hard cap.
+- past 20 s, the recording is split at the caller's next 0.25 s pause and the part is marked `more`; the core keeps the parts
+  as one group. If the caller's voice does not come back after the part, the part closes the caller's turn. 28 s is the hard cap.
 
 **The line does not start speaking**
 
-- while he speaks, or within 0.3 s of his last voice (`QUIET_AFTER_HIM_S`);
-- within 1.5 s of his last voice after he has talked for 4 s or more (`LONG_TURN_S`, `LONG_TURN_QUIET_S`): he may
-  only be pausing to think. The 4 s are his stretch of talk (his voice starting again within 1.5 s of his last voice
+- while the caller speaks, or within 0.3 s of the caller's last voice (`QUIET_AFTER_HIM_S`);
+- within 1.5 s of the caller's last voice after the caller has talked for 4 s or more (`LONG_TURN_S`, `LONG_TURN_QUIET_S`): the caller may
+  only be pausing to think. The 4 s are the caller's stretch of talk (the caller's voice starting again within 1.5 s of the caller's last voice
   continues it), not the last piece of it: a long answer is cut into pieces at each 0.6 s pause;
 - within 0.3 s of near-end voice (`NEAR_QUIET_S`), or while the newest processed microphone window is older than 0.15 s.
 
-**His voice over the line's voice.**
+**The caller's voice over the line's voice.**
 
-- Near-end voice (the microphone after the echo canceller) that the sound gate agrees is his, for 6 windows (192 ms),
+- Near-end voice (the microphone after the echo canceller) that the sound gate agrees is the caller's, for 6 windows (192 ms),
   pauses the voice in place. The near-end signal alone pauses it after 20 windows (640 ms, `gate.near_slow_wins`).
-- A pause is provisional. His voice ending or his words arriving turn it into a cut. The hearing saying the sound was
-  not his, or no turn of his opening within 0.5 s (`NEAR_RESUME_S`), resumes the same sentence from where it stopped.
-- His admitted words over the line's voice cut it, except a bare reaction ("yes", "okay", "go ahead" and a few more,
+- A pause is provisional. The caller's voice ending or the caller's words arriving turn it into a cut. The hearing saying the sound was
+  not the caller's, or no turn of the caller's opening within 0.5 s (`NEAR_RESUME_S`), resumes the same sentence from where it stopped.
+- The caller's admitted words over the line's voice cut it, except a bare reaction ("yes", "okay", "go ahead" and a few more,
   `is_confirmation`), which lets the voice carry on when it was still playing.
-- The gate's confirmation alone never stops the voice. By default the voice is not lowered under a possible sound of his
+- The gate's confirmation alone never stops the voice. By default the voice is not lowered under a possible sound of the caller's
   (`speech.duck_db = 0`).
-- A cut whose sound proves not to be his is undone: the cut sentence is said again, with no "I didn't catch that".
+- A cut whose sound proves not to be the caller's is undone: the cut sentence is said again, with no "I didn't catch that".
 
-**Telling his voice from the line's own echo.**
+**Telling the caller's voice from the line's own echo.**
 
-- A window the echo canceller removed more than 10 dB of is never his (`gate.resid_db`).
+- A window the echo canceller removed more than 10 dB of is never the caller's (`gate.resid_db`).
 - Microphone sound coherent with the line's own waveform (0.65 or more over the last 128 ms) is the line's own.
 - A reading made over the line's voice that is a run of the line's own words of the last 12 s is noise, not a sentence
-  of his.
+  of the caller's.
 - A sound over the line's voice whose readings are empty or the line's own words gets no "I didn't catch that".
 
 ## 7. Hearing
@@ -238,18 +238,18 @@ All timings below are defaults; the ones a deployer may need are settings (`[hea
 Two recognisers read each turn in parallel: Moonshine base and Parakeet TDT 0.6B v2.
 
 **The early reading** (`voice_line/early_read.py`). They do not wait for the turn's end: at `hearing.early_read_s` of
-silence (0.15 s) they start on his turn so far, one reading at a time. If he goes on, that reading is dropped; if the
-turn ends with no voice after it (nothing in the tail reached `early_read_tail_vad`), it is the turn's reading, so his
+silence (0.15 s) they start on the caller's turn so far, one reading at a time. If the caller goes on, that reading is dropped; if the
+turn ends with no voice after it (nothing in the tail reached `early_read_tail_vad`), it is the turn's reading, so the caller's
 words are ready at the end or soon after. In a long turn, a reading of at least `early_read_segment_s` that both
-recognisers read cleanly is kept as a closed part when he goes on, and only the rest is read later; the parts' words are
+recognisers read cleanly is kept as a closed part when the caller goes on, and only the rest is read later; the parts' words are
 joined in order. Any doubt (a part unsure, an error, one recogniser with words and the other without) reads the whole
 turn again, as before. The turn's end, the acoustic evidence, the echo guards and the boundary below are unchanged and
 judged at the same moment; the copy (the talker) is never started before the turn has ended. Moonshine also gives the live
-partial reading shown on the page (every 0.25 s, in its own instance). The hearing boundary admits a turn as his only
+partial reading shown on the page (every 0.25 s, in its own instance). The hearing boundary admits a turn as the caller's only
 with acoustic evidence; then the two readings are compared. Case, punctuation and fillers are ignored. Readings under 8
 words must match exactly; longer ones may differ in at most 1 word in 20. When they differ and the reading is marked
-uncertain, his words go to the copy labelled `unsure` with the second reading. Nothing of his own words is said back to
-him.
+uncertain, the caller's words go to the copy labelled `unsure` with the second reading. Nothing of the caller's own words is said back to
+the caller.
 
 ## 8. The voice thread and the call record
 
@@ -258,17 +258,17 @@ start. Lines are only added. Kinds:
 
 | Kind | Meaning |
 |---|---|
-| `he` | an utterance of his: text, second reading when they disagree, `uncertain`, `typed`, `more` |
-| `noise` | a sound not attributed to him (echo, no caller) |
-| `end` | the one ending of an utterance: `typed` (the copy took it in) or `said_back` (his sound, no words made out) |
-| `post` | his words as passed to the copy, exactly |
+| `he` | an utterance of the caller's: text, second reading when they disagree, `uncertain`, `typed`, `more` |
+| `noise` | a sound not attributed to the caller (echo, no caller) |
+| `end` | the one ending of an utterance: `typed` (the copy took it in) or `said_back` (the caller's sound, no words made out) |
+| `post` | the caller's words as passed to the copy, exactly |
 | `got` | what became of a post: `received`, `read`, `failed` |
 | `hold` | utterances kept while the working session is away or no copy is running |
 | `me` | a sentence of the line that finished playing |
 | `cut`, `unsaid` | the sentence in the air when the voice stopped; sentences that never started |
 | `event` | call start and end, presence, a notice owed at the next call, pauses and resumes |
 
-Lines that carry his words, posts and their outcome, endings, holds, presence changes and owed notices are synced to
+Lines that carry the caller's words, posts and their outcome, endings, holds, presence changes and owed notices are synced to
 disk (`fsync`) as they are written. A torn
 last line (a power cut mid-write) is cut off and kept in a file beside the thread; a damaged line followed by whole lines
 stops the start.
@@ -294,9 +294,9 @@ is written only by the line. The working session's record is written only by its
 ## 9. Rules the tests hold
 
 - **Every utterance gets exactly one ending**, written once: `typed` when the copy took it in, `said_back` when it was
-  his sound with no words made out. Words held while the working session is away stay pending until they are taken in.
+  the caller's sound with no words made out. Words held while the working session is away stay pending until they are taken in.
   Sound the gate attributes to the line's own voice or to no caller is `noise`, not an utterance.
-- **What goes to the copy** is one fixed first line, then his words as heard, then the phone rule.
+- **What goes to the copy** is one fixed first line, then the caller's words as heard, then the phone rule.
 - **The line speaks only** the copy's sentences and the four fixed sentences in `core.LINES`, each with its one
   trigger. A test checks that no sentence of the removed status mode remains anywhere in the tree.
 - **The call's words are their own thread.** Hanging up ends the voice only; the working session goes on.
@@ -304,32 +304,32 @@ is written only by the line. The working session's record is written only by its
 
 `tools/mutate.py` breaks each rule in a copy of the code and checks that its tests fail.
 
-## 10. Holding his words while away
+## 10. Holding the caller's words while away
 
 At every poll the line tells the core two levels: whether the working session is there (the door) and whether a copy is
-running (the line). When either is false and he speaks:
+running (the line). When either is false and the caller speaks:
 
-- his words are held in the thread (durable across a restart of the line);
-- he hears "I'm not at my desk. I've kept that and it goes in the moment I'm back." once per absence, and "Kept." for
+- the caller's words are held in the thread (durable across a restart of the line);
+- the caller hears "I'm not at my desk. I've kept that and it goes in the moment I'm back." once per absence, and "Kept." for
   later words in the same absence, including on a later call;
 - nothing is re-sent while the absence lasts.
 
 When the working session is there and a copy is running again, the held words go to the copy, in order, as one message
-stamped with the current call. Once the copy has taken them in he hears "I'm back. What you said while I was away has
+stamped with the current call. Once the copy has taken them in the caller hears "I'm back. What you said while I was away has
 gone in.", at once if a call is open, otherwise at the start of the next call.
 
-A copy that is down is not the working session away, but he is told the same way. No copy is restarted within a call:
+A copy that is down is not the working session away, but the caller is told the same way. No copy is restarted within a call:
 words kept while the copy is down go in with the next call's copy.
 
 ## 11. Failure paths
 
 | What happens | What the line does |
 |---|---|
-| The copy cannot start | A fault line in the call record; no copy for this call; his words are held. |
-| Passing his words fails (the copy is not running) | The post is marked failed, the copy counts as down, his words are held. |
-| The copy's process dies during a turn, with nothing of the reply said | His words of that turn, and words waiting for a turn, are held (`Lost`) and go to the next copy. Codex runs the turn once more first. |
-| The copy's process dies after part of a reply was said | The rest is not replayed; his words are not held again. |
-| His new words arrive while an update or pick-up turn is running | An update turn is interrupted; the pick-up turn is allowed to end. Their remaining text is written as not said. His words go next. |
+| The copy cannot start | A fault line in the call record; no copy for this call; the caller's words are held. |
+| Passing the caller's words fails (the copy is not running) | The post is marked failed, the copy counts as down, the caller's words are held. |
+| The copy's process dies during a turn, with nothing of the reply said | The caller's words of that turn, and words waiting for a turn, are held (`Lost`) and go to the next copy. Codex runs the turn once more first. |
+| The copy's process dies after part of a reply was said | The rest is not replayed; the caller's words are not held again. |
+| The caller's new words arrive while an update or pick-up turn is running | An update turn is interrupted; the pick-up turn is allowed to end. Their remaining text is written as not said. The caller's words go next. |
 | A sentence fails to play | Written as a `piece_failed` event; the next sentence goes on. |
 | The call ends with text still coming | Remaining sentences are written as not said; a flag already seen still posts its marker. |
 | The door refuses a marker | Written in the call record; the ended marker is retried at every poll until it goes. |
@@ -350,7 +350,7 @@ page is ready it shows the steps and neither the orb nor the conversation.
 **My text ahead of my voice.** The view (`Core.screen`) carries my sentences from the moment the copy writes them: the
 ones still in the mouth (`ahead`, `playing`) after the thread's entries, each with the id `p<piece>` it keeps when it
 becomes `said` (a `me` entry), `cut` (a `cut` entry, or the rest of a reply cut with it: kept in memory for the view only,
-`Core.gone`) or `unsaid` (an `unsaid` entry). A cut that proved not his (`false_cut_resumed`) is not shown. The page draws
+`Core.gone`) or `unsaid` (an `unsaid` entry). A cut that proved not the caller's (`false_cut_resumed`) is not shown. The page draws
 an ahead sentence gray, word by word, and lights the words up to the share of its sound that has gone out: the WebRTC leg
 reports per sentence the seconds played and made (`reading`, about every 0.1 s, over the data channel); the page socket
 call reads its own audio clock. The voice model has no word timing, so the sweep is proportional to the sound, not
@@ -362,8 +362,8 @@ for each tool call, a page line (`page_state.tool_lines`): the kind and the comm
 line keeps the last six and sends them when they change.
 
 **The working sounds** (`working_sound`): three states, each with its own sounds (`Plan`, from `[hearing_sound]`,
-`[tool_sound]`, `[thinking_sound]`). Hearing: his voice has ended and his words are being read (the reader busy or a
-reading waiting, his turn closed): one sound per reading. Tool: each step of the working session (`Line.tool_starts`,
+`[tool_sound]`, `[thinking_sound]`). Hearing: the caller's voice has ended and the caller's words are being read (the reader busy or a
+reading waiting, the caller's turn closed): one sound per reading. Tool: each step of the working session (`Line.tool_starts`,
 counted in `_watch`) is one sound, at its start; optionally an end sound when the tool calls running
 (`Line.tools_running`: started by a step, ended by its result, all ended by a turn end, given up 15 minutes after the
 record's last line) have all finished after `end_after_s`. Thinking: the copy or the working session working with no tool
@@ -373,10 +373,10 @@ break) began. One `Conductor` per call decides, purely, from (now, quiet, hearin
 one sound at a time, never stacked or cut by another (a due sound waits for the one playing, and `GAP_S`); tool sounds
 of calls that start together wait in a queue of at most `max_queued` (further ones are skipped), and a hearing, tool or
 end sound not played within `STALE_S` (2 s) is dropped; when several are due: hearing, tool, tool end, thinking; no tool
-or thinking sound while his words are being read; a play is one-shot and goes to its end. A play starts only when the
-floor is quiet (`allowed`: the floor open, nothing of the line's voice sounding or waiting, his turn not open, and no
-voice of his in the last `floor.quiet_after_him_s`); a play sounding when that ends is stopped (15 ms fade). The line
-checks at every input, at every voiced window of his and every poll, and sends `{"type": "working_sound", "do": "play" |
+or thinking sound while the caller's words are being read; a play is one-shot and goes to its end. A play starts only when the
+floor is quiet (`allowed`: the floor open, nothing of the line's voice sounding or waiting, the caller's turn not open, and no
+voice of the caller's in the last `floor.quiet_after_him_s`); a play sounding when that ends is stopped (15 ms fade). The line
+checks at every input, at every voiced window of the caller's and every poll, and sends `{"type": "working_sound", "do": "play" |
 "stop", "slot": <name>, "pid"}`. On a WebRTC call the leg plays it in frames with no voice; on a socket call the line
 sends the page each sound once (`PID0` + its index) and the page plays it into the voice's output. Neither is placed in
 the echo reference: every sound must be one the voice detector does not take for speech, checked at the line's start.
@@ -390,4 +390,4 @@ would have been); a cut drops them.
 
 Some code only measures, to decide later changes: how each sentence played on the page's clock (seconds of sound, time
 to make it, gaps inside it), and how much sooner an answer could start from the first recogniser alone and how often its
-words would have differed (`voice_line/first_reading.py`). These go to the log without his words and change nothing.
+words would have differed (`voice_line/first_reading.py`). These go to the log without the caller's words and change nothing.

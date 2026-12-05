@@ -1,6 +1,6 @@
-"""The early reading and the early end of turn (2026-12-03): only the time his words are ready changes.
+"""The early reading and the early end of turn (2026-12-03): only the time the caller's words are ready changes.
 
-  early reading: at his first short pause both recognisers read his turn so far; he goes on: that reading is dropped (or,
+  early reading: at the caller's first short pause both recognisers read the caller's turn so far; the caller goes on: that reading is dropped (or,
                  a long turn, kept as a closed part); the turn ends with no voice after it: it is the turn's reading.
   early end:     the end-of-turn model, asked from early_end_s, ends a turn it is sure of; unsure, the 0.6 s rule ends it;
                  a sound over my voice is never ended early and my own voice never opens a turn.
@@ -98,7 +98,7 @@ class Early_reading(unittest.IsolatedAsyncioTestCase):
         self.assertLess(reads[0], len(audio_bytes))
         self.assertEqual(readings[0].text, "the small boat waited")
 
-    async def test_he_goes_on_the_early_reading_is_dropped_and_the_whole_turn_is_read(self):
+    async def test_caller_goes_on_the_early_reading_is_dropped_and_the_whole_turn_is_read(self):
         # 1.5 s, a 0.35 s breath (read at 0.2 s), 1.5 s more, then the end: the reading of the first half is not the turn's
         line = Line()
         await line.speak([(True, 1.5), (False, 0.35), (True, 1.5), (False, 1.0)])
@@ -127,7 +127,7 @@ class Early_reading(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([n for _, n in line.rec.calls], [len(audio_bytes)] * 2)
 
     async def test_a_long_turn_keeps_its_clean_parts_and_reads_only_the_rest(self):
-        # 7 s, a 0.3 s pause (read: 7 s, clean, kept when he goes on), 3 s more, then the end
+        # 7 s, a 0.3 s pause (read: 7 s, clean, kept when the caller goes on), 3 s more, then the end
         line = Line(early_end_s=0)
         await line.speak([(True, 7.0), (False, 0.3), (True, 3.0), (False, 1.0)])
         readings, how, audio_bytes = await line.ended_turn()
@@ -156,7 +156,7 @@ class Early_reading(unittest.IsolatedAsyncioTestCase):
         s, e, _ = er.step(det)
         er.started(det, s, e, 0.3, Running())
         self.assertIsNone(er.step(det), "the same pause is not read twice")
-        det.speech_wins, det.silence = 20, 0.3                 # he went on and paused again while it still runs
+        det.speech_wins, det.silence = 20, 0.3                 # the caller went on and paused again while it still runs
         self.assertIsNone(er.step(det), "a second reading waits for the first")
 
 
@@ -182,8 +182,8 @@ class Early_end(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(turn.asked, 1)
         self.assertGreaterEqual((window - int(round(5.0 / WIN))) * WIN, A.E.PAUSE_SECS - 1e-6)
 
-    async def test_the_voice_limit_counts_his_stretch_of_talk(self):
-        # 3 s ended by the silence wait (the model unsure), he goes on 0.3 s later with 1.5 s, then the model is sure:
+    async def test_the_voice_limit_counts_callers_stretch_of_talk(self):
+        # 3 s ended by the silence wait (the model unsure), the caller goes on 0.3 s later with 1.5 s, then the model is sure:
         # 4.5 s of talk in the stretch, so no early end; after a 2 s gap, a new stretch, the early end is back
         turn = ScriptedTurn(complete=False, prob=0.3)
         line = Line(turn=turn, early_end_s=0.2)
@@ -209,7 +209,7 @@ class Early_end(unittest.IsolatedAsyncioTestCase):
         await line.speak([(True, 1.0), (False, 0.45), (True, 2.0), (False, 1.0)])
         self.assertEqual(len(line.audio.ends), 1, line.audio.ends)
 
-    async def test_he_starts_again_while_the_model_thinks(self):
+    async def test_caller_starts_again_while_the_model_thinks(self):
         det = A.E.TurnDetector(vad=ScriptedVad())
         det.vad.conf = 0.9
         for i in range(40):
@@ -222,7 +222,7 @@ class Early_end(unittest.IsolatedAsyncioTestCase):
             i += 1
         self.assertEqual(evs[0][2], "early")
         det.vad.conf = 0.9
-        det.feed(b"\0\0" * A.E.WIN, i * WIN)              # his voice again before the answer
+        det.feed(b"\0\0" * A.E.WIN, i * WIN)              # the caller's voice again before the answer
         self.assertIsNone(det.pause_verdict(True, 0.99))
 
     async def test_my_own_voice_never_opens_a_turn_and_the_model_is_never_asked(self):
@@ -277,8 +277,8 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class His_talk_is_never_lost_or_cut_into(unittest.TestCase):
-    """(2026-12-04) two regressions the 3 Dec bench showed once his words were read sooner."""
+class Callers_talk_is_never_lost_or_cut_into(unittest.TestCase):
+    """(2026-12-04) two regressions the 3 Dec bench showed once the caller's words were read sooner."""
 
     def gate_audio(self, state, his_quiet=0, by_gate=None, det_open=False):
         a = object.__new__(A.Audio)
@@ -288,7 +288,7 @@ class His_talk_is_never_lost_or_cut_into(unittest.TestCase):
         a.by_gate = by_gate
         return a
 
-    def test_a_voice_the_gate_called_his_before_my_sentence_still_opens_his_turn(self):
+    def test_a_voice_the_gate_called_callers_before_my_sentence_still_opens_callers_turn(self):
         # the gate said start (nothing of mine sounding); my sentence then went into the mouth before the detector opened
         self.assertFalse(self.gate_audio("his")._detector_waits_for_gate(audible=True))
 
@@ -299,7 +299,7 @@ class His_talk_is_never_lost_or_cut_into(unittest.TestCase):
                         "the gate no longer hears him: my own voice must not open a turn")
         self.assertFalse(self.gate_audio("idle")._detector_waits_for_gate(audible=False))
 
-    def test_the_long_quiet_follows_his_stretch_of_talk_not_its_last_piece(self):
+    def test_the_long_quiet_follows_callers_stretch_of_talk_not_its_last_piece(self):
         from test_core import Sim
         s = Sim(quiet=C_QUIET())
         for _ in range(3):                                  # three pieces of 2 s cut at 0.7 s pauses: one 7 s stretch
@@ -324,7 +324,7 @@ def C_QUIET():
 
 
 class Preroll_runs_on(unittest.TestCase):
-    def test_a_turn_that_follows_an_early_end_starts_with_the_audio_just_before_his_voice(self):
+    def test_a_turn_that_follows_an_early_end_starts_with_the_audio_just_before_callers_voice(self):
         vad = ScriptedVad()
         det = A.E.TurnDetector(vad=vad)
         det.early_end_secs, det.early_end_prob, det.early_end_max_voice = 0.2, 0.97, 4.0
@@ -343,7 +343,7 @@ class Preroll_runs_on(unittest.TestCase):
         feed(0.9, 40)
         feed(0.02, 8)                                           # ended early, at 0.2 s of silence
         self.assertEqual(len(ends), 1)
-        feed(0.9, 10)                                           # he goes on a window later
+        feed(0.9, 10)                                           # the caller goes on a window later
         self.assertTrue(det.open)
         marks = [int.from_bytes(det.turn[i:i + 2], "little") for i in range(0, len(det.turn), WIN_B)]
         self.assertEqual(marks, list(range(marks[0], n + 1)), "the pre-roll is the audio just before, with no gap")

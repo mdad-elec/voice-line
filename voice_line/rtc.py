@@ -3,7 +3,7 @@ background; the page's WebSocket and AudioWorklet path does not).
 
 A leg is a page (a client of the line's page socket): this process is a WebRTC peer for the phone (aiortc, on this machine) AND
 a websocket client of the line, speaking the line's page protocol. The line's ears, voice, record and talker are unchanged;
-nothing of his audio leaves the machines you run (the media goes phone <-> this machine directly, or through your own relay
+nothing of the caller's audio leaves the machines you run (the media goes phone <-> this machine directly, or through your own relay
 when the network needs one).
 
   phone (Safari)  --HTTPS: /rtc page, POST /rtc/offer-->  this leg  --ws://127.0.0.1:<line port>/ws-->  the line
@@ -71,7 +71,7 @@ def _turn_secret():
 
 
 def ice_servers():
-    """ICE servers for both ends (H10's): with our own TURN relay (coturn, use-auth-secret), short-lived credentials by the TURN
+    """ICE servers for both ends: with our own TURN relay (coturn, use-auth-secret), short-lived credentials by the TURN
     REST scheme, made fresh for every call; nothing stored. The isolated lab has none: loopback host candidates only."""
     if not LIVE:
         return []
@@ -439,7 +439,7 @@ class Leg:
 
     async def _net(self):
         """The call's numbers: round trip, loss and jitter of this call leg, from aiortc's own RTCP statistics (what the phone
-        reports of my voice; what the line measures of his microphone), to the line every NET_S. Nothing on the audio path."""
+        reports of my voice; what the line measures of the caller's microphone), to the line every NET_S. Nothing on the audio path."""
         keep = None
         while not self.ended:
             await asyncio.sleep(NET_S)

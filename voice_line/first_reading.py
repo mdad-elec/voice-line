@@ -1,6 +1,6 @@
 """Answering from the first recogniser alone, MEASURED beside the current way, never switched on.
 
-The current way: both recognisers read his turn (in parallel) and the hearing boundary (hearing.decide) judges the two
+The current way: both recognisers read the caller's turn (in parallel) and the hearing boundary (hearing.decide) judges the two
 readings together before my answer starts. The way measured: the answer starts from the reading that finished FIRST on
 that turn, judged alone by the same boundary. On the same turn, from the same two readings and their own finishing times:
 
@@ -10,7 +10,7 @@ that turn, judged alone by the same boundary. On the same turn, from the same tw
             are not a change); changed_beyond_spelling: the same, with a digit and its word (5, five) and ok/okay taken as
             one spelling
 
-(detail, to report) "first" is the reading that finished first on that turn, whichever recogniser it was; both recognisers
+"first" is the reading that finished first on that turn, whichever recogniser it was; both recognisers
 ran at once, as they do on the line, so a reading alone could have been a little faster still (no contention).
 """
 from __future__ import annotations
@@ -45,7 +45,7 @@ def shadow(acoustic, readings, done_s, caller_floor_secs):
 
 
 def public(m):
-    """The measurement without his words (what the line's log keeps)."""
+    """The measurement without the caller's words (what the line's log keeps)."""
     return {k: v for k, v in (m or {}).items() if not k.startswith("words_")}
 
 

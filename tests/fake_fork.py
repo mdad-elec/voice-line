@@ -6,14 +6,14 @@ user's message choose the reply:
   "script: …" the reply is exactly the rest of that line (tags and all), streamed 6 characters at a time
   "toolfirst" a tool call (Read) comes before the reply's text
 An update (it starts "(at the computer, since the last update") is answered like the instruction it carries: a fact the
-fork wrote that is for him ("… passed", or "Done: …", or a hand-off that "did not go through") is spoken unless one of the phone seat's own sentences placed beside
+fork wrote that is for the caller ("… passed", or "Done: …", or a hand-off that "did not go through") is spoken unless one of the phone seat's own sentences placed beside
 the update already holds it; with nothing new, [silent].
   "silent"   the fork's turn has no text at all
   "long"     a long reply streamed slowly (for the interrupt test)
 An interrupt control message stops the reply in flight; its turn ends with subtype "interrupted"; the next message is answered.
 
 FAKE_FORK_RESAY=1 (the repeat replay): the stand-in behaves as the harshest re-sayer. Whatever a call note or the
-list beside an update tells it he did not hear (cut, not said, or an answer that never sounded) it says again, before its
+list beside an update tells it the caller did not hear (cut, not said, or an answer that never sounded) it says again, before its
 own reply. FAKE_FORK_PICKUP_WAIT / FAKE_FORK_UPDATE_WAIT: seconds the pick-up / an update waits before its first word (an
 interrupt ends it with no text, as a real first turn interrupted before its first token).
 FAKE_FORK_START_NOTICES=1: as a real fork does at start, Claude Code queues into the first turn task notices about the PARENT's
@@ -57,7 +57,7 @@ def update_reply(text):
     return " ".join(new) or "[silent]"
 
 
-replies = {}                    # (FAKE_FORK_RESAY) his words -> my own reply to them, to answer again when told it never sounded
+replies = {}                    # (FAKE_FORK_RESAY) the caller's words -> my own reply to them, to answer again when told it never sounded
 _CUT = re.compile(r"\(call note: he cut me off\. Of my reply he heard: «.*?»\. He did not hear: «(.*?)»\.\)")
 _NEVER = re.compile(r"\(call note: these sentences of mine were never said: «(.*?)»\.?\)")
 _UNANSWERED = re.compile(r"before this I heard «(.*?)» and my answer to it never sounded")
@@ -65,7 +65,7 @@ _BESIDE_UNHEARD = re.compile(r"^- (?:cut, not heard|not said): «(.*)»$", re.M)
 
 
 def resay(text):
-    """FAKE_FORK_RESAY: what I am told he did not hear, said again (once each, in order)."""
+    """FAKE_FORK_RESAY: what I am told the caller did not hear, said again (once each, in order)."""
     out = []
     for m in _UNANSWERED.finditer(text):
         out += [r for k, r in replies.items() if k and k in m.group(1)]
@@ -103,7 +103,7 @@ def answer(text):
     interrupted.clear()
     notices = list(start_notices)
     start_notices.clear()
-    low = text.split("(phone rule:")[0].lower()     # (the rule attached to his words is not his words)
+    low = text.split("(phone rule:")[0].lower()     # (the rule attached to the caller's words is not the caller's words)
     low = "\n".join(x for x in low.splitlines() if not x.startswith("(call note: before this") and not x.startswith("(call note: he cut")
                     and not x.startswith("(call note: these sentences"))
     script = next((ln.split("script:", 1)[1].strip() for ln in reversed(text.split("(phone rule:")[0].splitlines())

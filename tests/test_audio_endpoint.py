@@ -1,8 +1,8 @@
-"""L audio: the end of his turn is not a mid-thought pause (design rule: a long answer with thinking pauses
+"""L audio: the end of the caller's turn is not a mid-thought pause (design rule: a long answer with thinking pauses
 must not be cut into pieces).
 
-Evidence (K's journal 11-25..11-28, timing fields only): 328 of 378 turns were ended by Smart Turn after a 0.35 s pause;
-in 34% of those he spoke again within 1.5 s (17-64% by length and probability); 10 turns were chopped at 28 s mid-speech.
+Evidence (the call journal 11-25..11-28, timing fields only): 328 of 378 turns were ended by Smart Turn after a 0.35 s pause;
+in 34% of those the caller spoke again within 1.5 s (17-64% by length and probability); 10 turns were chopped at 28 s mid-speech.
 LiveKit's eot-bench gives Smart Turn v3.2 a 46.8% false cut-off at a 300 ms pause (22.9% at 600 ms).
 
 No models: a scripted VAD and a scripted Smart Turn drive the real TurnDetector and the real pause handling of audio.
@@ -91,15 +91,15 @@ class Endpoint(unittest.IsolatedAsyncioTestCase):
             return await speak(audio, vad, pattern)
 
     async def test_mid_thought_pause_does_not_end_the_turn(self):
-        # 3 s of speech, a 0.5 s breath, 2 s more, then he stops. Smart Turn calls every pause complete (p 0.92).
+        # 3 s of speech, a 0.5 s breath, 2 s more, then the caller stops. Smart Turn calls every pause complete (p 0.92).
         ends = await self.run_pattern([(True, 3.0), (False, 0.5), (True, 2.0), (False, 3.0)])
         self.assertEqual(len(ends), 1, ends)
         self.assertGreater(ends[0][2], 4.5)
 
     async def test_a_pause_of_the_silence_wait_ends_a_long_turn(self):
-        # Design rule: 0.6 s of silence ends his turn whatever the turn-end model says, also after a long stretch:
+        # Design rule: 0.6 s of silence ends the caller's turn whatever the turn-end model says, also after a long stretch:
         # 6 s of speech, a 1.6 s pause to think, then more; Smart Turn unsure (incomplete) at the pause. The pause ends the
-        # first turn 0.6 s in (he can speak over me at any time), the words after it are a turn of their own.
+        # first turn 0.6 s in (the caller can speak over me at any time), the words after it are a turn of their own.
         ends = await self.run_pattern([(True, 6.0), (False, 1.6), (True, 2.0), (False, 3.0)],
                                       ScriptedTurn(complete=False, prob=0.3))
         self.assertEqual(len(ends), 2, ends)
@@ -136,8 +136,8 @@ class Endpoint(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual((ends[0][0] - int(round(6.0 / WIN))) * WIN, 0.6 + WIN, ends)
 
     async def test_the_longest_turn_is_split_at_a_pause_not_mid_word(self):
-        # 22 s of speech, a 0.3 s gap, 8 s more: the split falls in the gap (the recording is cut where he paused),
-        # not at 28 s in the middle of his words.
+        # 22 s of speech, a 0.3 s gap, 8 s more: the split falls in the gap (the recording is cut where the caller paused),
+        # not at 28 s in the middle of the caller's words.
         ends = await self.run_pattern([(True, 22.0), (False, 0.3), (True, 8.0), (False, 3.0)],
                                       ScriptedTurn(complete=False, prob=0.2))
         first_end_s = ends[0][0] * WIN

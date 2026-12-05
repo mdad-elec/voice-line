@@ -280,7 +280,7 @@ def analyse(d, ref_reply_len=None, plan_dir=None, stub_log=None):
         e, dl, ins = edits(ref, hyp)
         hear = {"ref_words": len(ref), "hyp_words": len(hyp), "edits": e, "deleted": dl, "inserted": ins,
                 "wer": round(e / max(1, len(ref)), 4), "turns_handed": sum(1 for b in R.brain if b.get("kind") == "turn")}
-    # cost on this PC: CPU (percent of one core) and memory of the stack's process tree, from the harness's samples
+    # cost on this machine: CPU (percent of one core) and memory of the stack's process tree, from the harness's samples
     cost = cost_windows(R, rows)
     # gaps inside agent sound runs (to check STOP_GAP is above every in-reply gap)
     inner = []

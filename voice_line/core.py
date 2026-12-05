@@ -2,21 +2,21 @@
 
     core.step(input, at) -> [effects]
 
-No I/O, no clock, no model. Every input is a fact: his voice, his words as the hearing gate admitted them, a sentence of the
+No I/O, no clock, no model. Every input is a fact: the caller's voice, the caller's words as the hearing gate admitted them, a sentence of the
 copy's reply, a sentence that finished playing, the working session's presence as its door shows it, time passing. Every
-effect is an act: add a line to the voice thread, speak a sentence, pass his words to the copy, tell the copy what of its
-reply he did not hear.
+effect is an act: add a line to the voice thread, speak a sentence, pass the caller's words to the copy, tell the copy what of its
+reply the caller did not hear.
 
 THE THREAD is the only durable state; Core(entries) rebuilds itself from the lines it wrote. Lines (k):
-    he      an utterance of his: u, text (primary reading), other (second reading when they disagree), uncertain, typed, more
-    noise   a sound the gate did not attribute to him (echo of my voice, no caller): not a sentence of his
+    the caller      an utterance of the caller's: u, text (primary reading), other (second reading when they disagree), uncertain, typed, more
+    noise   a sound the gate did not attribute to the caller (echo of my voice, no caller): not a sentence of the caller's
     end     the one ending of an utterance (R1): u, how = typed | said_back, detail
-    post    his words as passed to the copy: uid, us (the utterances it carries), text (exactly what was passed)
+    post    the caller's words as passed to the copy: uid, us (the utterances it carries), text (exactly what was passed)
     got     what became of a post: uid, state = received | read | failed
     hold    utterances kept while the working session is away or no copy is running: us
     me      a sentence of mine that finished playing: text, piece, kind, refs
     cut     the sentence in the air when my voice stopped; unsaid: sentences that never started
-    event   call_start | call_end | presence | owed (a notice he must hear at the next call)
+    event   call_start | call_end | presence | owed (a notice the caller must hear at the next call)
 
 The invariants this core carries are written in docs/design.md."""
 from __future__ import annotations
@@ -29,7 +29,7 @@ from . import config
 
 _FLOOR = config.settings().floor
 
-# --------------------------------------------------------------------------------------------------------------- the floor (K's)
+# --------------------------------------------------------------------------------------------------------------- the floor ----
 OPEN, HIS, MINE, BOTH = "open", "his", "mine", "both"
 FLOOR = {
     (OPEN, "his_on"): (HIS, None),      (OPEN, "his_off"): (OPEN, None),      (OPEN, "my_on"): (MINE, None),     (OPEN, "my_off"): (OPEN, None),
@@ -37,17 +37,17 @@ FLOOR = {
     (MINE, "his_on"): (BOTH, "duck"),   (MINE, "his_off"): (MINE, None),      (MINE, "my_on"): (MINE, None),     (MINE, "my_off"): (OPEN, None),
     (BOTH, "his_on"): (BOTH, None),     (BOTH, "his_off"): (MINE, "unduck"),  (BOTH, "my_on"): (BOTH, None),     (BOTH, "my_off"): (HIS, "unduck"),
 }
-YIELD_SECS = 0.45           # his voice over mine for this long (voiced time): I stop
-NEAR_RESUME_S = _FLOOR.near_resume_s         # a pause for near-end voice resumes this long after it if no turn of his opened
-QUIET_AFTER_HIM_S = _FLOOR.quiet_after_him_s     # nothing of mine starts while he speaks or this soon after his last voice (round 3: 1.5 s; round 6: 0.3)
-LONG_TURN_S = _FLOOR.long_turn_s           # after a turn of his this long (recorded seconds) he may only be pausing to think:
-LONG_TURN_QUIET_S = _FLOOR.long_turn_quiet_s     #   nothing of mine starts until his voice has been quiet this long (conversation check, round 6)
-CONTINUE_S = _FLOOR.continue_s            # his voice starting this soon after a post: what he says goes in as its continuation
+YIELD_SECS = 0.45           # the caller's voice over mine for this long (voiced time): I stop
+NEAR_RESUME_S = _FLOOR.near_resume_s         # a pause for near-end voice resumes this long after it if no turn of the caller's opened
+QUIET_AFTER_HIM_S = _FLOOR.quiet_after_him_s     # nothing of mine starts while the caller speaks or this soon after the caller's last voice (round 3: 1.5 s; round 6: 0.3)
+LONG_TURN_S = _FLOOR.long_turn_s           # after a turn of the caller's this long (recorded seconds) the caller may only be pausing to think:
+LONG_TURN_QUIET_S = _FLOOR.long_turn_quiet_s     #   nothing of mine starts until the caller's voice has been quiet this long (conversation check, round 6)
+CONTINUE_S = _FLOOR.continue_s            # the caller's voice starting this soon after a post: what the caller says goes in as its continuation
 # --------------------------------------------------------------------------------------------------------------- what I may say
 # The only sentences the line speaks on its own; everything else it speaks is the copy's reply. Each has one trigger:
-#   away / kept   his words came while the working session is away or no copy is running: kept; away once per absence
+#   away / kept   the caller's words came while the working session is away or no copy is running: kept; away once per absence
 #   back          what was kept has gone in after the working session came back
-#   didnt_catch   his sound was confirmed but no words were made out
+#   didnt_catch   the caller's sound was confirmed but no words were made out
 LINES = {
     "away": "I'm not at my desk. I've kept that and it goes in the moment I'm back.",
     "kept": "Kept.",
@@ -181,7 +181,7 @@ class Presence:                 # the door, level: is the working session there 
 
 
 @dc.dataclass(frozen=True)
-class Copy:                     # the line, level: is a copy running now to take his words (none between calls)
+class Copy:                     # the line, level: is a copy running now to take the caller's words (none between calls)
     up: bool
 
 
@@ -221,7 +221,7 @@ class Say:
 
 
 @dc.dataclass(frozen=True)
-class Prepare:                  # (2026-12-05) a sentence held only by his quiet time: its voice may be made now, not sounded
+class Prepare:                  # (2026-12-05) a sentence held only by the caller's quiet time: its voice may be made now, not sounded
     pid: int
     turn: int
     text: str
@@ -258,13 +258,13 @@ class Unduck:
 
 
 @dc.dataclass(frozen=True)
-class ToTalker:                 # his words go to the call's copy, never into the working session
+class ToTalker:                 # the caller's words go to the call's copy, never into the working session
     uid: str
     text: str
 
 
 @dc.dataclass(frozen=True)
-class TalkerCut:                # his voice cut the copy's reply: what he heard of it, and what not
+class TalkerCut:                # the caller's voice cut the copy's reply: what the caller heard of it, and what not
     heard: tuple
     unheard: tuple
 
@@ -282,18 +282,18 @@ class Piece:
 
 class Core:
     def __init__(self, entries=(), yield_secs=YIELD_SECS, quiet_s=QUIET_AFTER_HIM_S):
-        # One mind in two seats: he talks with a copy of the working session; his words go to it, its sentences are spoken.
+        # One mind in two seats: the caller talks with a copy of the working session; the caller's words go to it, its sentences are spoken.
         self.yield_secs, self.quiet_s = yield_secs, quiet_s
         self.entries = []
         self.call = None
-        self.he = {}                # u -> he entry
+        self.he = {}                # u -> the caller entry
         self.ended = {}             # u -> end entry
         self.posts = {}             # uid -> {"us", "text", "at", "state", "back"}
         self.posted = set()         # utterances carried by a post
         self.holding = []           # utterances kept while away, in order
         self.u_seq = self.post_seq = self.pid_seq = 0
         self.there = None
-        self.copy_up = False        # a copy is running to take his words (transient: none after a restart until the line says so)
+        self.copy_up = False        # a copy is running to take the caller's words (transient: none after a restart until the line says so)
         self.told_away = False      # this absence has been told (R6: once)
         self.owed = {}              # uid -> line key: a notice owed at the next call
         self.floor, self.ducked, self.over = OPEN, False, False
@@ -302,14 +302,14 @@ class Core:
         # (view only, in memory) sentences shown on the page ahead of the voice that left the mouth with no line of their own
         # in the thread: the rest of a reply cut with its first sentence. entry n -> [(pid, text, "cut" | "unsaid")]
         self.gone = {}
-        self.his_last = -1e9            # when his voice was last heard (rule: never over him)
-        self.talk_from = None           # when his current stretch of talk began (voice-on with no gap over LONG_TURN_QUIET_S)
-        self.dc_owed = False            # "I didn't catch that." said or waiting since his last understood words
-        self.near_cut_at = None         # a pause for near-end voice not yet settled by his hearing
+        self.his_last = -1e9            # when the caller's voice was last heard (rule: never over the caller)
+        self.talk_from = None           # when the caller's current stretch of talk began (voice-on with no gap over LONG_TURN_QUIET_S)
+        self.dc_owed = False            # "I didn't catch that." said or waiting since the caller's last understood words
+        self.near_cut_at = None         # a pause for near-end voice not yet settled by the caller's hearing
         self.paused = False             # round 8: my voice is paused in place (Pause), not cut
         self.voice_on_at, self.last_post_at = -1e9, None
         self.long_turn = False    # (round 6: a continuation of a post is labelled so)
-        self.false_cut, self.false_cut_open = [], False     # a cut whose hearing is still out: (text, kind, refs) said again if not his
+        self.false_cut, self.false_cut_open = [], False     # a cut whose hearing is still out: (text, kind, refs) said again if not the caller's
         self._out, self._at = None, 0.0
         for e in entries:
             self._fold(dict(e))
@@ -381,12 +381,12 @@ class Core:
         name = type(inp).__name__
         if name == "HisVoiceOn":
             if at - self.his_last > LONG_TURN_QUIET_S:
-                self.talk_from = at         # (a new stretch of his talk; a shorter gap continues the one before)
+                self.talk_from = at         # (a new stretch of the caller's talk; a shorter gap continues the one before)
             self.his_last = at
             self.voice_on_at = at
         elif name == "HisTurnEnd" or (name == "HearingUncertain" and his_sound(inp.evidence)):
-            # the quiet runs from his last VOICE, which the audio shell reports (the turn end comes after the endpoint
-            # hold and the recognisers: ~1.4 s later); HisVoiced is not used, it ticks through his silent hold
+            # the quiet runs from the caller's last VOICE, which the audio shell reports (the turn end comes after the endpoint
+            # hold and the recognisers: ~1.4 s later); HisVoiced is not used, it ticks through the caller's silent hold
             ago = float((inp.evidence or {}).get("voice_ended_ago") or 0.0)
             self.his_last = max(self.his_last, at - ago)
         getattr(self, "_on_" + type(inp).__name__)(inp)
@@ -430,7 +430,7 @@ class Core:
         pending = [u for u in self.he if u not in self.ended]
         self._append("event", what="call_end", why=i.why, pending=pending)
 
-    # ----- his voice
+    # ----- the caller's voice
     def _on_HisVoiceOn(self, i):
         if not self.call:
             return
@@ -445,16 +445,16 @@ class Core:
 
     def _on_NearVoice(self, i):
         """Round 5: near-end voice (the canceller's output) while I speak: my voice pauses at once. The cut is provisional
-        (_resume_false_cut): the gate's hearing settles it, or with no turn of his it resumes after NEAR_RESUME_S."""
+        (_resume_false_cut): the gate's hearing settles it, or with no turn of the caller's it resumes after NEAR_RESUME_S."""
         if self.call and self._speaking() and not self.paused:
-            # round 8: PAUSE, not cut: if it proves to be nothing of his, the same sentence continues from where it stopped
+            # round 8: PAUSE, not cut: if it proves to be nothing of the caller's, the same sentence continues from where it stopped
             self._out.append(Pause("near-end voice"))
             self.paused, self.near_cut_at = True, self._at
             self._append("event", what="paused", why="near-end voice")
 
     def _on_HisVoiced(self, i):
         """Design rule: the gate alone (its confirmation over my voice) never stops my voice; it confirmed my own echo on
-        the loud paths. The stop is NearVoice (the near-end signal, fast with the gate's agreement, slow without), or his
+        the loud paths. The stop is NearVoice (the near-end signal, fast with the gate's agreement, slow without), or the caller's
         admitted words over mine (_on_HisTurnEnd)."""
         return
 
@@ -462,7 +462,7 @@ class Core:
         if not self.call:
             return
         self._pause_was_his("his voice")
-        self._settle_cut()                  # (his voice ended: the cut it caused was his)
+        self._settle_cut()                  # (the caller's voice ended: the cut it caused was the caller's)
         self._signal("his_off")
         self.over = False
 
@@ -470,16 +470,16 @@ class Core:
         if not self.call:
             return
         self._pause_was_his("his words")
-        self._settle_cut()                  # (his words: the cut was real)
-        # (2026-12-04) a long turn is his stretch of talk, not the last piece of it: a long answer is cut into pieces at
-        # every 0.6 s pause, each under LONG_TURN_S, so the long quiet never applied inside it and, once his words were
-        # read sooner, the line started speaking in his thinking pauses (3 Dec bench: 5 of 30 long turns, was 2 of 30)
+        self._settle_cut()                  # (the caller's words: the cut was real)
+        # (2026-12-04) a long turn is the caller's stretch of talk, not the last piece of it: a long answer is cut into pieces at
+        # every 0.6 s pause, each under LONG_TURN_S, so the long quiet never applied inside it and, once the caller's words were
+        # read sooner, the line started speaking in the caller's thinking pauses (3 Dec bench: 5 of 30 long turns, was 2 of 30)
         span = self.his_last - self.talk_from if self.talk_from is not None else 0.0
         self.long_turn = max(i.secs or 0.0, span) >= LONG_TURN_S
-        self.dc_owed = False                # he was understood: a "didn't catch" not yet said is moot
+        self.dc_owed = False                # the caller was understood: a "didn't catch" not yet said is moot
         self.pieces = [p for p in self.pieces if not (p.kind == "didnt_catch" and p.state == "held")]
         if self.floor == BOTH and self._speaking() and not is_confirmation(i.text):
-            # His admitted words over my voice took the floor even when their voiced time stayed under yield_secs ("Stop.":
+            # The caller's admitted words over my voice took the floor even when their voiced time stayed under yield_secs ("Stop.":
             # the bench missed the cut in 3 of 6): my voice stops, as for any cut.
             # A bare reaction ("yes", "okay") is a backchannel and my voice carries on (design 11-14 §2.4).
             self._out.append(Cut("his words over mine"))
@@ -499,7 +499,7 @@ class Core:
         self._append("event", what="resumed_in_place", why=why)
 
     def _pause_was_his(self, why):
-        """A pause his voice or words settle as real: it becomes a cut."""
+        """A pause the caller's voice or words settle as real: it becomes a cut."""
         if self.paused:
             self.paused, self.near_cut_at = False, None
             self._out.append(Cut(why))
@@ -516,7 +516,7 @@ class Core:
             u = f"u{self.u_seq}"
             self._append("he", u=u, text="", unread=True, reason=str((i.evidence or {}).get("reason", "")))
             self._end(u, "said_back", "his sound, no words made out")
-            if not self.dc_owed:                # at most once until he is understood again; never twice in a row
+            if not self.dc_owed:                # at most once until the caller is understood again; never twice in a row
                 self.dc_owed = True
                 self._speak("didnt_catch", [u], kind="didnt_catch")
         else:
@@ -534,7 +534,7 @@ class Core:
             self._utterance(text=i.text, typed=True)
 
     def _utterance(self, **f):
-        """A new utterance of his. (No say-back: rule R2 is withdrawn; a doubtful reading goes to the copy at once.)"""
+        """A new utterance of the caller's. (No say-back: rule R2 is withdrawn; a doubtful reading goes to the copy at once.)"""
         self.u_seq += 1
         u = f"u{self.u_seq}"
         self._append("he", u=u, **{k: v for k, v in f.items() if v not in (None, "", False)})
@@ -555,7 +555,7 @@ class Core:
     def _uncertain(self, g):
         return any(self.he[u].get("uncertain") for u in g)
 
-    # ----- his words to the copy
+    # ----- the caller's words to the copy
     def _reconcile(self):
         # R6: on return (the working session there and a copy running), what was kept goes in, in order, as one post.
         if self.there and self.copy_up and self.holding:
@@ -585,9 +585,9 @@ class Core:
         self._out.append(ToTalker(uid, text))
 
     def _supersede_talk(self):
-        """(detail, to report, 2026-11-29) His new words supersede whatever of the copy's earlier replies has not sounded
-        yet; it is never spoken after a later turn of his has started. A reply that had begun to sound is told as a cut (what
-        he heard, what not); one that never sounded is written as not said (the line tells the copy)."""
+        """(2026-11-29) The caller's new words supersede whatever of the copy's earlier replies has not sounded
+        yet; it is never spoken after a later turn of the caller's has started. A reply that had begun to sound is told as a cut (what
+        the caller heard, what not); one that never sounded is written as not said (the line tells the copy)."""
         held = [q for q in self.pieces if q.kind == "talk" and q.state == "held"]
         for refs in {tuple(q.refs) for q in held}:
             group = [q for q in held if tuple(q.refs) == refs]
@@ -652,7 +652,7 @@ class Core:
         self._hold([u for u in p["us"] if u not in self.ended], told=p["back"])     # (kept words kept again: nothing new to say)
 
     def _on_Lost(self, i):
-        """His words the copy had taken in, lost with it before any answer sounded: kept as when the copy could not take them
+        """The caller's words the copy had taken in, lost with it before any answer sounded: kept as when the copy could not take them
         (their single ending stays; they go in again when a copy runs)."""
         p = self.posts.get(i.uid)
         if p is None or p["state"] != "read":
@@ -664,7 +664,7 @@ class Core:
     def _on_Tick(self, i):
         if (self.near_cut_at is not None and self.false_cut_open and self._at - self.near_cut_at >= NEAR_RESUME_S
                 and self.floor not in (HIS, BOTH)):
-            self._resume_false_cut()        # (near-end voice, but no turn of his opened: not him)
+            self._resume_false_cut()        # (near-end voice, but no turn of the caller's opened: not the caller)
         if self.paused and self._at - self.near_cut_at >= NEAR_RESUME_S and self.floor not in (HIS, BOTH):
             self._unpause("no turn of his opened")
 
@@ -679,17 +679,17 @@ class Core:
         self.pieces.append(Piece(self.pid_seq, text, kind, list(refs)))
 
     def _quiet(self):
-        """How long his voice must have been quiet before anything of mine starts (after a long turn: the long quiet)."""
+        """How long the caller's voice must have been quiet before anything of mine starts (after a long turn: the long quiet)."""
         return max(self.quiet_s, LONG_TURN_QUIET_S) if self.quiet_s and self.long_turn else self.quiet_s
 
     def floor_free(self, at):
-        """The floor is free on both sides: nothing of mine in the mouth or waiting, no voice or turn of his (a turn of his
-        holds the floor until its reading is in), and his quiet time since his last voice has passed. (Design rule: what
+        """The floor is free on both sides: nothing of mine in the mouth or waiting, no voice or turn of the caller's (a turn of the caller's
+        holds the floor until its reading is in), and the caller's quiet time since the caller's last voice has passed. (Design rule: what
         results from the working session waits for this, in a queue; it never goes in over either of us.)"""
         return bool(self.call) and self.floor == OPEN and not self.pieces and at - self.his_last >= self._quiet()
 
     def held_until(self):
-        """When a sentence of mine held only by his quiet time may start (his last voice + the quiet), else None. The line
+        """When a sentence of mine held only by the caller's quiet time may start (the caller's last voice + the quiet), else None. The line
         ticks the core at that moment (2026-12-05: it waited for the next poll of the session, up to session.poll_s more)."""
         if (not self.call or self.floor in (HIS, BOTH) or self._speaking()
                 or not any(p.state == "held" for p in self.pieces)):
@@ -697,11 +697,11 @@ class Core:
         return self.his_last + self._quiet()
 
     def _flush(self):
-        """One sentence in the mouth at a time; a new one starts only when the floor is not his."""
+        """One sentence in the mouth at a time; a new one starts only when the floor is not the caller's."""
         if not self.call or self.floor in (HIS, BOTH) or self._speaking():
             return
         if self._at - self.his_last < self._quiet():
-            # only his quiet time holds it: its voice is made now, so it sounds when the time is up (nothing is heard
+            # only the caller's quiet time holds it: its voice is made now, so it sounds when the time is up (nothing is heard
             # sooner; the mouth plays nothing until Say)
             p = next((p for p in self.pieces if p.state == "held"), None)
             if p is not None and p.kind == "talk" and self.prepared != p.pid:
@@ -751,14 +751,14 @@ class Core:
             self._signal("my_off")
 
     def _cut_air(self, why):
-        """His voice took the floor: the sentence in the air is cut, and the copy is told what he heard of its reply."""
+        """The caller's voice took the floor: the sentence in the air is cut, and the copy is told what the caller heard of its reply."""
         air = [p for p in self.pieces if p.state != "held"]
         for p in air:
             if p not in self.pieces:
                 continue                    # (a reply's later sentences in the mouth already went with its rest)
             self.pieces.remove(p)
             self._append("cut", text=p.text, piece=p.pid, kind=p.kind, refs=p.refs, why=why)
-            if p.kind == "talk":            # the copy is told what he heard of its reply and what not
+            if p.kind == "talk":            # the copy is told what the caller heard of its reply and what not
                 heard = self._heard_this_call(p.refs)
                 rest = [q for q in self.pieces if q.kind == "talk" and q.refs == p.refs]
                 unheard = (p.text,) + tuple(q.text for q in rest)
@@ -767,7 +767,7 @@ class Core:
                 self._out.append(TalkerCut(heard, unheard))
         if air:
             self._signal("my_off")
-            # Until his words arrive this cut is provisional: if the hearing says the sound was not his (my own echo, a
+            # Until the caller's words arrive this cut is provisional: if the hearing says the sound was not the caller's (my own echo, a
             # noise), what was in the air is said again (_resume_false_cut).
             self.false_cut = [(p.text, p.kind, list(p.refs)) for p in air]
             self.false_cut_open = True
@@ -778,7 +778,7 @@ class Core:
             self.gone.setdefault(self.entries[-1]["n"], []).extend((q.pid, q.text, how) for q in pieces)
 
     def _resume_false_cut(self):
-        """The sound that took the floor was not his: no "didn't catch"; the cut sentence goes on."""
+        """The sound that took the floor was not the caller's: no "didn't catch"; the cut sentence goes on."""
         front = []
         for text, kind, refs in self.false_cut:
             self.pid_seq += 1
@@ -805,18 +805,18 @@ class Core:
 
     # ------------------------------------------------------------------------------------------------- views (pure)
     def ledger(self):
-        """Every utterance of his with its ending (None = still owed: held while away)."""
+        """Every utterance of the caller's with its ending (None = still owed: held while away)."""
         return [{"u": u, "text": e.get("text", ""), "other": e.get("other", ""), "ending": (self.ended.get(u) or {}).get("how"),
                  "detail": (self.ended.get(u) or {}).get("detail", "")} for u, e in self.he.items()]
 
     def screen(self, tail=40):
         """The page's view. My sentences are shown as soon as they are written, ahead of the voice: each row of mine carries
         `said`: ahead (written, not sounding yet), playing (sounding now), said (it sounded to its end), cut (it was in the
-        air or waiting behind one that was when his voice cut in: "I was cut before saying"), unsaid (it never sounded:
+        air or waiting behind one that was when the caller's voice cut in: "I was cut before saying"), unsaid (it never sounded:
         "I did not say"). The row of a sentence keeps its id (p<piece>) through all of these."""
         rows = []
         hidden, last_cut = set(), {}
-        for e in self.entries:          # (a cut that proved not his: the sentence was said again, the cut row is not shown)
+        for e in self.entries:          # (a cut that proved not the caller's: the sentence was said again, the cut row is not shown)
             if e["k"] == "cut":
                 last_cut[e.get("text")] = e["n"]
             elif e["k"] == "event" and e.get("what") == "false_cut_resumed":

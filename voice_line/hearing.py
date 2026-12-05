@@ -34,7 +34,7 @@ class AcousticEvidence:
 
     def over_my_voice(self, caller_floor_secs):
         """Overlap is a property of windows, not of a turn. A turn is over my
-        voice only while its caller evidence lies inside my playback: once his
+        voice only while its caller evidence lies inside my playback: once the caller's
         voice outside my playback reaches what already takes the floor from me,
         the turn stands on clean caller sound, as a clean VAD turn does."""
         return bool(self.reference_windows) and (self.clean_caller_secs or 0.0) < caller_floor_secs
@@ -171,7 +171,7 @@ def decide(acoustic: AcousticEvidence, readings: tuple[Reading, ...] = (), *, ca
     """The only boundary admitting caller text, independent of endpoint and duration.
 
     `caller_floor_secs` is the conversation's own yield threshold (j_core.YIELD_SECS):
-    the caller evidence that is enough to stop my voice is the evidence that he spoke.
+    the caller evidence that is enough to stop my voice is the evidence that the caller spoke.
     """
     over = acoustic.over_my_voice(caller_floor_secs)
     evidence = {"acoustic": asdict(acoustic), "recognizers": [asdict(r) for r in readings]}

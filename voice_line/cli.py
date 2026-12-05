@@ -22,7 +22,8 @@ from . import __version__, config
 
 
 def _parser():
-    p = argparse.ArgumentParser(prog="voice-line", description="A voice line to a running coding-agent CLI session.")
+    p = argparse.ArgumentParser(prog="voice-line", description="Call your coding agents: one voice for all your coding-CLI "
+                                "sessions (orchestra.on = true), or a voice line to one session (orchestra.on = false).")
     p.add_argument("--config", metavar="PATH", help="the configuration file (default: $VOICE_LINE_CONFIG, else "
                                                     "voice-line.toml at the root of a checkout, else "
                                                     "~/.config/voice-line/voice-line.toml)")

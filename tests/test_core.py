@@ -16,7 +16,7 @@ class Sim:
     """The core with a mouth that plays every sentence at once (unless `hold_mouth`), and a record of what went to the copy."""
 
     def __init__(self, entries=(), there=True, call=True, quiet=0.0, copy=True):
-        self.core = C.Core(entries, quiet_s=quiet)      # (quiet after his voice: tests/test_round3.py; 0 here)
+        self.core = C.Core(entries, quiet_s=quiet)      # (quiet after the caller's voice: tests/test_round3.py; 0 here)
         self.at = T0
         self.said, self.posts, self.entries = [], [], list(entries)
         self.hold_mouth = False
@@ -59,7 +59,7 @@ class Sim:
 
 
 def asked(s, text):
-    """His words passed to the copy and taken in; what was said so far is cleared."""
+    """The caller's words passed to the copy and taken in; what was said so far is cleared."""
     n = len(s.posts)
     s.his(text)
     uid = s.posts[n][0]
@@ -69,7 +69,7 @@ def asked(s, text):
 
 
 def talk(s, text, turn=1):
-    """The copy's reply, its sentences arriving while his voice is still on; when it goes off they go to the mouth as one
+    """The copy's reply, its sentences arriving while the caller's voice is still on; when it goes off they go to the mouth as one
     turn. -> the effects of that release."""
     s.feed(C.HisVoiceOn())
     for sentence in re.findall(r"[^.!?]+[.!?]", text):
@@ -87,14 +87,14 @@ class R1_every_sentence_ends_once(unittest.TestCase):
         ends = [e for e in s.entries if e["k"] == "end"]
         self.assertEqual(len(ends), 1)
 
-    def test_his_unreadable_sound_is_said_back_not_dropped(self):
+    def test_callers_unreadable_sound_is_said_back_not_dropped(self):
         s = Sim()
         s.feed(C.HisVoiceOn())
         s.feed(C.HearingUncertain({"reason": "no recognizer produced words for confirmed sound", "clarify": True}))
         self.assertEqual(s.endings(), {"u1": "said_back"})
         self.assertIn(C.LINES["didnt_catch"], s.said)
 
-    def test_lost_frames_are_his_sound(self):
+    def test_lost_frames_are_callers_sound(self):
         s = Sim()
         s.feed(C.HearingUncertain({"reason": "capture changed or lost frames during the candidate", "clarify": False}))
         self.assertEqual(s.endings(), {"u1": "said_back"})
@@ -128,8 +128,8 @@ class R2_withdrawn_doubtful_reading_typed_at_once(unittest.TestCase):
         self.assertEqual(s.endings(), {"u1": "typed"})
 
 
-class R4_his_words_and_one_label_line(unittest.TestCase):
-    def test_post_is_label_plus_his_words_verbatim(self):
+class R4_callers_words_and_one_label_line(unittest.TestCase):
+    def test_post_is_label_plus_callers_words_verbatim(self):
         s = Sim()
         s.his("  why did the test fail?  ")
         uid, text = s.posts[0]
@@ -149,7 +149,7 @@ class R4_his_words_and_one_label_line(unittest.TestCase):
         s.feed(C.Typed("run the tests"))
         self.assertIn("· typed ·", s.posts[0][1])
 
-    def test_stop_goes_in_as_his_word_and_the_line_stays_silent(self):
+    def test_stop_goes_in_as_callers_word_and_the_line_stays_silent(self):
         s = Sim()
         s.his("stop")
         self.assertEqual(s.posts[0][1].splitlines()[1:], ["stop"])
@@ -158,7 +158,7 @@ class R4_his_words_and_one_label_line(unittest.TestCase):
 
 
 class R6_presence_from_the_door(unittest.TestCase):
-    def test_away_words_are_held_and_he_is_told_once(self):
+    def test_away_words_are_held_and_caller_is_told_once(self):
         s = Sim(there=False)
         s.his("check the backups")
         s.his("and the mail queue")
@@ -220,7 +220,7 @@ class Only_its_own_few_lines(unittest.TestCase):
         s.his("c")
         self.assertTrue(set(s.said) <= set(C.LINES.values()), set(s.said) - set(C.LINES.values()))
 
-    def test_nothing_is_said_when_his_words_are_taken_in(self):
+    def test_nothing_is_said_when_callers_words_are_taken_in(self):
         s = Sim()
         s.his("the kettle is on the counter")
         s.receive_all()

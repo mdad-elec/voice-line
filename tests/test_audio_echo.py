@@ -1,4 +1,4 @@
-"""L audio: the line's own voice coming back is never taken for his (design rule: the line must not interrupt itself).
+"""L audio: the line's own voice coming back is never taken for the caller's (design rule: the line must not interrupt itself).
 
 The sound gate (gate) judged a window "his" in a line's STEADY part on energy alone: the canceller's output is voice
 and louder than the leftover it measured, OR the raw mic is louder than the echo path it measured. It learns those
@@ -79,21 +79,21 @@ class Feed:
 
 
 def good_canceller(mic, his, echo):
-    return his + echo * 0.01                 # -40 dB of the echo left, his voice untouched
+    return his + echo * 0.01                 # -40 dB of the echo left, the caller's voice untouched
 
 
 def leaking_canceller(mic, his, echo):
     return his + echo * 0.5                  # a leak: -6 dB of the echo comes through and sounds like a voice
 
 
-class EchoNeverHim(unittest.TestCase):
-    def test_a_canceller_leak_of_my_own_voice_is_not_him(self):
+class EchoNeverCaller(unittest.TestCase):
+    def test_a_canceller_leak_of_my_own_voice_is_not_caller(self):
         f = Feed(8.0)
         f.run(4.0, good_canceller, lambda h: 0.1)              # the line speaks; the gate learns this call's leftovers
         acts = f.run(2.0, leaking_canceller, lambda h: 0.9)    # the canceller leaks our own voice, voice-like
         self.assertEqual(acts, [], "our own delayed voice ducked/confirmed as his")
 
-    def test_his_voice_over_mine_is_still_him(self):
+    def test_callers_voice_over_mine_is_still_caller(self):
         f = Feed(8.0)
         f.run(4.0, good_canceller, lambda h: 0.1)
         a = 4 * RATE // WIN * WIN
@@ -106,12 +106,12 @@ class EchoNeverHim(unittest.TestCase):
 
 
 class RawWitnessNeedsTheCancellerToAgree(unittest.TestCase):
-    """Round 2. The echo bench's false 'him' windows (nobody speaking) came from the RAW witness: the mic louder than the
+    """Round 2. The echo bench's false 'the caller' windows (nobody speaking) came from the RAW witness: the mic louder than the
     echo path the gate had measured, while the canceller had removed most of it (median 35.8 dB removed, its VAD 0.0); in
-    his real barge-ins the canceller removed ~0 dB (p10 4 dB). A window is not his when the canceller removed more than
+    the caller's real barge-ins the canceller removed ~0 dB (p10 4 dB). A window is not the caller's when the canceller removed more than
     RESID_DB of it: that sound was explained by what I played."""
 
-    def test_a_louder_echo_the_canceller_removes_is_not_him(self):
+    def test_a_louder_echo_the_canceller_removes_is_not_caller(self):
         f = Feed(8.0)
         f.run(4.0, good_canceller, lambda h: 0.1)
         # the echo path jumps 15 dB (a burst, a delay change) and comes back through a room (0.3 s reverb): no longer a clean
@@ -129,8 +129,8 @@ if __name__ == "__main__":
 
 
 class HisSecondHalfOverMyOnset(unittest.TestCase):
-    """(2026-12-04) My reply starts in his pause; he goes on with the rest of his sentence just as my voice begins. The
-    onset bar (onset_excess_db) is for bursts of my own line's start; his voice back within gate.continuation_s of his
+    """(2026-12-04) My reply starts in the caller's pause; the caller goes on with the rest of the caller's sentence just as my voice begins. The
+    onset bar (onset_excess_db) is for bursts of my own line's start; the caller's voice back within gate.continuation_s of the caller's
     last voice is judged against the steady echo, so it is confirmed, while my own voice still never is."""
 
     def reply_after_pause(self, his_db, his_back):
@@ -140,24 +140,24 @@ class HisSecondHalfOverMyOnset(unittest.TestCase):
         f.ref[a:a + RATE] = 0.0
         f.echo[a:a + int(1.25 * RATE)] = 0.0
         f.run(1.0, good_canceller, lambda h: 0.1)
-        f.gate.done()                                          # (his earlier turn is over: the next sound is judged afresh)
+        f.gate.done()                                          # (the caller's earlier turn is over: the next sound is judged afresh)
         for who, louder in (("raw", 1e3), ("can", 1e4)):      # at a line's start the measured leftovers are much louder
             steady = f.gate.level(who, "steady")               # (the reason for the onset bar): 30-40 dB over the steady
             f.gate.h[(who, "onset")].extend([steady * louder] * G.MIN_SAMPLES)     # part (an unconverged canceller)
         f.gate.now, f.gate.his_back_by = 100.0, (102.0 if his_back else 99.0)
-        b = f.n * WIN + int(0.5 * RATE)                        # he goes on 0.5 s into my reply, 1 s of voice
+        b = f.n * WIN + int(0.5 * RATE)                        # the caller goes on 0.5 s into my reply, 1 s of voice
         if his_db is not None:
             f.his[b:b + RATE] = voice(1.0, seed=7, f0=105.0) * 10 ** (his_db / 20)
         return [k for _, k in f.run(2.0, good_canceller, lambda h: 0.9 if energy(h) > 1e-6 else 0.1)]
 
-    def test_his_second_half_at_my_onset_is_confirmed(self):
+    def test_callers_second_half_at_my_onset_is_confirmed(self):
         kinds = self.reply_after_pause(-12.0, his_back=True)
         self.assertIn("confirm", kinds, kinds)
 
-    def test_without_his_recent_voice_the_onset_bar_stands(self):
+    def test_without_callers_recent_voice_the_onset_bar_stands(self):
         self.assertNotIn("confirm", self.reply_after_pause(-12.0, his_back=False))
 
-    def test_my_own_onset_is_never_his_in_the_window(self):
+    def test_my_own_onset_is_never_callers_in_the_window(self):
         self.assertEqual(self.reply_after_pause(None, his_back=True), [])
 
 

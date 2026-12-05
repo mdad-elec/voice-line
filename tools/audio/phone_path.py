@@ -1,6 +1,6 @@
 """A simulated phone between the line and its caller: what comes back into the line's microphone.
 
-SIMULATION ONLY. No recording of any person is used or made. "His" voice is the existing synthetic fixture set
+SIMULATION ONLY. No recording of any person is used or made. "The caller's" voice is the existing synthetic fixture set
 (a folder of labelled synthetic fixture voices, TEST_VOICES; Kokoro TTS voices); the line's own voice is its own text-to-speech.
 
 Downlink: the line's 48 kHz output -> 16 kHz -> Opus (libopus, voip) -> the phone plays it.
@@ -9,7 +9,7 @@ Room/phone: the played voice comes back to the phone's microphone after the loop
   `burst_db` for `burst_s` after each playback onset that follows >= 0.25 s of quiet (measured on an iPhone on
   2026-11-14: steady -58..-92 dB, onset bursts -18..-48 dB, gate docstring), through a short room reverb.
   D drifts slowly (a random walk of `drift_ms`) and may step (`step_ms`), as a phone's adaptive jitter buffer does.
-Uplink: mic = echo + his voice + noise floor -> Opus -> 48 kHz -> 16 kHz (as the WebRTC leg does), packet loss filled with
+Uplink: mic = echo + the caller's voice + noise floor -> Opus -> 48 kHz -> 16 kHz (as the WebRTC leg does), packet loss filled with
   near-silence (as the leg does for gaps in the phone's timestamps).
 """
 from __future__ import annotations
@@ -108,7 +108,7 @@ class PhonePath:
     # --------------------------------------------------------------------------------------------------- the mic
     def mic(self, start: int, n: int, his: np.ndarray | None) -> np.ndarray:
         """The 16 kHz samples the line receives for track positions [start, start + n): the echo of what was played D
-        earlier, his voice (already aligned to these positions, float), the noise floor; through the uplink."""
+        earlier, the caller's voice (already aligned to these positions, float), the noise floor; through the uplink."""
         c = self.cfg
         self.d += self.rng.normal(0, c.drift_ms / 10)
         self.d = float(np.clip(self.d, c.delay_ms - 3 * c.drift_ms, c.delay_ms + 3 * c.drift_ms))

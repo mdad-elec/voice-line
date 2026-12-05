@@ -1,12 +1,12 @@
 """A session's own transcript, read from its CLI's store, as events (oldest first). Read only. Every event is a dict
 with `k` (its kind) and `at` (epoch seconds):
 
-    he       text                       his prompt: a real exchange starts
+    the caller       text                       the caller's prompt: a real exchange starts
     said     text                       the session wrote text
     tool     id, name, what, cmd, path, kind   it called a tool; kind: what the call does (consequence())
     result   id, text, error            a tool's result came back (error: it failed)
     bg       task, status, summary, result     background work came back (Claude Code task notifications)
-    notice   text                       a message from another session or a line marker, not his
+    notice   text                       a message from another session or a line marker, not the caller's
     end                                 a turn ended
 
     events(cli, path, since)        the events of a session file from `since` on (Claude Code, Codex)
@@ -344,7 +344,7 @@ class Follower:
 
 # --------------------------------------------------------------------------------------------------- turns
 def turns(evs):
-    """-> [turn]: he, said [text], tools [tool event], results {id: result event}, bg [event], notices n, ended, at, last."""
+    """-> [turn]: the caller, said [text], tools [tool event], results {id: result event}, bg [event], notices n, ended, at, last."""
     out, cur = [], None
     for e in evs:
         k = e["k"]
@@ -371,7 +371,7 @@ def turns(evs):
 
 
 def is_exchange(t):
-    """His prompt, the session did something (wrote, called a tool), or background work came back: not a turn of
+    """The caller's prompt, the session did something (wrote, called a tool), or background work came back: not a turn of
     notices only (markers, messages from other sessions)."""
     return bool(t["he"] or t["said"] or t["tools"] or t["bg"])
 

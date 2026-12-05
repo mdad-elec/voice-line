@@ -1,7 +1,7 @@
-"""L audio, the second net: words that are my own sentence coming back are noise, not his (R1).
+"""L audio, the second net: words that are my own sentence coming back are noise, not the caller's (R1).
 
-The bench (tools/audio/line_bench.py echo, nobody speaking) admitted 15 words of the line's own speech as his with K's
-settings. Whatever the sound gate lets through, a reading made while my voice was playing (or its tail) whose words are a
+The bench (tools/audio/line_bench.py echo, nobody speaking) admitted 15 words of the line's own speech as the caller's with an earlier
+build's settings. Whatever the sound gate lets through, a reading made while my voice was playing (or its tail) whose words are a
 run of what I said in the last seconds is my echo, however short.
 Run: python3 -m unittest discover -s tests -p 'test_audio_*.py'
 """
@@ -39,7 +39,7 @@ class OwnWordsAreNoise(unittest.TestCase):
                                    "where two readings disagree"), ["HearingUncertain"])
 
     def test_my_words_across_two_sentences_are_noise(self):
-        # round 2 bench: two of my sentences in one reading went in as his
+        # round 2 bench: two of my sentences in one reading went in as the caller's
         audio, _, emitted = bare_audio()
         audio.det = type("D", (), {"open": False})()
         now = time.monotonic()
@@ -47,21 +47,21 @@ class OwnWordsAreNoise(unittest.TestCase):
         audio._emit_hearing(over_playback(), readings("editing the sound gate now. The change"))
         self.assertEqual([type(e).__name__ for e in emitted], ["HearingUncertain"])
 
-    def test_his_own_words_over_my_voice_still_go_in(self):
+    def test_callers_own_words_over_my_voice_still_go_in(self):
         self.assertEqual(self.hear("The failures are in the overlap rule.", "stop and check the backups"), ["HisTurnEnd"])
 
     def test_two_words_i_was_saying_are_my_own(self):
         self.assertEqual(self.hear("I can go on with that later.", "go on"), ["HearingUncertain"])
 
-    def test_my_words_said_by_him_in_the_clear_are_his(self):
+    def test_my_words_said_by_caller_in_the_clear_are_callers(self):
         clean = AcousticEvidence("clean_vad", False, 1, 40, 30, 0, 0, 1.0, 1.3, "smart turn: complete", clean_caller_secs=1.0)
         self.assertEqual(self.hear("Three tests failed in the hearing module.", "three tests failed", clean), ["HisTurnEnd"])
 
 
 class NoProvisionalDuck(unittest.TestCase):
-    """K made the WebRTC leg lower the voice -15 dB at every provisional sound (J over WebRTC never did). K's calls: 61
+    """An earlier build made the WebRTC leg lower the voice -15 dB at every provisional sound. Its calls: 61
     ducks, 35 ending in a cut, in 48.5 min of my voice; the bench with nobody speaking: 20 ducks in 3.8 min, each an
-    audible dip in my voice. The voice now stays level until the floor passes to him (a cut)."""
+    audible dip in my voice. The voice now stays level until the floor passes to the caller (a cut)."""
 
     def test_a_provisional_sound_does_not_lower_my_voice(self):
         audio, posted, _ = bare_audio()
@@ -94,7 +94,7 @@ class NoReplyToMyOwnEcho(unittest.TestCase):
         rs = (Reading("parakeet tdt int8", "in the overlap rule", -0.2), Reading("moonshine base", "", verdict="nothing"))
         self.assertEqual(self.outcome(rs)[1], False)
 
-    def test_his_words_that_disagree_over_my_voice_are_still_said_back(self):
+    def test_callers_words_that_disagree_over_my_voice_are_still_said_back(self):
         rs = (Reading("parakeet tdt int8", "check the backups now", -0.2), Reading("moonshine base", "check the back ups", -0.5, "ok"))
         self.assertEqual(self.outcome(rs), ("HearingUncertain", True))
 

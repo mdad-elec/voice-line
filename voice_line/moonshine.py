@@ -1,4 +1,4 @@
-"""Moonshine (Useful Sensors, MIT) on this PC's CPU with plain onnxruntime: a recogniser that encodes only what was said
+"""Moonshine (Useful Sensors, MIT) on this machine's CPU with plain onnxruntime: a recogniser that encodes only what was said
 (Whisper always encodes 30 s), so a short turn costs a fraction of a second. Weights: UsefulSensors/moonshine on Hugging
 Face, `onnx/merged/<size>/float`. The decode loop is greedy and written here so every token's probability is kept: the
 call's "not sure" gate needs the recogniser's own confidence.

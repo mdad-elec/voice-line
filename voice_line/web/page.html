@@ -7,7 +7,7 @@ var VOICE_LINE_PATHS = { line: '__LINE_PATH__'.replace(/\/+$/, ''), rtc: '__RTC_
 (function(){var p=location.pathname.replace(/\/+$/,'');if(p&&p===VOICE_LINE_PATHS.rtc)p=VOICE_LINE_PATHS.line;if(p&&p===VOICE_LINE_PATHS.line)document.querySelector('base').href=p+'/';})();
 /* Where the call's sound goes: the leg's base path (WebRTC to the leg under rtc.path), or null (the page's own socket).
    On the public routes it is always the leg: iOS keeps a WebRTC microphone and voice going with the page behind another
-   app, and suspends a socket call's audio context there (the voice stops, his microphone gives no frames). The public page
+   app, and suspends a socket call's audio context there (the voice stops, the caller's microphone gives no frames). The public page
    is the one under rtc.path (the line sends a page request under line.path there); ?rtc= has no effect on either route.
    Only on the line's own port (under /: local runs and tests) is the socket the default, and ?rtc=1 or ?rtc=0 decides. */
 function voiceLineRtcLeg(pathname, search) {
@@ -22,7 +22,7 @@ function voiceLineRtcLeg(pathname, search) {
 <title>Voice line</title>
 <script>(function(){var q=location.search,d=/[?&]theme=light/.test(q)?false:/[?&]theme=dark/.test(q)?true:!(window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches);if(d)document.documentElement.classList.add('dark');})();</script>
 <style>
-/* The call page: the conversation, THE STAGE (what the voice pins while it talks about it; he closes it by tap), images
+/* The call page: the conversation, THE STAGE (what the voice pins while it talks about it; the caller closes it by tap), images
    and bare links in answers. The conversation is the screen, one orb floats over it with nothing on or around it, one quiet line under it, and the
    only call control is the Call button in the composer's own row. */
 :root {
@@ -166,7 +166,7 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid color-mix(in s
 .dbg { display: none; position: absolute; left: 8px; top: 4px; right: 8px; font: 11px/1.4 var(--ct-font-mono); color: var(--ct-muted-foreground); pointer-events: none; white-space: pre-wrap; }
 .show-dbg .dbg { display: block; }
 /* The call's numbers (2026-11-29): where the old ?t=1 numbers were (top left of the call's stage, small mono, muted), but in
-   the flow, so they push the conversation down and never cover his live words, the orb or the call button. Tap: one line / all. */
+   the flow, so they push the conversation down and never cover the caller's live words, the orb or the call button. Tap: one line / all. */
 /* Design rule: the numbers panel and the loading steps sit over
    the top of the stage with no background and no border, BEHIND the conversation (the text scrolls over them), and take no
    room: they push nothing down and cover nothing. Taps go to the conversation, so the panel no longer folds on a tap. */
@@ -487,15 +487,15 @@ function drawStage(j) {
 $('stageClose').addEventListener('click', function () { $('stage').classList.remove('on'); send({ type: 'stage_close' }); });
 window.addEventListener('online', function () { life('network online'); connect(); });
 
-/* ---------- J: the screen is a pure view of the line's state. One message carries all of it: the last lines as they are (what he
+/* ---------- the screen is a pure view of the line's state. One message carries all of it: the last lines as they are (what the caller
    said, what I said as it was played, what I read, what I gave the agent, the agent's word), the items still open, the reads in
    flight. Nothing is kept here beyond drawing it: a row exists exactly as long as the view holds it. ---------- */
 var ITEM_STATUS = { posted: 'Awaiting acceptance', accepted: 'Accepted', working: 'Working', 'needs-you': 'Needs you',
 	done: 'Completed', failed: 'Failed', cancelled: 'Withdrawn' };
-/* Round 4: his words while he speaks. One dimmed bubble, updated with each partial reading; removed when the view brings a
-   newer row of his (the final reading). */
+/* Round 4: the caller's words while the caller speaks. One dimmed bubble, updated with each partial reading; removed when the view brings a
+   newer row of the caller's (the final reading). */
 var partialEl = null, partialBase = null, lastHeId = null;
-/* Round 6: timings the page check reads (in memory only): partials, the final reading, the line's turn end, his mic onsets. */
+/* Round 6: timings the page check reads (in memory only): partials, the final reading, the line's turn end, the caller's mic onsets. */
 window.voiceLineMetrics = [];
 function metric(k, extra) { window.voiceLineMetrics.push(Object.assign({ k: k, t: performance.now() }, extra || {})); }
 function showPartial(text) {
@@ -513,7 +513,7 @@ function drawView(v) {
 		seen.add(id);
 		if (r.who === 'he') {
 			if (!rowEls.has(id) && partialEl && lastHeId === partialBase) {
-				/* round 6: his final reading takes the live bubble's place: same spot, no new row */
+				/* round 6: the caller's final reading takes the live bubble's place: same spot, no new row */
 				rowEls.set(id, partialEl); partialEl.classList.remove('ct-partial'); partialEl = null; metric('final');
 			}
 			drawRow({ id: id, kind: 'user', text: r.text + (r.unsure ? '  · unsure' : '') }, true); lastHeId = id;
@@ -708,10 +708,10 @@ async function keepAwake() {
 	catch (e) { life('screen wake lock refused (' + (e && e.name) + ')'); }
 }
 /* The microphone, taken again. After an iPhone audio interruption (a call, Siri, another app's sound) or the page coming
-   back, the old track can stay "live" yet give silence, or stop feeding the capture: the line then hears nothing while he
-   speaks (seen on a call: 22 s of his speech lost after "audio context interrupted"). So whenever the context runs again
+   back, the old track can stay "live" yet give silence, or stop feeding the capture: the line then hears nothing while the caller
+   speaks (seen on a call: 22 s of the caller's speech lost after "audio context interrupted"). So whenever the context runs again
    after being down, or the page is shown again, the microphone is asked for again and put on the capture path, whatever
-   the old track's state says. Log lines only: nothing is said or shown to him. */
+   the old track's state says. Log lines only: nothing is said or shown to the caller. */
 function makeCapture(stream, ctx) {
 	return new LabECapture({ stream: stream, ctx: ctx, prefer: Q.get('cap') || 'auto',
 		onFrame: function (ab, level) { call.frames++; call.micLevel = level; if (ws && ws.readyState === 1 && call.on) ws.send(ab); },
@@ -734,7 +734,7 @@ async function micAgain(why) {
 		life('taking the microphone again (' + why + '): ' + micState());
 		var s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
 		var nt = s.getAudioTracks()[0], old = call.stream;
-		nt.enabled = !call.muted && !call.paused;           /* (his Mute or Pause stays as he set it) */
+		nt.enabled = !call.muted && !call.paused;           /* (the caller's Mute or Pause stays as the caller set it) */
 		if (call.rtc) {
 			var snd = call.pc && call.pc.getSenders().find(function (x) { return x.track && x.track.kind === 'audio'; });
 			if (snd) await snd.replaceTrack(nt);
@@ -797,7 +797,7 @@ window.addEventListener('pageshow', function (e) { life('pageshow' + (e.persiste
 document.addEventListener('freeze', function () { life('page frozen by the browser'); });
 document.addEventListener('resume', function () { life('page resumed by the browser'); });
 
-/* ---------- the WebRTC call (H10) ---------- */
+/* ---------- the WebRTC call ---------- */
 /* Call-path DIAGNOSTICS (11-29: five calls in a row offered zero ICE candidates). Log only, never drawn: one "rtcdiag <fact>"
    line each, through life(). No address is logged whole: a candidate keeps its type, protocol and family (IPv4: the first two
    octets at most); URLs lose any user part. The helpers between the diag markers are pure (tests run them in node). */
@@ -908,9 +908,9 @@ async function startRtc() {
 	var AC = window.AudioContext || window.webkitAudioContext;
 	try { call.ctx = new AC(); await call.ctx.resume(); } catch (e) { call.ctx = null; }
 	if (call.ctx) { call.micAn = call.ctx.createAnalyser(); call.micAn.fftSize = 512; call.ctx.createMediaStreamSource(stream).connect(call.micAn); }
-	if (Q.get('metrics') === '1' && call.micAn) {     /* (tests only: his speech onsets on the page's own clock) */
+	if (Q.get('metrics') === '1' && call.micAn) {     /* (tests only: the caller's speech onsets on the page's own clock) */
 		var buf = new Float32Array(512), quietSince = performance.now(), loud = false;
-		/* his mic (the fake capture is his voice alone) and my voice as it plays on the page, each with on/off edges:
+		/* the caller's mic (the fake capture is the caller's voice alone) and my voice as it plays on the page, each with on/off edges:
 		   mic_on/mic_off (300 ms hangover), out_on/out_off (200 ms hangover); mic_onset = a mic_on after >= 0.5 s quiet */
 		var obuf = new Float32Array(512), micOn = false, micLast = 0, outOn = false, outLast = 0;
 		function rms(an, b) { an.getFloatTimeDomainData(b); var e = 0; for (var i = 0; i < b.length; i++) e += b[i] * b[i]; return Math.sqrt(e / b.length); }
@@ -1064,11 +1064,11 @@ function scheduleChunk(pid, seq, ab, st, offset) {
 		if (!st.started) { st.started = true; call.playLog.push([performance.now(), pid]); send({ type: 'playing', pid: pid }); } }, Math.max(0, (t - ctx.currentTime) * 1000));
 	src.onended = function () { if (item.held) return; item.ended = true; call.sources = call.sources.filter(function (x) { return x !== item; }); if (item.started) call.playing = Math.max(0, call.playing - 1); st.done++; if (st.finish) st.finish(); };
 }
-/* The line pauses its voice IN PLACE the moment a voice may be his (pause_voice), and resumes it from the same sample if it
-   was not (resume_voice); his words make it a cut. The socket call does here what the WebRTC leg does with its buffer: the
+/* The line pauses its voice IN PLACE the moment a voice may be the caller's (pause_voice), and resumes it from the same sample if it
+   was not (resume_voice); the caller's words make it a cut. The socket call does here what the WebRTC leg does with its buffer: the
    voice goes silent at once (15 ms fade), what had not sounded is kept (and chunks still arriving wait with it), and the
    line is told from when nothing more sounded (cut_at). Before 2026-11-30 the page ignored both messages: on a socket call
-   the voice talked on over him until his whole turn had ended. */
+   the voice talked on over the caller until the caller's whole turn had ended. */
 /* The working sounds on a socket call (the WebRTC leg plays them on a WebRTC call). The line sends each working sound
    once at the call's start (hearing, tool calls, thinking and its steps; each under its own pid) and says when to play one
    (by pid) and when to stop it; it plays once into the same output as the voice, on its own gain, never while a chunk of
@@ -1153,7 +1153,7 @@ function stopSources(fade) {
 	} else kill();
 }
 /* Duck, then decide (design 2026-11-14 §2.3): on a sound over our voice the server first lowers it (-15 dB in 20 ms); it
-   cuts only once the sound is confirmed as him, otherwise it brings the voice back (80 ms). The page reports the moment on
+   cuts only once the sound is confirmed as the caller, otherwise it brings the voice back (80 ms). The page reports the moment on
    its audio clock so the server's echo reference follows what really sounded. */
 function duckTo(g, ramp) {
 	if (!call.outGain || !call.ctx) return;

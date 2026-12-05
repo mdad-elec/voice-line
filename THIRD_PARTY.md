@@ -62,7 +62,7 @@ authority, this table is a snapshot.
 | Moonshine base (`UsefulSensors/moonshine`, ONNX) | first speech recogniser | revision pinned in `voice_line/moonshine.py` | MIT (model card) | fetched; keep the licence notice with any copy |
 | Pocket TTS code (Kyutai) | the speaking voice | 4.0.1 | MIT | pip |
 | Silero VAD (bundled in pipecat-ai) | voice activity | as bundled in pipecat-ai 1.14.0 | MIT | inside the pipecat-ai wheel |
-| Smart Turn v3.2 (bundled in pipecat-ai; the same file as `smart-turn-v3.2-cpu.onnx` of `pipecat-ai/smart-turn-v3` on Hugging Face, 8,679,182 bytes, sha256 `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f`) | end-of-turn detection, and the early end of his turn | 3.2 (int8, CPU) | BSD-2-Clause | inside the pipecat-ai wheel |
+| Smart Turn v3.2 (bundled in pipecat-ai; the same file as `smart-turn-v3.2-cpu.onnx` of `pipecat-ai/smart-turn-v3` on Hugging Face, 8,679,182 bytes, sha256 `2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f`) | end-of-turn detection, and the early end of the caller's turn | 3.2 (int8, CPU) | BSD-2-Clause | inside the pipecat-ai wheel |
 | pipecat-ai (Daily) | VAD and end-of-turn analysers | 1.14.0 | BSD-2-Clause | pip |
 | aiortc, aioice, pylibsrtp | the WebRTC leg | 1.15.0, 0.10.2, 1.0.0 | BSD-3-Clause | pip |
 | livekit (Python SDK; WebRTC AEC3 through the audio processing module) | echo cancellation | 1.2.1 | Apache-2.0 (include its NOTICE if you redistribute) | pip |

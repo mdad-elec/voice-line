@@ -1,4 +1,4 @@
-"""Offline: from the end of his speech to his words ready, before and after the early reading and the early end of turn,
+"""Offline: from the end of the caller's speech to the caller's words ready, before and after the early reading and the early end of turn,
 and every end of turn inside an utterance (a false cut), on the benchmark's synthetic caller sessions.
 
     python tools/audio/turn_bench.py --sessions DIR [--out FILE] [session ...]      (default: short long pauses noisy)

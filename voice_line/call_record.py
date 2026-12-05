@@ -3,7 +3,7 @@
     HH:MM:SS.mmmZ  <who/what>: <text>
 
 This file IS what the working session reads when the talker raises a flag (design rule: the call's transcript is fully
-available to the working session): his words as heard (both readings when they differ),
+available to the working session): the caller's words as heard (both readings when they differ),
 each sentence the talker said with heard / cut / not said, the talker's own tool calls, every flag. Line numbers are the
 addresses the markers point at."""
 from __future__ import annotations

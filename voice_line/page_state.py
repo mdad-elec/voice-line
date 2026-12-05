@@ -2,7 +2,7 @@
 
   readiness   whether the line is really ready, and the true steps on the way (the page shows a loading panel at its top until
               it is: no orb, no text). Before a call: the speech models (and the working session's presence, shown, never
-              waited for: the line keeps his words while it is away). During a call: its sound connected, the copy started, the
+              waited for: the line keeps the caller's words while it is away). During a call: its sound connected, the copy started, the
               copy's first read of the session (the pick-up) answered. Once a call has been ready it stays ready for that call.
   tool lines  the working session's tool calls, one line each, as they appear in its record: the kind of tool (the page draws
               an icon for it) and the command itself (the shell command, the path read or edited, the search pattern, the

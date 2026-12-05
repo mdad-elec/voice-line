@@ -1,9 +1,9 @@
 """Rule 4: a sentence I have already said on this call is not said again because a turn was superseded or an update
 arrived. A replay shaped like a call's first 20 record lines (made-up sentences) on the stand-in fork, as the harshest re-sayer
-(FAKE_FORK_RESAY: whatever a note or the list beside an update says he did not hear, it says again):
-  the pick-up is interrupted by typed words before its first word; my answer to them is in the air, paused by his sound, and
-  cut when no words are made out ("I didn't catch that."); an update comes and I say the cut sentence; then his words
-  (no repeat of it, whatever kind of turn came between); an update's sentences held while he speaks and dropped by his words
+(FAKE_FORK_RESAY: whatever a note or the list beside an update says the caller did not hear, it says again):
+  the pick-up is interrupted by typed words before its first word; my answer to them is in the air, paused by the caller's sound, and
+  cut when no words are made out ("I didn't catch that."); an update comes and I say the cut sentence; then the caller's words
+  (no repeat of it, whatever kind of turn came between); an update's sentences held while the caller speaks and dropped by the caller's words
   are told to me once with my next turn and said then (nothing lost); nothing I said is said twice.
 Run: python -m unittest discover -s tests -p 'test_repeat.py'"""
 import collections
@@ -133,21 +133,21 @@ class ReplayOfACall(Line):
         self.line.feed(C.Typed(f"script: {GREETING}"))
         self.assertTrue(self.pump_until(lambda: GREETING in self.m.said or any(p.text == GREETING for p in self.line.core.pieces)),
                         self.lines())                                           # 4: the pick-up ends unspoken
-        self.line.feed(C.NearVoice())                                           # his sound pauses my voice in the air
+        self.line.feed(C.NearVoice())                                           # the caller's sound pauses my voice in the air
         self.line.feed(C.HearingUncertain({"reason": "no recognizer produced words for confirmed sound", "clarify": True}))
         self.m.release()                                                        # 5-6: cut before saying; no words made out
         self.settle()
         self.computer_wrote("Reading the notes on the bird count.")           # 7, 9: an update; I say the cut sentence
         self.settle()
-        self.line.feed(he(f"script: {ANSWER} [flag: do]"))                      # 10-18: his words (the repeat in M)
+        self.line.feed(he(f"script: {ANSWER} [flag: do]"))                      # 10-18: the caller's words (the repeat in M)
         self.settle()
         self.computer_wrote("Done: the bird count notes are read.")           # 19-20: updates
         self.settle()
-        self.computer_wrote(f"Done: {HELD[0].lower() + HELD[1:]}")              # 21: an update held while he speaks ...
+        self.computer_wrote(f"Done: {HELD[0].lower() + HELD[1:]}")              # 21: an update held while the caller speaks ...
         self.assertTrue(self.pump_until(lambda: self.line.fork_kind == "update" and self.line.fork.in_turn))
         self.line.feed(C.HisVoiceOn())
         self.assertTrue(self.pump_until(lambda: any(p.kind == "talk" and p.state == "held" for p in self.line.core.pieces)))
-        self.line.feed(he("script: The kettle is on the stove now."))         # ... and dropped by his next words
+        self.line.feed(he("script: The kettle is on the stove now."))         # ... and dropped by the caller's next words
         self.settle()
         self.line.feed(C.CallEnd("he ended it"))
 
@@ -166,7 +166,7 @@ class ReplayOfACall(Line):
         twice = [s for s, n in collections.Counter(said).items() if n > 1]
         self.assertEqual(twice, [], lines)
 
-    def test_a_held_update_dropped_by_his_words_is_told_once_and_not_lost(self):
+    def test_a_held_update_dropped_by_callers_words_is_told_once_and_not_lost(self):
         self.replay()
         lines = self.lines()
         self.assertIn(f"I did not say: {HELD}", lines)
@@ -175,7 +175,7 @@ class ReplayOfACall(Line):
         self.assertEqual(len(told), 1, "told once, with my next turn")
         self.assertIn("The kettle is on the stove now.", told[0])
 
-    def test_notes_about_what_he_did_not_hear_go_with_my_very_next_turn_of_any_kind(self):
+    def test_notes_about_what_caller_did_not_hear_go_with_my_very_next_turn_of_any_kind(self):
         self.replay()
         sent = self.sent()
         cut = [i for i, t in enumerate(sent) if "(call note: he cut me off." in t]
@@ -186,7 +186,7 @@ class ReplayOfACall(Line):
 
 
 class Pickup_not_interrupted(Line):
-    def test_his_words_during_the_pick_up_wait_for_it_and_are_answered_after_it(self):
+    def test_callers_words_during_the_pick_up_wait_for_it_and_are_answered_after_it(self):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: self.log.exists() and len(self.sent()) >= 1))
         time.sleep(0.2)

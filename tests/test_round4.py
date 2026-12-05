@@ -1,4 +1,4 @@
-"""Round 4: his words on the call page WHILE he speaks (partial readings about twice a second, replaced by the final one).
+"""Round 4: the caller's words on the call page WHILE the caller speaks (partial readings about twice a second, replaced by the final one).
 Run: python3 -m unittest discover -s tests -p 'test_round4.py'"""
 import asyncio
 import pathlib
@@ -21,14 +21,14 @@ class OpenTurn:
 
 
 class Partials(unittest.IsolatedAsyncioTestCase):
-    async def test_his_open_turn_is_read_and_shown_about_twice_a_second(self):
+    async def test_callers_open_turn_is_read_and_shown_about_twice_a_second(self):
         audio, posted, _ = bare_audio()
         audio.by_gate = None
         audio.det = OpenTurn(1.2)
         with patch.object(A, "partial_reading", lambda pcm: "check the back"):
             audio._maybe_partial()
             await asyncio.sleep(0.05)
-            audio._maybe_partial()                    # no new half second of his voice: nothing new is read
+            audio._maybe_partial()                    # no new half second of the caller's voice: nothing new is read
             await asyncio.sleep(0.05)
             audio.det.turn += b"\0\0" * 8000
             audio._maybe_partial()

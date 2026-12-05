@@ -1,8 +1,8 @@
-"""The ears: when he starts and stops (Silero VAD + Smart Turn v3), and a transcriber that is
-not allowed to invent words (faster-whisper on this PC's CPU, no key).
+"""The ears: when the caller starts and stops (Silero VAD + Smart Turn v3), and a transcriber that is
+not allowed to invent words (faster-whisper on this machine's CPU, no key).
 
 The rule this module enforces in code: a transcript is one of
-  ok       his words, confident enough to act on;
+  ok       the caller's words, confident enough to act on;
   unsure   something was said but the recogniser is not sure what: the call says "I didn't catch that" and nothing is relayed;
   nothing  no speech in it (a cough, a click, room noise): ignored silently.
 `Heard.relayable` is True only for `ok`; the call refuses to pass anything else on.
@@ -29,14 +29,14 @@ CFG = config.settings()
 VAD_ON = CFG.hearing.vad_on
 VAD_ON_WHILE_VOICE = CFG.hearing.vad_on_voice    # while our voice plays: harder to trigger
 START_SECS = CFG.hearing.start_s
-# THE END OF HIS TURN (L, 2026-11-28). A pause is a turn's end only when it has lasted: Smart Turn alone at 0.35 s ended 328
-# of K's 378 turns, and in 34% of those he went on within 1.5 s (K journal 11-25..28); LiveKit's eot-bench gives Smart
+# THE END OF THE CALLER'S TURN (2026-11-28). A pause is a turn's end only when it has lasted: Smart Turn alone at 0.35 s ended 328
+# of 378 turns in the call journal, and in 34% of those the caller went on within 1.5 s (11-25..28); LiveKit's eot-bench gives Smart
 # Turn v3.2 a 46.8% false cut-off at a 300 ms pause, 22.9% at 600 ms. Now Smart Turn is asked twice:
 #   at FAST_ASK_SECS a SHORT sound (under FAST_VOICED_SECS) ends if Smart Turn is sure (FAST_PROB): "Stop.", "Go on.";
 #   at HOLD_SECS any turn ends if Smart Turn calls it complete;
-#   otherwise the turn ends after MAX_PAUSE_SECS of silence, LONG_MAX_PAUSE_SECS once he has spoken LONG_VOICED_SECS.
+#   otherwise the turn ends after MAX_PAUSE_SECS of silence, LONG_MAX_PAUSE_SECS once the caller has spoken LONG_VOICED_SECS.
 # Design rule: the silence that ends a turn whatever Smart Turn says is 0.6 s, for short and long turns
-# alike (it was 1.4 s, and 2.2 s for a long turn). A pause mid-thought may now end his turn; he can speak over me at any time
+# alike (it was 1.4 s, and 2.2 s for a long turn). A pause mid-thought may now end the caller's turn; the caller can speak over me at any time
 # and I stop. Smart Turn's asks are unchanged (the second ask at HOLD_SECS falls after the 0.6 s end, so it no longer fires).
 PAUSE_SECS = CFG.hearing.pause_s               # first ask (the fast path for short sounds)
 HOLD_SECS = CFG.hearing.hold_s                 # second ask: any complete turn ends here
@@ -47,14 +47,14 @@ EARLY_END_SECS = CFG.hearing.early_end_s
 EARLY_END_EVERY_SECS = CFG.hearing.early_end_every_s
 EARLY_END_PROB = CFG.hearing.early_end_prob
 EARLY_END_MAX_VOICE_SECS = CFG.hearing.early_end_max_voice_s
-# (2026-12-04) the early end's voice limit counts his stretch of talk, as the floor's long quiet does: a turn that starts
+# (2026-12-04) the early end's voice limit counts the caller's stretch of talk, as the floor's long quiet does: a turn that starts
 # within this of the last one's last voice continues it (an answer of several sentences is not ended at each of them)
 STRETCH_GAP_SECS = CFG.floor.long_turn_quiet_s
 FAST_VOICED_SECS = 1.5
 MAX_PAUSE_SECS = CFG.hearing.max_pause_s       # silence that ends a turn whatever Smart Turn says
 LONG_VOICED_SECS = 4.0
 LONG_MAX_PAUSE_SECS = CFG.hearing.long_max_pause_s
-SOFT_TURN_SECS = CFG.hearing.soft_turn_s               # past this, the recording is split at his next pause of SPLIT_PAUSE_SECS (not mid-word at 28 s)
+SOFT_TURN_SECS = CFG.hearing.soft_turn_s               # past this, the recording is split at the caller's next pause of SPLIT_PAUSE_SECS (not mid-word at 28 s)
 SPLIT_PAUSE_SECS = CFG.hearing.split_pause_s
 PREROLL_SECS = 0.4
 MAX_TURN_SECS = CFG.hearing.max_turn_s                # Moonshine was trained on clips up to 30 s
@@ -62,7 +62,7 @@ MAX_TURN_SECS = CFG.hearing.max_turn_s                # Moonshine was trained on
 ENGINE = CFG.hearing.engine                           # moonshine (default) | whisper
 MOONSHINE_SIZE = CFG.hearing.moonshine_size
 WHISPER_MODEL = CFG.hearing.whisper_model
-# gates (see transcribe()): measured on this PC, NOTES-voice-prototype.md
+# gates (see transcribe()): measured on this machine, NOTES-voice-prototype.md
 MIN_LOGPROB = CFG.hearing.min_logprob            # mean token log-probability (3 words or more)
 MIN_LOGPROB_SHORT = CFG.hearing.min_logprob_short # one or two words ("Stop." scores -0.75 to -0.86 clean)
 LOW_TOKEN_LOGPROB = -1.6                                                     # a token the model gave under 20 %
@@ -70,7 +70,7 @@ MAX_LOW_SHARE = CFG.hearing.max_low_share         # share of guessed tokens/word
 MAX_NO_SPEECH = CFG.hearing.max_no_speech
 MAX_COMPRESSION = 2.4
 MIN_WORD_PROB = CFG.hearing.min_word_prob        # share of words below this decides `unsure`
-# What Whisper writes when it is handed noise or silence (its training captions). Never his words on a call.
+# What Whisper writes when it is handed noise or silence (its training captions). Never the caller's words on a call.
 _STOCK = re.compile(r"^(thanks? (you )?(for watching|for listening)|thank you( very much)?|please subscribe|subtitles by.*|"
                     r"you|bye|\.+|so|okay|oh|uh+|um+|hmm+|mm+|i'm sorry)[.!?, ]*$", re.I)
 
@@ -95,7 +95,7 @@ class Heard:
 class Ears:
     """The recogniser, loaded once. transcribe() is blocking: call it in an executor.
 
-    Default: Moonshine base (moonshine.py), which encodes only what was said: 0.05-0.5 s per turn on this PC.
+    Default: Moonshine base (moonshine.py), which encodes only what was said: 0.05-0.5 s per turn on this machine.
     hearing.engine = "whisper": faster-whisper (0.6-2.5 s per turn here: it always encodes 30 s). Measured 2026-11-12."""
 
     def __init__(self, engine=ENGINE, model=None):
@@ -181,7 +181,7 @@ class Ears:
 
     @staticmethod
     def with_holes(h: Heard, missing_ms: float):
-        """The audio of this turn had holes (the capture lost blocks): whatever the recogniser wrote is not his words."""
+        """The audio of this turn had holes (the capture lost blocks): whatever the recogniser wrote is not the caller's words."""
         if h.verdict == "ok":
             h.verdict, h.why = "unsure", f"{round(missing_ms)} ms of this turn's audio never arrived from the microphone"
         return h
@@ -191,7 +191,7 @@ class TurnDetector:
     """PCM in (any chunking) -> events, by Silero VAD and Smart Turn v3.
 
     feed() returns a list of events:
-      ("start", t)                         he started speaking (confirmed after START_SECS of voice)
+      ("start", t)                         the caller started speaking (confirmed after START_SECS of voice)
       ("pause", audio_bytes, kind)         silence: the caller asks Smart Turn and answers with pause_verdict(). kind is
                                            "early" (from early_end_s, every early_end_every_s, before pause_s), "first"
                                            (pause_s) or "hold" (hold_s)
@@ -225,7 +225,7 @@ class TurnDetector:
         self.asking = None              # the kind of the last ask reported ("early" | "first" | "hold")
         self.quiet_confs = []           # the voice activity of each window of the current silence (the early reading's tail)
         self.ended_quiet = []           # the same, of the turn that ended last (read by the early reading at the end)
-        # his stretch of talk: voice of the turns before this one that followed each other with gaps under STRETCH_GAP_SECS
+        # the caller's stretch of talk: voice of the turns before this one that followed each other with gaps under STRETCH_GAP_SECS
         self.stretch_secs, self.last_end_t = 0.0, None
         self.last_voice_t = None
         self.conf = 0.0
@@ -294,7 +294,7 @@ class TurnDetector:
         return out
 
     def begin_stretch(self, start_t):
-        """A turn of his opens at start_t (by the detector, or by the gate over my voice): it continues his stretch of talk
+        """A turn of the caller's opens at start_t (by the detector, or by the gate over my voice): it continues the caller's stretch of talk
         if it starts within STRETCH_GAP_SECS of the last turn's last voice, else a new stretch begins."""
         if self.last_end_t is None or start_t - self.last_end_t > STRETCH_GAP_SECS:
             self.stretch_secs = 0.0
@@ -303,12 +303,12 @@ class TurnDetector:
         """Smart Turn's answer for the pause just reported. Returns an ("end", ...) event or None (keep listening)."""
         if self.turn is not None and self.asking == "early" and not self.asked:
             if self.silence < self.early_end_secs - 1e-6:
-                return None             # he started again while the model was thinking
+                return None             # the caller started again while the model was thinking
             if complete and prob is not None and prob >= self.early_end_prob:
                 return self._end(f"smart turn: complete early (p={prob:.2f}, {self.silence:.2f} s of silence)")
             return None                 # unsure: the asks at pause_s and the silence wait decide, as before
         if self.turn is None or not self.asked or self.silence < self.pause_secs - 1e-6:
-            return None                 # he started again while the model was thinking
+            return None                 # the caller started again while the model was thinking
         if self.asked == 1 and not (prob is not None and prob >= FAST_PROB):
             return None                 # the first ask ends a turn Smart Turn is sure of (round 6: any length); the rest wait
         if complete:
@@ -321,7 +321,7 @@ class TurnDetector:
         self.stretch_secs, self.last_end_t = self.stretch_secs + wins * WIN_SECS, t_end
         self.reset()
         # (2026-12-04) the next turn's pre-roll runs on from this one's end: a turn that ends early (after 0.2 s of
-        # silence) may be followed by his voice within a few windows, and that voice's soft onset lies in this turn's tail
+        # silence) may be followed by the caller's voice within a few windows, and that voice's soft onset lies in this turn's tail
         self.pre = (audio or b"")[-int(PREROLL_SECS * RATE) * 2:]
         return ("end", audio, wins * WIN_SECS, t_end, why)
 

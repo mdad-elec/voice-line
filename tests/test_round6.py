@@ -1,9 +1,9 @@
 """Round 6 (design rules).
 1. The stop, in two speeds: pause at once (NEAR_WINS) only when the near-end signal AND the gate's waveform/canceller test
    agree it is not my own sound; on the near-end signal alone, pause only after NEAR_SLOW_WINS.
-2. Whose sound: a sound that began over my voice (or its tail) is his only if the near-end signal fired during it. If it
-   did not, it is my echo whatever the readings say: silence. If it did, it is his: typed at once (unsure + the second
-   reading when they differ); "I didn't catch that" only for his sound with no words.
+2. Whose sound: a sound that began over my voice (or its tail) is the caller's only if the near-end signal fired during it. If it
+   did not, it is my echo whatever the readings say: silence. If it did, it is the caller's: typed at once (unsure + the second
+   reading when they differ); "I didn't catch that" only for the caller's sound with no words.
 Run: python3 -m unittest discover -s tests -p 'test_round6.py'
 """
 import pathlib
@@ -41,14 +41,14 @@ class Whose_sound(unittest.TestCase):
         self.assertEqual(type(e).__name__, "HearingUncertain")
         self.assertIs(e.evidence.get("clarify"), False)
 
-    def test_with_near_end_voice_disagreeing_readings_are_his_typed_unsure(self):
+    def test_with_near_end_voice_disagreeing_readings_are_callers_typed_unsure(self):
         e = heard(GARBLED, near=True)
         self.assertEqual(type(e).__name__, "HisTurnEnd")
         self.assertEqual(e.text, "the failures are the overlap")
         self.assertEqual(e.other, "the failure is the over lap")
         self.assertIs(e.evidence.get("lexical_uncertain"), True)
 
-    def test_his_sound_with_no_words_is_didnt_catch(self):
+    def test_callers_sound_with_no_words_is_didnt_catch(self):
         e = heard((Reading("parakeet tdt int8", ""), Reading("moonshine base", "")), near=True)
         self.assertEqual(type(e).__name__, "HearingUncertain")
         self.assertIs(e.evidence.get("clarify"), True)

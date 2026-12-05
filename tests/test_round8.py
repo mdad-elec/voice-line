@@ -1,5 +1,5 @@
-"""Round 8 design rules: echo typed into his session is the worst fault.
-1. A sound that began over my voice is posted as his only when the canceller signal AND the gate agree (near_both), and
+"""Round 8 design rules: echo typed into the caller's session is the worst fault.
+1. A sound that began over my voice is posted as the caller's only when the canceller signal AND the gate agree (near_both), and
    its words are not mostly the text I was speaking then (own-text guard: word pairs, or for one word the word itself).
 3. Stop words silence the line even if only the canceller fired, unless I was saying that word then.
 Run: python3 -m unittest discover -s tests -p 'test_round8.py'"""
@@ -35,7 +35,7 @@ class Posting(unittest.TestCase):
         names, _ = heard("check the backups on box three", both=False, any_=True)
         self.assertNotIn("HisTurnEnd", names)
 
-    def test_both_agree_posts_his_words(self):
+    def test_both_agree_posts_callers_words(self):
         names, _ = heard("check the backups on box three", both=True, any_=True)
         self.assertEqual(names, ["HisTurnEnd"])
 
@@ -80,7 +80,7 @@ class One_word_over_my_voice(unittest.TestCase):
 
 class Stop_words(unittest.TestCase):
     """Design rule B2 (2026-11-28): no special stop words; "stop" is ordinary speech under the same two
-    guards. (His voice still pauses the line like any interruption: that is the near-end pause, not a word.)"""
+    guards. (The caller's voice still pauses the line like any interruption: that is the near-end pause, not a word.)"""
 
     def test_a_stop_word_on_the_canceller_alone_is_not_special(self):
         names, e = heard("Stop.", both=False, any_=True)

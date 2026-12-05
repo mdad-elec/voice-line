@@ -1,7 +1,7 @@
-"""A Codex turn that died unspoken is run once more; if the copy had already saved his words, they are not sent again.
+"""A Codex turn that died unspoken is run once more; if the copy had already saved the caller's words, they are not sent again.
 
 Before the retry the copy's saved session is read (bounded, on the copy's own reader thread): when its last message from
-him already holds the words, the turn is resumed with providers.codex.RETRY_NOTE instead, so his message is in its history once.
+the caller already holds the words, the turn is resumed with providers.codex.RETRY_NOTE instead, so the caller's message is in its history once.
 When they were not saved, or the saved session cannot be read, the words are sent again as before.
 Run: python3 -m unittest discover -s tests -p 'test_retry_saved.py'"""
 import json

@@ -52,7 +52,7 @@ def counts(evs, turns_):
 
 def items(evs, tools_by_id=None):
     """(at, weight, line) for the digest: consequential calls, failures (at the failed result; its call looked up in
-    `tools_by_id` when it came in an earlier look), background results, his prompts, its replies."""
+    `tools_by_id` when it came in an earlier look), background results, the caller's prompts, its replies."""
     tools = dict(tools_by_id or {})
     tools.update({e["id"]: e for e in evs if e["k"] == "tool"})
     failed = {e["id"] for e in evs if e["k"] == "result" and e["error"]}

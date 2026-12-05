@@ -1,5 +1,5 @@
 """A reply's refs are the copy's turn ("t3"), and the copy's turns count from 1 again at every call while the thread keeps
-every call. What he heard of a reply is what sounded on THIS call: a sentence an earlier call's turn of the same number
+every call. What the caller heard of a reply is what sounded on THIS call: a sentence an earlier call's turn of the same number
 spoke is never told to the copy as heard now."""
 import pathlib
 import sys
@@ -36,7 +36,7 @@ class Refs_are_per_call(unittest.TestCase):
 
     def test_a_reply_that_never_sounded_is_not_said_not_a_cut(self):
         c = self.c
-        c.step(C.HisVoiceOn(), 101.0)                        # (he is speaking: the copy's sentence is held)
+        c.step(C.HisVoiceOn(), 101.0)                        # (the caller is speaking: the copy's sentence is held)
         c.step(C.TalkerSays("A new sentence about the garden.", 2), 101.1)
         out = c.step(he("something else"), 102.0)
         self.assertEqual([e for e in out if isinstance(e, C.TalkerCut)], [])
@@ -55,7 +55,7 @@ class Refs_are_per_call(unittest.TestCase):
         self.assertEqual(cut[0].heard, ())
         self.assertEqual(cut[0].unheard, ("A new sentence about the garden.",))
 
-    def test_his_words_are_unanswered_when_only_an_earlier_call_spoke_that_turn(self):
+    def test_callers_words_are_unanswered_when_only_an_earlier_call_spoke_that_turn(self):
         line = types.SimpleNamespace(core=self.c)
         self.assertFalse(runtime.Line._answered(line, 2))
         out = self.c.step(C.TalkerSays("A new sentence about the garden.", 2), 101.0)

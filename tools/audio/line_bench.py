@@ -7,8 +7,8 @@ Prints aggregate numbers only (JSON). Heavy: run one at a time:
 
   TEST_VOICES=<fixture folder> python tools/audio/line_bench.py echo --out echo.json   (models: from the configuration)
 
-Scenarios: echo (the line talks, nobody else: every cut, duck and admitted word is false), barge (he speaks over the
-line at set offsets: cut latency, missed cuts, words), hear (his clips alone, clean and long: WER per recogniser and as
+Scenarios: echo (the line talks, nobody else: every cut, duck and admitted word is false), barge (the caller speaks over the
+line at set offsets: cut latency, missed cuts, words), hear (the caller's clips alone, clean and long: WER per recogniser and as
 delivered, fragments per utterance; noise only: invented words), all.
 """
 from __future__ import annotations
@@ -323,7 +323,7 @@ class Run:
 
 
 # ------------------------------------------------------------------------------------------------------- scenarios
-ECHO_PATHS = [  # (D ms, steady dB, burst dB): the spread of K's per-call measurements (echo path -120..-40, onset -120..-10)
+ECHO_PATHS = [  # (D ms, steady dB, burst dB): the spread of an earlier build's per-call measurements (echo path -120..-40, onset -120..-10)
     (120, -60, -30), (250, -60, -30), (400, -60, -30),
     (250, -45, -20), (400, -45, -20), (250, -35, -12),
 ]
@@ -343,7 +343,7 @@ async def echo_case(cfg, leg_duck):
     return {"path": cfg.label(), "cuts": sum(e[1] == "cut" for e in r.events), "ducks": sum(e[1] == "duck" for e in r.events),
             "his_on": sum(e[1] == "his_on" for e in r.events), "admitted_lines": sum(e[1] == "heard" for e in r.events),
             "admitted_words_of_own_voice": false_words, "uncertain": sum(e[1] == "uncertain" for e in r.events),
-            # what the line would answer to nobody: the copy's reply for an admitted line, "I didn't catch that." for his-sound
+            # what the line would answer to nobody: the copy's reply for an admitted line, "I didn't catch that." for the caller's-sound
             "admitted_own_speech": [(e[2], e[5], e[6], e[7]) for e in r.events if e[1] == "heard"],     # (the line's own words: no one else's)
             "spoken_replies_to_echo": sum(e[1] == "heard" or (e[1] == "uncertain" and e[4]) for e in r.events),
             "spoken_uncertain_reasons": [e[2] for e in r.events if e[1] == "uncertain" and e[4]],
@@ -397,7 +397,7 @@ REPLY_CLIPS = ["say_yes", "go_on", "cmd_stop", "yes_two", "say_again", "voice_us
 
 
 async def reply_case(cfg, leg_duck, gaps=(0.3, 0.8)):
-    """His short reply soon after my sentence ends (inside the echo tail): accepted with words, or lost."""
+    """The caller's short reply soon after my sentence ends (inside the echo tail): accepted with words, or lost."""
     r = Run(cfg, leg_duck)
     rows = []
 
@@ -489,7 +489,7 @@ async def main():
     p = argparse.ArgumentParser()
     p.add_argument("scenario", choices=["echo", "barge", "hear", "reply", "all"])
     p.add_argument("--paths", default="all", help="indices into ECHO_PATHS, comma separated, or all")
-    p.add_argument("--leg-duck", type=int, default=1, help="1: the leg lowers its output on a duck (K, L); 0: it does not (J over WebRTC)")
+    p.add_argument("--leg-duck", type=int, default=1, help="1: the leg lowers its output on a duck (earlier builds); 0: it does not")
     p.add_argument("--loss", type=float, default=0.02)
     p.add_argument("--label", default="")
     p.add_argument("--out", type=pathlib.Path)

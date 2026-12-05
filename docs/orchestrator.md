@@ -108,8 +108,8 @@ store, nothing else:
       [15:20Z] background completed: Agent "review the diff" — no blocking issues
       [15:10Z] wrote «The redirect now keeps the next= target …»
 
-- What it is trying to do: its title, its first prompt, and his last prompts in the window.
-- What it did: his prompts and its replies; consequential tool calls: file edits and writes, shell commands, commits,
+- What it is trying to do: its title, its first prompt, and the caller's last prompts in the window.
+- What it did: the caller's prompts and its replies; consequential tool calls: file edits and writes, shell commands, commits,
   pushes, merges, PRs, deploys and restarts, every failed tool call; subagents it launched and background work whose
   result came back (task notifications in Claude Code; Codex subagents are their own sessions).
 - Its running turn in one line: what it is doing now and since when.
@@ -124,9 +124,9 @@ A call that comes before the first pass ends gets "still being read" and uses `r
 wait on a full pass.
 
 **At pick-up, unasked.** The line checks the sessions itself at the start of every call: the pick-up note tells the
-talker to open with the delta, before he asks: a greeting and, from the digests, what the sessions did since the last
+talker to open with the delta, before the caller asks: a greeting and, from the digests, what the sessions did since the last
 call, most important first (finished, failed, a PR, a commit or deploy, background work that came back, a session
-waiting for him, what is running now), in two or three spoken sentences, then an offer of more; or, briefly, that
+waiting for the caller, what is running now), in two or three spoken sentences, then an offer of more; or, briefly, that
 nothing happened.
 
 ### Reading a whole session
@@ -161,6 +161,6 @@ a message handed to a terminal session. The talker decides what to say (its inst
 | A run dies or ends with an error | Update `failed: <why>` (exit status, the CLI's error text cut short); the lock is released; its queue is kept and told. |
 | A run puts out nothing for `copy.silent_turn_s` | Killed as hung; update `failed: no output`. |
 | Unknown handle or id | The tool answers so, and suggests `list_sessions`. |
-| The bridge socket is gone | The MCP server answers each tool call with the error; the talker tells him it cannot reach the sessions. |
+| The bridge socket is gone | The MCP server answers each tool call with the error; the talker tells the caller it cannot reach the sessions. |
 | The call ends | Runs go on (they are the sessions' own work); their later events are not delivered (no talker); the next call's index shows their state. |
 | The line stops | Its runs are stopped (interrupt, then kill) and their locks go with the process. |
