@@ -356,9 +356,9 @@ model = ""
 
 # ---- Turn-taking: when the line may start speaking
 [floor]
-# Nothing of the line's starts this soon after the caller's last voice. Unit: s. Variable:
-# VOICE_LINE_FLOOR_QUIET_AFTER_HIM_S.
-#quiet_after_him_s = 0.3
+# Nothing of the line's starts this soon after the caller's last voice. (Formerly floor.quiet_after_him_s, still
+# accepted.) Unit: s. Variable: VOICE_LINE_FLOOR_QUIET_AFTER_CALLER_S.
+#quiet_after_caller_s = 0.3
 # A turn of the caller's this long may be a pause to think ... Unit: s. Variable: VOICE_LINE_FLOOR_LONG_TURN_S.
 #long_turn_s = 4.0
 # ... so after it the line waits this long after the caller's last voice. (1.8 s since 2026-12-05: the reply is now

@@ -95,6 +95,8 @@ def main(argv=None):
     elif a.command == "check-config":
         print(f"# configuration file: {cfg.source or 'none (defaults and VOICE_LINE_* variables only)'}")
         print(config.render(cfg))
+        for note in getattr(cfg, "deprecated", []):
+            print(f"deprecated: {note}", file=sys.stderr)
         why = check(cfg)
         if why:
             print(why, file=sys.stderr)

@@ -117,3 +117,43 @@ class OneReader(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OldNames(unittest.TestCase):
+    """floor.quiet_after_him_s was renamed floor.quiet_after_caller_s: the old name still works, with a note; both is an error."""
+
+    def test_the_new_name(self):
+        cfg = config.build({"floor": {"quiet_after_caller_s": 0.5}}, env={})
+        self.assertEqual(cfg.floor.quiet_after_caller_s, 0.5)
+        self.assertEqual(cfg.deprecated, [])
+
+    def test_the_old_name_is_accepted_with_a_note(self):
+        cfg = config.build({"floor": {"quiet_after_him_s": 0.4}}, env={})
+        self.assertEqual(cfg.floor.quiet_after_caller_s, 0.4)
+        self.assertEqual(len(cfg.deprecated), 1)
+        self.assertIn("floor.quiet_after_him_s is the old name of floor.quiet_after_caller_s", cfg.deprecated[0])
+        env = config.build({}, env={"VOICE_LINE_FLOOR_QUIET_AFTER_HIM_S": "0.7"})
+        self.assertEqual(env.floor.quiet_after_caller_s, 0.7)
+        self.assertIn("VOICE_LINE_FLOOR_QUIET_AFTER_CALLER_S", env.deprecated[0])
+
+    def test_both_names_is_an_error_naming_both(self):
+        with self.assertRaises(config.ConfigError) as e:
+            config.build({"floor": {"quiet_after_him_s": 0.4, "quiet_after_caller_s": 0.5}}, env={})
+        self.assertIn("floor.quiet_after_him_s", str(e.exception))
+        self.assertIn("floor.quiet_after_caller_s", str(e.exception))
+        with self.assertRaises(config.ConfigError):
+            config.build({}, env={"VOICE_LINE_FLOOR_QUIET_AFTER_HIM_S": "1", "VOICE_LINE_FLOOR_QUIET_AFTER_CALLER_S": "2"})
+
+    def test_check_config_prints_the_note(self):
+        import contextlib
+        import io
+        import tempfile
+        from voice_line import cli
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d) / "voice-line.toml"
+            f.write_text("[floor]\nquiet_after_him_s = 0.4\n")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                cli.main(["--config", str(f), "check-config"])
+            self.assertIn("deprecated: ", err.getvalue())
+            self.assertIn("quiet_after_caller_s", err.getvalue())

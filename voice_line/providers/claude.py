@@ -137,6 +137,7 @@ class TalkerConfig:
     update_rule: str | None = None
     work_busy: object = None        # () -> True while work the talker started runs (the thinking sound)
     show_own_tools: bool = False    # the talker's own tool calls are shown under the orb (the orchestrator mode)
+    session_title: object = None    # a session's handle or cli:id -> its title (the talker's tool lines name it by it)
 
 
 class ForkTalker:

@@ -159,6 +159,28 @@ class Orchestrator:
             return hits[0]
         raise LookupError(f"no single session named «{ref}»; use a handle from the index or list_sessions")
 
+    def title_of(self, ref):
+        """A session's handle or cli:id -> what to call it on the call page: its title (or first prompt), else its CLI
+        and folder name. Cached per session; never raises."""
+        cache = self.__dict__.setdefault("_titles", {})
+        try:
+            cli, sid = self.resolve(ref)
+        except LookupError:
+            return None
+        if (cli, sid) in cache:
+            return cache[(cli, sid)]
+        try:
+            s = self.stores[cli].find(sid)
+        except Exception:  # noqa: BLE001
+            s = None
+        label = self.adapters[cli].label if cli in self.adapters else cli
+        title = (s.title or s.first) if s else ""
+        if not title:
+            where = os.path.basename((s.folder if s else "") or "") or "?"
+            title = f"{label} in {where}"
+        cache[(cli, sid)] = " ".join(title.split())
+        return cache[(cli, sid)]
+
     # ------------------------------------------------------------------------------------------------ tools
     def call(self, tool, args):
         fn = getattr(self, "t_" + tool, None)

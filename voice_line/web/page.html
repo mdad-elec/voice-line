@@ -562,7 +562,7 @@ function drawReady() {
 }
 setInterval(drawReady, 100);        /* (level: the call's own state changes it too, without a message) */
 
-/* ---------- the working session's tool calls under the orb: icon + command, newest first ---------- */
+/* ---------- tool calls under the orb (the talker's own and the sessions'): an icon for what each does + its words, newest first ---------- */
 var TOOL_SHOWN = 4, TOOL_FADE_S = 20, TOOL_RANK = [1, 0.6, 0.35, 0.18];
 var TOOL_ICON = {
 	shell: '<path d="M5 7l5 5-5 5M12 18h7"/>',
@@ -571,7 +571,16 @@ var TOOL_ICON = {
 	search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
 	web: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.7 2.6 2.7 13.4 0 16M12 4c-2.7 2.6-2.7 13.4 0 16"/>',
 	agent: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v3a4 4 0 0 0 4 4h5.5"/>',
-	other: '<rect x="6" y="6" width="12" height="12" rx="2"/>'
+	git: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11a6 6 0 0 1-6 6H8"/>',
+	'session-read': '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>',
+	'session-list': '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
+	'session-send': '<path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/>',
+	'session-start': '<path d="M7 4l13 8-13 8z"/>',
+	'session-stop': '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+	'session-fork': '<circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/><path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5"/>',
+	'session-settings': '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+	models: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>',
+	other: '<path d="M14.5 6.5a4 4 0 0 0-5.3 5.3L4 17l3 3 5.2-5.2a4 4 0 0 0 5.3-5.3l-2.5 2.5-2.5-.5-.5-2.5z"/>'
 };
 var toolSeen = new Map(), toolRows = [];
 function onTools(rows) {
