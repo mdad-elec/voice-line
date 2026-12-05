@@ -43,7 +43,7 @@ dependencies = [
     "aiohttp>=3.14.5,<4",
     # the WebRTC leg
     "aiortc>=1.15.0,<2",
-    "aioice>=0.10.2,<0.11",
+    "aioice>=0.10.2,<0.16",
     # (aiortc's DTLS handshake never completes with cryptography 51: tests/test_rtc_cue.py's real track times out)
     "cryptography>=50.0.2,<51",
     "av>=17.1.0,<18",
