@@ -102,7 +102,7 @@ try {
       // (Chromium's libnspr4/libnss3 when the system has none: unpack them without root under runtime/chromelibs)
       [path.join(root, 'runtime/chromelibs/root/usr/lib/x86_64-linux-gnu')].find(fs.existsSync) || '' },
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
-      '--use-file-for-fake-audio-capture=' + path.join(run, 'his.wav') + '%noloop', '--autoplay-policy=no-user-gesture-required'] });
+      '--use-file-for-fake-audio-capture=' + path.join(run, 'caller.wav') + '%noloop', '--autoplay-policy=no-user-gesture-required'] });
   const origin = `http://127.0.0.1:${LEG}`;
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await context.grantPermissions(['microphone'], { origin });
@@ -165,15 +165,15 @@ try {
   // (a sound of mine that started while the caller's voice was on: when (wall clock and script time) and inside which of the caller's windows)
   R.overlaps = starts.filter(e => inside(e.t)).map(e => { const w = mics.find(([x, y]) => e.t >= x + 150 && e.t <= y);
     return { wall: new Date(origin0 + e.t).toISOString(), script_s: onset0 === undefined ? null : +((e.t - onset0) / 1000 + plan.clips[0].start).toFixed(2),
-      his_window_s: w ? [+((w[0] - onset0) / 1000 + plan.clips[0].start).toFixed(2), +((w[1] - onset0) / 1000 + plan.clips[0].start).toFixed(2)] : null }; });
+      caller_window_s: w ? [+((w[0] - onset0) / 1000 + plan.clips[0].start).toFixed(2), +((w[1] - onset0) / 1000 + plan.clips[0].start).toFixed(2)] : null }; });
   R.plan = plan.clips.map(c => [c.clip, c.start, c.end]);
   const at = s => onset0 + (s - plan.clips[0].start) * 1000;
-  R.first_sound_ms_after_his_last_word = plan.clips.map(c => { if (onset0 === undefined) return null; const t1 = at(c.end);
+  R.first_sound_ms_after_the_callers_last_word = plan.clips.map(c => { if (onset0 === undefined) return null; const t1 = at(c.end);
     const o = m.find(e => e.k === 'out_on' && e.t > t1); return { clip: c.clip, ms: o ? Math.round(o.t - t1) : null }; });
-  const he = call.filter(l => / {2}I heard: /.test(l));
+  const heard = call.filter(l => / {2}I heard: /.test(l));
   const norm = s => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
-  const heWords = new Set(he.flatMap(norm));
-  const share = plan.clips.map(c => { const w = norm(c.text); return { clip: c.clip, words: +(w.filter(x => heWords.has(x)).length / w.length).toFixed(2) }; });
+  const heardWords = new Set(heard.flatMap(norm));
+  const share = plan.clips.map(c => { const w = norm(c.text); return { clip: c.clip, words: +(w.filter(x => heardWords.has(x)).length / w.length).toFixed(2) }; });
   const spoken = thread.filter(e => e.k === 'me').map(e => e.text || '');
   // the line's own sentences (not the copy's) are only its few fixed lines (core.LINES)
   const fixed = JSON.parse(execFileSync(python, ['-c', 'import json; from voice_line import core; print(json.dumps(list(core.LINES.values())))'], { cwd: root, encoding: 'utf8' }));
@@ -186,28 +186,28 @@ try {
     numbers_cover_nothing: { pass: [at390, at1440].every(x => !x.covers_call_button && x.takes_no_room && x.behind_the_text),
       at390: { call: at390.covers_call_button, no_room: at390.takes_no_room, behind: at390.behind_the_text, h: at390.tele.h },
       at1440: { call: at1440.covers_call_button, no_room: at1440.takes_no_room, behind: at1440.behind_the_text, h: at1440.tele.h } },
-    timing_line_per_answered_turn: { pass: timing.length >= 1 && timing.length <= he.length && call.some(l => l.includes('  timing: pick-up · talker ready')),
-      timing_lines: timing.length, his_lines: he.length },
+    timing_line_per_answered_turn: { pass: timing.length >= 1 && timing.length <= heard.length && call.some(l => l.includes('  timing: pick-up · talker ready')),
+      timing_lines: timing.length, caller_lines: heard.length },
   };
   R.checks = STAND_IN ? {
     ...numbersChecks,
-    nothing_started_over_him: { pass: m.filter(e => e.k === 'say' && inside(e.t)).length === 0 && starts.filter(e => inside(e.t)).length === 0 },
+    nothing_started_over_caller: { pass: m.filter(e => e.k === 'say' && inside(e.t)).length === 0 && starts.filter(e => inside(e.t)).length === 0 },
     every_utterance_reached_the_copy: { pass: share.every(s => s.words >= 0.6), share },
-    each_reply_spoken: { pass: call.filter(l => l.includes('  I said:')).length >= he.length },
+    each_reply_spoken: { pass: call.filter(l => l.includes('  I said:')).length >= heard.length },
   } : {
     ...numbersChecks,
-    nothing_started_over_him: { pass: m.filter(e => e.k === 'say' && inside(e.t)).length === 0 && starts.filter(e => inside(e.t)).length === 0,
+    nothing_started_over_caller: { pass: m.filter(e => e.k === 'say' && inside(e.t)).length === 0 && starts.filter(e => inside(e.t)).length === 0,
       say_over: m.filter(e => e.k === 'say' && inside(e.t)).length, sound_over: starts.filter(e => inside(e.t)).length },
     every_utterance_reached_the_copy: { pass: share.every(s => s.words >= 0.6), share },
     none_reached_the_working_session_directly: { pass: wUser.every(t => t.startsWith('[my phone call') || t === 'Continue.' || t.startsWith('Create notes.txt')),
       working_user_messages: wUser.map(t => t.slice(0, 60)) },
     // (each of the caller's turns: my answer sounded (said, or cut by the caller's voice), or the caller's next words came first and I answered both)
-    each_reply_spoken: { pass: call.filter(l => / {2}(I said|I was cut before saying|superseded): /.test(l)).length >= he.length,
+    each_reply_spoken: { pass: call.filter(l => / {2}(I said|I was cut before saying|superseded): /.test(l)).length >= heard.length,
       said: call.filter(l => l.includes('  I said:')).length, cut: call.filter(l => l.includes('  I was cut before saying:')).length,
-      superseded: call.filter(l => l.includes('  superseded:')).length, his_lines: he.length },
+      superseded: call.filter(l => l.includes('  superseded:')).length, caller_lines: heard.length },
     flag_marker_and_named_lines_read: { pass: flagLines.length > 0 && wUser.some(t => /· (do|decided|direction) · read /.test(t)) && wCmds.some(c => c.includes(path.basename(callFile))),
       flags: flagLines.length },
-    cut_recorded_with_what_he_heard: { pass: call.some(l => l.includes('  I was cut before saying:')) },
+    cut_recorded_with_what_the_caller_heard: { pass: call.some(l => l.includes('  I was cut before saying:')) },
     ended_marker_posted: { pass: call.some(l => l.includes('  call: ended')) && !call.slice(call.findIndex(l => l.includes('  call: ended'))).some(l => l.includes('not delivered')) },
     own_sentences_only_fixed_lines: { pass: own.every(t => fixed.includes(t)), hits: own.filter(t => !fixed.includes(t)) },
   };

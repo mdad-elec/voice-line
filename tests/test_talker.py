@@ -91,10 +91,10 @@ class Call_record(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             r = call_record.CallRecord(pathlib.Path(d) / "call.txt")
             self.assertEqual(r.add("call", "started"), 1)
-            self.assertEqual(r.add("he", "check the backups"), 2)
+            self.assertEqual(r.add("caller", "check the backups"), 2)
             self.assertEqual(r.lines, 2)
             text = (pathlib.Path(d) / "call.txt").read_text().splitlines()
-            self.assertTrue(text[1].endswith("he: check the backups"), text)
+            self.assertTrue(text[1].endswith("caller: check the backups"), text)
 
 
 class Mouth:
@@ -135,11 +135,11 @@ class End_to_end(unittest.TestCase):
             mouth.line, line.mouth = line, mouth
             line.boot()
             line.feed(C.CallStart("c1"))
-            line.feed(C.HisTurnEnd("hello, what is going on", evidence={"lexical_uncertain": False}))
+            line.feed(C.CallerTurnEnd("hello, what is going on", evidence={"lexical_uncertain": False}))
             self.assertTrue(wait(lambda: (line.pump(), mouth.said[-2:])[1] == ["I heard you.", "Here is my answer."]), mouth.said)
-            line.feed(C.HisTurnEnd("please flag this to the work", evidence={"lexical_uncertain": False}))
+            line.feed(C.CallerTurnEnd("please flag this to the work", evidence={"lexical_uncertain": False}))
             self.assertTrue(wait(lambda: (line.pump(), any("· do · read " in t for t in door.posted()))[1]))
-            line.feed(C.CallEnd("he hung up"))
+            line.feed(C.CallEnd("the caller hung up"))
             posts = door.posted()
             self.assertTrue(posts[0].startswith("[my phone call c1 · started ·"), posts)
             self.assertTrue(posts[-1].startswith("[my phone call c1 · ended ·"), posts)

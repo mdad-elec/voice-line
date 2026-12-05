@@ -96,7 +96,7 @@ class Reader(unittest.IsolatedAsyncioTestCase):
                 if any(x.startswith("first-reading measure") for x in logs):
                     break
             task.cancel()
-        turns = [e for e in emitted if isinstance(e, C.HisTurnEnd)]
+        turns = [e for e in emitted if isinstance(e, C.CallerTurnEnd)]
         self.assertEqual(len(turns), 1)
         self.assertEqual((turns[0].text, turns[0].other), ("Merge the rest.", "Merge the test."), "the current way acts")
         line = next(x for x in logs if x.startswith("first-reading measure: "))

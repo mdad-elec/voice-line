@@ -158,7 +158,7 @@ class Line_with_fork(unittest.TestCase):
     def test_the_working_sessions_own_answer_is_never_spoken_in_talker_mode(self):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: (self.line.pump(), len(self.mouth.said))[1] == 2))
-        self.line.feed(C.HisTurnEnd("hello there", evidence={"lexical_uncertain": False}))
+        self.line.feed(C.CallerTurnEnd("hello there", evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (self.line.pump(), len(self.mouth.said))[1] == 4))
         write(self.rec, [row_said("Here is my long answer from the desk.", 3), row_end(4)])
         self.line.poll()
@@ -170,13 +170,13 @@ class Line_with_fork(unittest.TestCase):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: (self.line.pump(), len(self.mouth.said))[1] == 2))
         self.settle()
-        self.line.feed(C.HisVoiceOn())
+        self.line.feed(C.CallerVoiceOn())
         write(self.rec, [row_said("Done.", 3), row_end(4)])
         self.line.poll()
         self.line.update_newest -= 2
         self.settle()
         self.assertEqual(len(self.sent()), 1)
-        self.line.feed(C.HisVoiceOff())
+        self.line.feed(C.CallerVoiceOff())
         self.settle()
         self.assertEqual(len(self.sent()), 2)
         self.settle()
@@ -185,7 +185,7 @@ class Line_with_fork(unittest.TestCase):
     def test_callers_words_during_the_pick_up_interrupt_it_and_go_next(self):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: len(self.sent()) == 1))
-        self.line.feed(C.HisTurnEnd("hello, what is going on", evidence={"lexical_uncertain": False}))
+        self.line.feed(C.CallerTurnEnd("hello, what is going on", evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (self.line.pump(), len(self.sent()))[1] == 2))
         self.assertIn("what is going on", self.sent()[1])
         self.assertTrue(wait(lambda: (self.line.pump(), self.mouth.said[-2:])[1] == ["I heard you.", "Here is my answer."]))

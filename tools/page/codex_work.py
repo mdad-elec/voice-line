@@ -19,8 +19,8 @@ def setup(d):
     r = subprocess.run(["codex", "exec", "--json", "-m", MODEL, "--skip-git-repo-check", "--ignore-user-config", "-s",
                         "workspace-write", "-C", str(d),
                         "Create notes.txt containing 'alpha' and plan.txt containing 'beta'. Then write pending.md listing "
-                        "two things waiting on the owner: 1. rename notes.txt to readme.txt; 2. add todo.txt containing "
-                        "'gamma'. Say in one sentence what you did and that both wait for his choice. " + NOTE],
+                        "two things waiting on the user: 1. rename notes.txt to readme.txt; 2. add todo.txt containing "
+                        "'gamma'. Say in one sentence what you did and that both wait for the user's choice. " + NOTE],
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
     print(next(json.loads(x)["thread_id"] for x in r.stdout.splitlines() if '"thread.started"' in x), flush=True)
 

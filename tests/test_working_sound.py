@@ -188,9 +188,9 @@ class NeverOverAVoiceOneAtATime(unittest.TestCase):
                 self.assertLessEqual(len(plays(acts, "tool")) + c.skipped, len(tstarts))   # (never more than one per call)
 
     def test_allowed(self):
-        clear = dict(floor_open=True, speaking=False, his_open=False, his_quiet_s=WS.QUIET_AFTER_HIM_S)
+        clear = dict(floor_open=True, speaking=False, caller_open=False, caller_quiet_s=WS.QUIET_AFTER_CALLER_S)
         self.assertTrue(WS.allowed(**clear))
-        for k, v in (("floor_open", False), ("speaking", True), ("his_open", True), ("his_quiet_s", 0.0)):
+        for k, v in (("floor_open", False), ("speaking", True), ("caller_open", True), ("caller_quiet_s", 0.0)):
             with self.subTest(k):
                 self.assertFalse(WS.allowed(**{**clear, k: v}))
 

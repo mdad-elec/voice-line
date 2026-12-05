@@ -28,7 +28,7 @@ def cut_reply(s, sentences_played=1):
         s.feed(C.PiecePlaying(pid))
         s.feed(C.PiecePlayed(pid))
     s.feed(C.PiecePlaying(s.in_mouth[-1]))
-    s.feed(C.HisVoiceOn())
+    s.feed(C.CallerVoiceOn())
     s.feed(C.NearVoice())                           # (round 6: the near-end signal stops my voice)
     s.in_mouth.clear()
     s.hold_mouth = False
@@ -52,9 +52,9 @@ class False_cut_resumes(unittest.TestCase):
         s = Sim()
         s.feed(C.Presence(False))
         s.hold_mouth = True
-        s.his("the weather is mild today")         # the working session is away: its fixed line goes into the mouth
+        s.caller("the weather is mild today")         # the working session is away: its fixed line goes into the mouth
         s.feed(C.PiecePlaying(s.in_mouth[-1]))
-        s.feed(C.HisVoiceOn())
+        s.feed(C.CallerVoiceOn())
         s.feed(C.NearVoice())
         s.in_mouth.clear()
         s.hold_mouth = False
@@ -66,7 +66,7 @@ class False_cut_resumes(unittest.TestCase):
     def test_a_real_interruption_cuts_and_the_copy_is_told_what_caller_did_not_hear(self):
         s = Sim()
         n = cut_reply(s)
-        out = s.feed(C.HisTurnEnd("a moment please", evidence={"lexical_uncertain": False}))
+        out = s.feed(C.CallerTurnEnd("a moment please", evidence={"lexical_uncertain": False}))
         s.feed(C.Tick())
         self.assertNotIn("I cleared it.", s.said[n:])
         self.assertTrue(any(isinstance(e, C.TalkerCut) for e in out), out)
@@ -82,8 +82,8 @@ class Short_words_over_my_voice_stop_it(unittest.TestCase):
         s.hold_mouth = True
         talk(s, REPLY)
         s.feed(C.PiecePlaying(s.in_mouth[-1]))
-        out = s.feed(C.HisVoiceOn())
-        out += s.feed(C.HisTurnEnd("the logs are long", evidence={"lexical_uncertain": False}))
+        out = s.feed(C.CallerVoiceOn())
+        out += s.feed(C.CallerTurnEnd("the logs are long", evidence={"lexical_uncertain": False}))
         self.assertTrue(any(isinstance(e, C.Cut) for e in out), out)
 
 

@@ -58,7 +58,7 @@ def update_reply(text):
 
 
 replies = {}                    # (FAKE_FORK_RESAY) the caller's words -> my own reply to them, to answer again when told it never sounded
-_CUT = re.compile(r"\(call note: he cut me off\. Of my reply he heard: «.*?»\. He did not hear: «(.*?)»\.\)")
+_CUT = re.compile(r"\(call note: the caller cut me off\. Of my reply the caller heard: «.*?»\. The caller did not hear: «(.*?)»\.\)")
 _NEVER = re.compile(r"\(call note: these sentences of mine were never said: «(.*?)»\.?\)")
 _UNANSWERED = re.compile(r"before this I heard «(.*?)» and my answer to it never sounded")
 _BESIDE_UNHEARD = re.compile(r"^- (?:cut, not heard|not said): «(.*)»$", re.M)
@@ -104,7 +104,7 @@ def answer(text):
     notices = list(start_notices)
     start_notices.clear()
     low = text.split("(phone rule:")[0].lower()     # (the rule attached to the caller's words is not the caller's words)
-    low = "\n".join(x for x in low.splitlines() if not x.startswith("(call note: before this") and not x.startswith("(call note: he cut")
+    low = "\n".join(x for x in low.splitlines() if not x.startswith("(call note: before this") and not x.startswith("(call note: the caller cut")
                     and not x.startswith("(call note: these sentences"))
     script = next((ln.split("script:", 1)[1].strip() for ln in reversed(text.split("(phone rule:")[0].splitlines())
                    if "script:" in ln and not ln.startswith("(")), None)

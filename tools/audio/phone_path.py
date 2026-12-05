@@ -106,7 +106,7 @@ class PhonePath:
         self.n_played += n
 
     # --------------------------------------------------------------------------------------------------- the mic
-    def mic(self, start: int, n: int, his: np.ndarray | None) -> np.ndarray:
+    def mic(self, start: int, n: int, caller: np.ndarray | None) -> np.ndarray:
         """The 16 kHz samples the line receives for track positions [start, start + n): the echo of what was played D
         earlier, the caller's voice (already aligned to these positions, float), the noise floor; through the uplink."""
         c = self.cfg
@@ -135,7 +135,7 @@ class PhonePath:
         echo[:len(self.rev_tail)] += self.rev_tail
         self.rev_tail = echo[n:].copy()
         x = echo[:n] + self.rng.standard_normal(n) * 10 ** (c.noise_db / 20)
-        if his is not None:
-            x = x + his
+        if caller is not None:
+            x = x + caller
         x16 = (np.clip(x, -1, 1) * 32767).astype(np.int16)
         return self.up.run(x16, drop=lambda: self.rng.random() < c.loss) if self.up is not None else x16

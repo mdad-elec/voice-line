@@ -176,7 +176,7 @@ class Tools(Base):
         text = self.orch.call("read_session", {"session": h})
         self.assertIn(f"{h} Claude Code · idle", text)
         self.assertIn("model: claude-opus-5-5", text)
-        self.assertIn("] he: Fix the login redirect", text)
+        self.assertIn("] user: Fix the login redirect", text)
         self.assertIn("[1 tool calls: reads and lookups]", text)
         self.assertIn("it: Looking. Fixed it.", text)
 

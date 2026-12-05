@@ -26,7 +26,7 @@ def emit(obj):
         sys.stdout.flush()
 
 
-def his_words(text):
+def caller_words(text):
     """What the line handed the brain as the caller's words: the message minus its rule, notes, head line and alternative readings."""
     body = text.split("(phone rule:")[0]
     keep = [ln for ln in body.splitlines() if ln.strip() and not ln.startswith("(call note") and not ln.startswith("[")
@@ -44,7 +44,7 @@ def answer(text):
         SB.log("other", "update", "n")
     else:
         kind = "turn"
-        SB.log("turn", his_words(text), "n", {"raw_chars": len(text)})
+        SB.log("turn", caller_words(text), "n", {"raw_chars": len(text)})
     emit({"type": "stream_event", "event": {"type": "message_start"}})
     sub = "success"
     if kind == "silent":

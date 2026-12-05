@@ -73,7 +73,7 @@ def merge(parts, last_len, readings_seq):
             verdict = "read" if i == 0 else "ok"
         else:
             verdict = "nothing"
-        why = f"read in {len(rs)} parts at his pauses" if len(rs) > 1 else rs[0].reason
+        why = f"read in {len(rs)} parts at the caller's pauses" if len(rs) > 1 else rs[0].reason
         out.append(K.Reading(rs[0].recognizer, text, None if c is None else round(c, 4), verdict, why))
     return tuple(out)
 

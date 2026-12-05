@@ -135,7 +135,7 @@ class Notes_on_the_line(Line):
     def test_a_long_note_is_not_voiced_and_stays_in_the_copys_own_record(self):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: (self.line.pump(), len(self.mouth.said))[1] == 2))
-        self.line.feed(C.HisTurnEnd("script: I'm on it. " + NOTE_461 + " It will take a minute.",
+        self.line.feed(C.CallerTurnEnd("script: I'm on it. " + NOTE_461 + " It will take a minute.",
                                     evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (self.line.pump(), self.mouth.said[-1:])[1] == ["It will take a minute."]), self.mouth.said)
         self.assertEqual(self.mouth.said[-2:], ["I'm on it.", "It will take a minute."])
@@ -147,7 +147,7 @@ class Notes_on_the_line(Line):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: (self.line.pump(), len(self.mouth.said))[1] == 2))
         reply = "Yes. [a note that never ends. Then words."
-        self.line.feed(C.HisTurnEnd("script: " + reply, evidence={"lexical_uncertain": False}))
+        self.line.feed(C.CallerTurnEnd("script: " + reply, evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (self.line.pump(), any(reply in r for r in self.replies()))[1]))
         self.assertTrue(wait(lambda: (self.line.pump(), self.mouth.said[-1:])[1] == ["Yes."]), self.mouth.said)
         for _ in range(20):
@@ -164,7 +164,7 @@ class Start_notices(Line):
         for s in ("background tasks, agents or shells", "is about my own new process on this call",
                   "says nothing about the work at the computer", "cannot see from here",
                   "only from my memory up to this call", "(at the computer, since the last update",
-                  "I do not report such notices to him as events"):
+                  "I do not report such notices to the caller as events"):
             self.assertIn(s, runtime.START_NOTICES_FACT)
         self.assertLess(note.index(runtime.START_NOTICES_FACT), note.index(runtime.PICKUP_RULE))
         for word in ("copy", "fork", "talker", "orchestrator", "working session"):  # (one mind: no other party named)

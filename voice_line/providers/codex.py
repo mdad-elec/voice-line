@@ -30,13 +30,13 @@ from . import claude
 HERE = pathlib.Path(__file__).resolve().parent
 SESSIONS = system.HERE.codex_home() / "sessions"        # (~/.codex; on Windows $CODEX_HOME when set: system.py)
 SESSION_INDEX = system.HERE.codex_home() / "session_index.jsonl"     # {"id", "thread_name", "updated_at"} per line
-CODEX_NOTE = ("\n\nOn this call my one tool is a read-only shell. Anything he asks to change, or decides, I pass on with the "
+CODEX_NOTE = ("\n\nOn this call my one tool is a read-only shell. Anything the caller asks to change, or decides, I pass on with the "
               "flag tag at the end of my reply, as the phone rule says.")
 TURN_END_WAIT_S = config.settings().copy.turn_end_wait_s           # the longest sending waits for the turn before to be told ended (the 5 s stop() gives a turn's
                                 #  process to end); the line itself never sends while a turn is open, so this is a safety net
 # Sent instead of the caller's words when a turn died before any reply was said but the copy had already saved the caller's message (a retry
 # with the words would put them in its history twice). Plain and neutral: what happened, and to answer the caller's last message.
-RETRY_NOTE = "(call note: my previous reply did not reach him. I answer his last message now.)"
+RETRY_NOTE = "(call note: my previous reply did not reach the caller. I answer their last message now.)"
 QUIET_S = claude.QUIET_S      # a turn whose process puts out nothing at all for this long has hung: ended as one that died
 SAVED_CHECK_S = config.settings().copy.saved_check_s             # the longest the retry waits to read the copy's saved session; past it, the caller's words are sent again
 SMALLEST = "gpt-6-luna"         # `codex debug models`: "Fast and affordable model for easier tasks" (current generation)
@@ -272,7 +272,7 @@ class CodexForkTalker:
                 # (on this reader thread, bounded: the line's thread never waits for it)
                 saved = words_saved(self.session_id, self._text)
                 self.log(f"copy turn failed (exit {p.returncode}); running it once more"
-                         + (" without repeating his words (already saved)" if saved else ""))
+                         + (" without repeating the caller's words (already saved)" if saved else ""))
                 try:
                     self._run(RETRY_NOTE if saved else None)
                     return

@@ -178,7 +178,7 @@ async def main(a):
             continue
         say = next((s for s in says if s["t"] > end and (nxt is None or s["t"] < nxt)), None)
         sound = next((t for t in onsets if t > end and (nxt is None or t < nxt)), None)
-        turns.append({"utterance": name, "his_speech_ended_s": round(end, 3),
+        turns.append({"utterance": name, "caller_speech_ended_s": round(end, 3),
                       "first_say_after_s": round(say["t"] - end, 3) if say else None,
                       "first_say_text": say.get("text") if say else None,
                       "first_voice_sound_after_s": round(sound - end, 3) if sound is not None else None,

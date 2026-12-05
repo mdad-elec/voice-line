@@ -27,21 +27,21 @@ del Endpoint
 
 class Quick_ack(unittest.TestCase):
     def test_quiet_before_my_voice_is_a_third_of_a_second(self):
-        self.assertLessEqual(C.QUIET_AFTER_HIM_S, 0.3)
+        self.assertLessEqual(C.QUIET_AFTER_CALLER_S, 0.3)
 
 
 class Continued(unittest.TestCase):
     def test_words_added_soon_after_a_post_go_in_as_its_continuation(self):
         s = Sim()
-        s.his("check the backups on box three")
-        s.his("and the ones on box four", dt=0.5)
+        s.caller("check the backups on box three")
+        s.caller("and the ones on box four", dt=0.5)
         self.assertEqual(len(s.posts), 2)
         self.assertIn("· continued", s.posts[1][1].splitlines()[0])
 
     def test_a_later_utterance_is_a_new_message(self):
         s = Sim()
-        s.his("check the backups on box three")
-        s.his("now look at the logs", dt=C.CONTINUE_S + 1.0)
+        s.caller("check the backups on box three")
+        s.caller("now look at the logs", dt=C.CONTINUE_S + 1.0)
         self.assertNotIn("continued", s.posts[1][1].splitlines()[0])
 
 
@@ -51,10 +51,10 @@ class No_ack_in_callers_pause(unittest.TestCase):
     LONG_TURN_QUIET_S; after a short one, QUIET_AFTER_HIM_S."""
 
     def test_after_a_long_turn_nothing_starts_in_callers_pause(self):
-        s = Sim(quiet=C.QUIET_AFTER_HIM_S)
+        s = Sim(quiet=C.QUIET_AFTER_CALLER_S)
         s.hold_mouth = True
-        s.feed(C.HisVoiceOn())
-        s.feed(C.HisTurnEnd("a long answer " * 8, secs=9.0, evidence={"lexical_uncertain": False, "voice_ended_ago": 0.6}), 9.6)
+        s.feed(C.CallerVoiceOn())
+        s.feed(C.CallerTurnEnd("a long answer " * 8, secs=9.0, evidence={"lexical_uncertain": False, "voice_ended_ago": 0.6}), 9.6)
         out = s.feed(C.TalkerSays("It is a calm day.", 1), 0.3)
         self.assertFalse(any(isinstance(e, C.Say) for e in out), out)
         out = s.feed(C.Tick(), C.LONG_TURN_QUIET_S)

@@ -181,7 +181,7 @@ class _Claude:
                 else:
                     text = S._claude_prompt(r)
                     if text:
-                        out.append({"k": "he", "at": at, "text": text})
+                        out.append({"k": "user", "at": at, "text": text})
             elif t == "assistant":
                 for b in (r.get("message") or {}).get("content") or []:
                     if not isinstance(b, dict):
@@ -221,7 +221,7 @@ class _Codex:
                     if text.startswith(S.OWN_MARKS):
                         out.append({"k": "notice", "at": at, "text": clip(text, 200)})
                     elif not text.startswith(("<", "# AGENTS.md")):
-                        out.append({"k": "he", "at": at, "text": text})
+                        out.append({"k": "user", "at": at, "text": text})
             elif t == "response_item" and kind in ("function_call", "custom_tool_call", "local_shell_call"):
                 out.append(self._call(at, p))
             elif t == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
@@ -275,7 +275,7 @@ def opencode_events(export):
         text = "\n".join(p.get("text", "") for p in parts if p.get("type") == "text" and not p.get("synthetic")).strip()
         if i.get("role") == "user":
             if text:
-                out.append({"k": "he", "at": at, "text": text})
+                out.append({"k": "user", "at": at, "text": text})
             continue
         for p in parts:
             if p.get("type") == "tool":
@@ -348,11 +348,11 @@ def turns(evs):
     out, cur = [], None
     for e in evs:
         k = e["k"]
-        if k == "he" or cur is None or (cur["ended"] and k != "end"):
-            cur = {"he": e["text"] if k == "he" else "", "said": [], "tools": [], "results": {}, "bg": [], "notices": 0,
+        if k == "user" or cur is None or (cur["ended"] and k != "end"):
+            cur = {"user": e["text"] if k == "user" else "", "said": [], "tools": [], "results": {}, "bg": [], "notices": 0,
                    "ended": False, "at": e["at"], "last": e["at"]}
             out.append(cur)
-            if k == "he":
+            if k == "user":
                 continue
         cur["last"] = e["at"]
         if k == "said":
@@ -373,7 +373,7 @@ def turns(evs):
 def is_exchange(t):
     """The caller's prompt, the session did something (wrote, called a tool), or background work came back: not a turn of
     notices only (markers, messages from other sessions)."""
-    return bool(t["he"] or t["said"] or t["tools"] or t["bg"])
+    return bool(t["user"] or t["said"] or t["tools"] or t["bg"])
 
 
 def running(evs, now=None, fresh_s=900.0):
@@ -392,4 +392,4 @@ def running(evs, now=None, fresh_s=900.0):
     elif t["said"]:
         doing = f"last wrote «{clip(t['said'][-1], 120)}»"
     return f"running for {age(now - t['at'])}: " + (doing or "thinking") + \
-        (f"; asked «{clip(t['he'], 100)}»" if t["he"] else "")
+        (f"; asked «{clip(t['user'], 100)}»" if t["user"] else "")

@@ -18,22 +18,25 @@ PROMPT = pathlib.Path(__file__).resolve().parent.parent / "prompts" / "orchestra
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
 # the texts below ride on the caller's messages, on updates and on the pick-up, as in the fork mode (line.py)
-TURN_RULE = ("(phone rule: I answer him in one short sentence, two at most, never more than three, and my first sentence "
-             "comes before any slow tool call. I name sessions by what they are about, never by handle or id. For a "
-             "running session, urgent words (stop, a correction, an answer it waits for) go in now; the rest wait for "
-             "its turn's end. I send his words at once, as he said them; I read back only to start or fork a session, when I "
-             "am truly unsure, or for something that cannot be undone that he did not say plainly. I reply exactly "
-             "[silent] only when there is nothing to say, never to an ask.)")
-UPDATE_HEAD = "(from the sessions I run, since the last update. None of it has been spoken on this call.)"
-UPDATE_RULE = ("(I speak only if he would want to hear it now: the answer to something he asked a session, a session "
-               "finished, failed or stopped, or one asks him something; and only what my sentences on this call do not "
-               "already hold. Otherwise I reply exactly [silent] and nothing else.)")
-PICKUP = ("(call note: the call has started (call {call}). He is on the phone now and hears only what I say. Before he "
-          "asks, I greet him and tell him what the sessions did since the last call, from my digests of the active and "
-          "recent sessions: the most important first (something finished, failed, opened a PR or was committed or "
-          "deployed, background work that came back, a session waiting for him, what is running now), in two or three "
-          "short spoken sentences, naming each session by what it is about; then I offer more. If no session did "
-          "anything since then, I say so in a few words.)")
+TURN_RULE = ("(phone rule: I answer the caller in one short sentence, two at most, never more than three, and my first "
+             "sentence comes before any slow tool call. I speak as one voice: my sessions' work is mine (\"I recommend\", "
+             "\"working on it\", \"done\"), its questions are mine, asked straight, never a session, agent or "
+             "orchestrator as someone else (no \"it's asking\", no \"I told it\"); I name a piece of work by what it is "
+             "about, never by handle or id. For running work, urgent words (stop, a correction, an "
+             "answer it waits for) go in now; the rest wait for its turn's end. I send the caller's words at once, as they "
+             "said them; I read back only to start or fork a session, when I am truly unsure, or for something that cannot "
+             "be undone that the caller did not say plainly. I reply exactly [silent] only when there is nothing to say, "
+             "never to an ask.)")
+UPDATE_HEAD = "(from my work in progress, since the last update. None of it has been spoken on this call.)"
+UPDATE_RULE = ("(I speak only if the caller would want to hear it now, in my own voice: the answer to something they asked "
+               "for, work finished, failed or stopped, or something they must answer; and only what my sentences on this "
+               "call do not already hold. Otherwise I reply exactly [silent] and nothing else.)")
+PICKUP = ("(call note: the call has started (call {call}). The caller is on the phone now and hears only what I say. "
+          "Before they ask, I greet them and tell them what my work did since the last call, from my digests of the "
+          "active and recent sessions: the most important first (something finished, failed, opened a PR or was committed "
+          "or deployed, background work that came back, work waiting for the caller, what is running now), in two or "
+          "three short spoken sentences, naming each piece of work by what it is about; then I offer more. If nothing "
+          "happened since then, I say so in a few words.)")
 PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)
 
 
@@ -82,7 +85,7 @@ def pickup(call, calls_dir):
     if earlier:
         heard = [ln for ln in earlier[-1].read_text().splitlines() if "  I heard:" in ln or "  I said:" in ln]
         if heard:
-            parts.append("My last call with him, what was heard:\n" + "\n".join(heard[-PICKUP_LAST:]))
+            parts.append("My last call with the caller, what was heard:\n" + "\n".join(heard[-PICKUP_LAST:]))
     return "\n\n".join(parts)
 
 

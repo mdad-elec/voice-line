@@ -48,14 +48,14 @@ class OwnWordsAreNoise(unittest.TestCase):
         self.assertEqual([type(e).__name__ for e in emitted], ["HearingUncertain"])
 
     def test_callers_own_words_over_my_voice_still_go_in(self):
-        self.assertEqual(self.hear("The failures are in the overlap rule.", "stop and check the backups"), ["HisTurnEnd"])
+        self.assertEqual(self.hear("The failures are in the overlap rule.", "stop and check the backups"), ["CallerTurnEnd"])
 
     def test_two_words_i_was_saying_are_my_own(self):
         self.assertEqual(self.hear("I can go on with that later.", "go on"), ["HearingUncertain"])
 
     def test_my_words_said_by_caller_in_the_clear_are_callers(self):
         clean = AcousticEvidence("clean_vad", False, 1, 40, 30, 0, 0, 1.0, 1.3, "smart turn: complete", clean_caller_secs=1.0)
-        self.assertEqual(self.hear("Three tests failed in the hearing module.", "three tests failed", clean), ["HisTurnEnd"])
+        self.assertEqual(self.hear("Three tests failed in the hearing module.", "three tests failed", clean), ["CallerTurnEnd"])
 
 
 class NoProvisionalDuck(unittest.TestCase):

@@ -22,8 +22,8 @@ NOTES = {
 def guide(adapters):
     lines = ["## How the sessions work",
              "States in the index and in read_session: idle (nothing runs it; a message resumes it), running (I run it "
-             "now), running-terminal (busy in a terminal or app on this PC), open-terminal (open there, idle), running? "
-             "(its record is being written by something I cannot see: treated as busy). A session he started at a terminal "
+             "now), running-terminal (busy in a terminal or app on this machine), open-terminal (open there, idle), running? "
+             "(its record is being written by something I cannot see: treated as busy). A session the caller started at a terminal "
              "and one I started are the same to me: listed, digested and read alike. During the call every active "
              "session's replies, edits, commits, failures, background results and turn ends come to me as updates "
              "(the line reads their transcripts; they never know about the call).",
@@ -31,5 +31,5 @@ def guide(adapters):
     for name, a in adapters.items():
         eff = ", ".join(a.efforts) if a.efforts else "the model's variant name"
         lines.append(f"- {NOTES[name]} Effort: {eff}. Permission modes: {', '.join(a.permissions)}."
-                     + ("" if a.installed() else " Not installed on this PC."))
+                     + ("" if a.installed() else " Not installed on this machine."))
     return "\n".join(lines)

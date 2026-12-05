@@ -91,7 +91,7 @@ def build(orch, budget_tokens=None):
     horizon = orch.clock() - orch.recent_days * 86400
     recent = [r for r in all_rows if r["last"] >= horizon or r["state"] != "idle"]
     older = [r for r in all_rows if not (r["last"] >= horizon or r["state"] != "idle")]
-    head = (f"Sessions on this PC ({', '.join(orch.adapters[c].label for c in orch.clis)}), running first, then newest "
+    head = (f"Sessions on this machine ({', '.join(orch.adapters[c].label for c in orch.clis)}), running first, then newest "
             "first. Columns: handle, CLI, last activity, state, folder, title or first prompt, model and effort when "
             "known; \"+N alike\": N more of that CLI with the same name.")
     missing = [orch.adapters[c].label for c in orch.clis if not orch.stores[c].available()]

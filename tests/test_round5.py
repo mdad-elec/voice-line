@@ -53,8 +53,8 @@ class Near_end_voice_pauses_at_once(unittest.TestCase):
         s = Sim()
         replying(s)
         s.feed(C.NearVoice())
-        s.feed(C.HisVoiceOn(), 0.1)
-        out = s.feed(C.HisTurnEnd("wait a moment", evidence={"lexical_uncertain": False}), 1.0)
+        s.feed(C.CallerVoiceOn(), 0.1)
+        out = s.feed(C.CallerTurnEnd("wait a moment", evidence={"lexical_uncertain": False}), 1.0)
         self.assertTrue(any(isinstance(e, C.Cut) for e in out), out)
 
 

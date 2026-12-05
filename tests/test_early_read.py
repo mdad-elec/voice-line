@@ -280,9 +280,9 @@ if __name__ == "__main__":
 class Callers_talk_is_never_lost_or_cut_into(unittest.TestCase):
     """(2026-12-04) two regressions the 3 Dec bench showed once the caller's words were read sooner."""
 
-    def gate_audio(self, state, his_quiet=0, by_gate=None, det_open=False):
+    def gate_audio(self, state, caller_quiet=0, by_gate=None, det_open=False):
         a = object.__new__(A.Audio)
-        gate = type("G", (), {"state": state, "his_quiet": his_quiet})()
+        gate = type("G", (), {"state": state, "caller_quiet": caller_quiet})()
         a.hearing = type("H", (), {"gate": gate})()
         a.det = type("D", (), {"open": det_open})()
         a.by_gate = by_gate
@@ -290,21 +290,21 @@ class Callers_talk_is_never_lost_or_cut_into(unittest.TestCase):
 
     def test_a_voice_the_gate_called_callers_before_my_sentence_still_opens_callers_turn(self):
         # the gate said start (nothing of mine sounding); my sentence then went into the mouth before the detector opened
-        self.assertFalse(self.gate_audio("his")._detector_waits_for_gate(audible=True))
+        self.assertFalse(self.gate_audio("caller")._detector_waits_for_gate(audible=True))
 
     def test_otherwise_the_detector_still_waits_for_the_gate_while_my_voice_may_sound(self):
         self.assertTrue(self.gate_audio("idle")._detector_waits_for_gate(audible=True))
         self.assertTrue(self.gate_audio("ducked")._detector_waits_for_gate(audible=True))
-        self.assertTrue(self.gate_audio("his", his_quiet=10)._detector_waits_for_gate(audible=True),
-                        "the gate no longer hears him: my own voice must not open a turn")
+        self.assertTrue(self.gate_audio("caller", caller_quiet=10)._detector_waits_for_gate(audible=True),
+                        "the gate no longer hears the caller: my own voice must not open a turn")
         self.assertFalse(self.gate_audio("idle")._detector_waits_for_gate(audible=False))
 
     def test_the_long_quiet_follows_callers_stretch_of_talk_not_its_last_piece(self):
         from test_core import Sim
         s = Sim(quiet=C_QUIET())
         for _ in range(3):                                  # three pieces of 2 s cut at 0.7 s pauses: one 7 s stretch
-            s.feed(A.C.HisVoiceOn(), 0.7)
-            s.feed(A.C.HisTurnEnd("the small boat waited", evidence={"lexical_uncertain": False, "voice_ended_ago": 0.0},
+            s.feed(A.C.CallerVoiceOn(), 0.7)
+            s.feed(A.C.CallerTurnEnd("the small boat waited", evidence={"lexical_uncertain": False, "voice_ended_ago": 0.0},
                                   secs=2.6), 2.0)
         self.assertTrue(s.core.long_turn)
         self.assertEqual(s.core._quiet(), A.C.LONG_TURN_QUIET_S)
@@ -312,15 +312,15 @@ class Callers_talk_is_never_lost_or_cut_into(unittest.TestCase):
     def test_a_short_turn_after_a_real_silence_keeps_the_short_quiet(self):
         from test_core import Sim
         s = Sim(quiet=C_QUIET())
-        s.feed(A.C.HisVoiceOn(), 1.0)
-        s.feed(A.C.HisTurnEnd("one", evidence={"lexical_uncertain": False}, secs=2.6), 2.5)
-        s.feed(A.C.HisVoiceOn(), 5.0)                         # (5 s later: a new stretch)
-        s.feed(A.C.HisTurnEnd("two", evidence={"lexical_uncertain": False}, secs=2.6), 2.5)
+        s.feed(A.C.CallerVoiceOn(), 1.0)
+        s.feed(A.C.CallerTurnEnd("one", evidence={"lexical_uncertain": False}, secs=2.6), 2.5)
+        s.feed(A.C.CallerVoiceOn(), 5.0)                         # (5 s later: a new stretch)
+        s.feed(A.C.CallerTurnEnd("two", evidence={"lexical_uncertain": False}, secs=2.6), 2.5)
         self.assertFalse(s.core.long_turn)
 
 
 def C_QUIET():
-    return A.C.QUIET_AFTER_HIM_S
+    return A.C.QUIET_AFTER_CALLER_S
 
 
 class Preroll_runs_on(unittest.TestCase):

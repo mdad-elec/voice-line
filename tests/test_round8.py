@@ -33,17 +33,17 @@ def heard(text, both, any_, said=MINE):
 class Posting(unittest.TestCase):
     def test_canceller_alone_does_not_post(self):
         names, _ = heard("check the backups on box three", both=False, any_=True)
-        self.assertNotIn("HisTurnEnd", names)
+        self.assertNotIn("CallerTurnEnd", names)
 
     def test_both_agree_posts_callers_words(self):
         names, _ = heard("check the backups on box three", both=True, any_=True)
-        self.assertEqual(names, ["HisTurnEnd"])
+        self.assertEqual(names, ["CallerTurnEnd"])
 
     def test_my_own_words_are_not_posted_even_when_both_agree(self):
         names, _ = heard("two readings of one sound", both=True, any_=True)
-        self.assertNotIn("HisTurnEnd", names)
+        self.assertNotIn("CallerTurnEnd", names)
         names, _ = heard("two readings of sound disagree", both=True, any_=True)     # (garbled: not a run of my text)
-        self.assertNotIn("HisTurnEnd", names)
+        self.assertNotIn("CallerTurnEnd", names)
 
 
 class Own_text_spelling(unittest.TestCase):
@@ -57,7 +57,7 @@ class Own_text_spelling(unittest.TestCase):
         audio.said_log = [(time.monotonic() - 2.0, "The canceller now ignores sound it has already removed.")]
         rs = (Reading("parakeet tdt int8", "The canceler now.", -0.2), Reading("moonshine base", "The cancelled now is going.", -0.3, "ok"))
         audio._emit_hearing(over_playback(), rs, near=True, near_any=True)
-        self.assertNotIn("HisTurnEnd", [type(e).__name__ for e in emitted])
+        self.assertNotIn("CallerTurnEnd", [type(e).__name__ for e in emitted])
 
 
 class One_word_over_my_voice(unittest.TestCase):
@@ -67,15 +67,15 @@ class One_word_over_my_voice(unittest.TestCase):
 
     def test_a_lone_word_the_guards_admit_goes_in(self):
         names, _ = heard("backups", both=True, any_=True)
-        self.assertEqual(names, ["HisTurnEnd"])
+        self.assertEqual(names, ["CallerTurnEnd"])
 
     def test_a_lone_word_the_guards_do_not_admit_stays_out(self):
         names, _ = heard("backups", both=False, any_=True)
-        self.assertNotIn("HisTurnEnd", names)
+        self.assertNotIn("CallerTurnEnd", names)
 
     def test_a_confirmation_still_goes_in(self):
         names, _ = heard("yes", both=True, any_=True)
-        self.assertEqual(names, ["HisTurnEnd"])
+        self.assertEqual(names, ["CallerTurnEnd"])
 
 
 class Stop_words(unittest.TestCase):
@@ -84,15 +84,15 @@ class Stop_words(unittest.TestCase):
 
     def test_a_stop_word_on_the_canceller_alone_is_not_special(self):
         names, e = heard("Stop.", both=False, any_=True)
-        self.assertNotIn("HisTurnEnd", names)
+        self.assertNotIn("CallerTurnEnd", names)
 
     def test_a_stop_word_the_guards_admit_goes_in_like_any_words(self):
         names, e = heard("Stop.", both=True, any_=True)
-        self.assertEqual(names, ["HisTurnEnd"])
+        self.assertEqual(names, ["CallerTurnEnd"])
 
     def test_not_when_i_was_saying_that_word(self):
         names, _ = heard("stop", both=False, any_=True, said="Say stop to end the reading of the long reply.")
-        self.assertNotIn("HisTurnEnd", names)
+        self.assertNotIn("CallerTurnEnd", names)
 
 
 if __name__ == "__main__":

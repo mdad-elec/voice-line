@@ -338,10 +338,10 @@ class Server:
         now = time.monotonic()
         core = self.line.core
         speaking = a.audible() or bool(core.pieces)
-        his_at = max(getattr(a, "raw_voice_at", -1e9), getattr(a, "near_voice_at", -1e9))
+        caller_at = max(getattr(a, "raw_voice_at", -1e9), getattr(a, "near_voice_at", -1e9))
         reading = (a.reader_busy or not a.readings.empty()) and not a.det.open     # (the caller's voice ended, the caller's words being read)
         quiet = working_sound.allowed(floor_open=bool(core.call) and core.floor == C.OPEN and not core.pieces,
-                                      speaking=speaking, his_open=a.det.open, his_quiet_s=now - his_at)
+                                      speaking=speaking, caller_open=a.det.open, caller_quiet_s=now - caller_at)
         act = self.sound.step(now, quiet=quiet, hearing=reading, tool_starts=self.line.tool_starts,
                               tools_running=self.line.tools_running(now), thinking=self.line.thinking(now))
         if act:
@@ -562,7 +562,7 @@ def make_app():
         hand it over, so the page check can see an unsure row without depending on a recogniser disagreeing."""
         need(request)
         j = await request.json()
-        srv.line.feed(C.HisTurnEnd(str(j["text"]), str(j["other"]), evidence={"lexical_uncertain": True}))
+        srv.line.feed(C.CallerTurnEnd(str(j["text"]), str(j["other"]), evidence={"lexical_uncertain": True}))
         return JSONResponse({"ok": True})
 
     async def ws(websocket: WebSocket):
@@ -605,7 +605,7 @@ def make_app():
                     pg.post({"type": "call", "state": "on", "mode": "default", "call": call, "generation": srv.lease.generation})
                 elif t == "call_end":
                     if mine and pg is srv.lease.page:
-                        await srv.end_call("he ended it")
+                        await srv.end_call("the caller ended it")
                         mine = False
                     pg.post({"type": "call", "state": "off"})
                 elif t in ("playing", "played", "sched", "cut_at", "duck_at"):

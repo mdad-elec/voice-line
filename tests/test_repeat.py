@@ -57,8 +57,8 @@ class Mouth:
     def duck(self, on): pass
 
 
-def he(text):
-    return C.HisTurnEnd(text, "", evidence={"lexical_uncertain": False, "voice_ended_ago": 0.5})
+def caller(text):
+    return C.CallerTurnEnd(text, "", evidence={"lexical_uncertain": False, "voice_ended_ago": 0.5})
 
 
 class Line(unittest.TestCase):
@@ -139,17 +139,17 @@ class ReplayOfACall(Line):
         self.settle()
         self.computer_wrote("Reading the notes on the bird count.")           # 7, 9: an update; I say the cut sentence
         self.settle()
-        self.line.feed(he(f"script: {ANSWER} [flag: do]"))                      # 10-18: the caller's words (the repeat in M)
+        self.line.feed(caller(f"script: {ANSWER} [flag: do]"))                      # 10-18: the caller's words (the repeat in M)
         self.settle()
         self.computer_wrote("Done: the bird count notes are read.")           # 19-20: updates
         self.settle()
         self.computer_wrote(f"Done: {HELD[0].lower() + HELD[1:]}")              # 21: an update held while the caller speaks ...
         self.assertTrue(self.pump_until(lambda: self.line.fork_kind == "update" and self.line.fork.in_turn))
-        self.line.feed(C.HisVoiceOn())
+        self.line.feed(C.CallerVoiceOn())
         self.assertTrue(self.pump_until(lambda: any(p.kind == "talk" and p.state == "held" for p in self.line.core.pieces)))
-        self.line.feed(he("script: The kettle is on the stove now."))         # ... and dropped by the caller's next words
+        self.line.feed(caller("script: The kettle is on the stove now."))         # ... and dropped by the caller's next words
         self.settle()
-        self.line.feed(C.CallEnd("he ended it"))
+        self.line.feed(C.CallEnd("the caller ended it"))
 
     def test_the_first_twenty_lines_say_nothing_twice(self):
         self.replay()
@@ -157,7 +157,7 @@ class ReplayOfACall(Line):
         ended = [i for i, ln in enumerate(lines) if ln.startswith("my turn ended")]
         self.assertLess(lines.index("I did not say: Hello."), ended[0] if ended else len(lines),
                         "the pick-up is let to end (its uncached read is kept); only my cut reply is interrupted")
-        self.assertIn("I did not say: Hello.", lines, "nothing of the pick-up is spoken after his words")
+        self.assertIn("I did not say: Hello.", lines, "nothing of the pick-up is spoken after the caller's words")
         self.assertTrue(any(ln.startswith("I was cut before saying: ") and GREETING in ln for ln in lines), lines)
         self.assertIn("I heard: (sound, no words made out)", lines)
         said = self.said()
@@ -178,11 +178,11 @@ class ReplayOfACall(Line):
     def test_notes_about_what_caller_did_not_hear_go_with_my_very_next_turn_of_any_kind(self):
         self.replay()
         sent = self.sent()
-        cut = [i for i, t in enumerate(sent) if "(call note: he cut me off." in t]
+        cut = [i for i, t in enumerate(sent) if "(call note: the caller cut me off." in t]
         self.assertEqual(len(cut), 1, sent)
         self.assertIn(runtime.UPDATE_HEAD, sent[cut[0]], "the cut note went with the update, the next turn")
         self.assertFalse(any("my answer to it never sounded" in t for t in sent),
-                         "my sentence sounded after his typed words: they were answered")
+                         "my sentence sounded after the caller's typed words: they were answered")
 
 
 class Pickup_not_interrupted(Line):
@@ -190,8 +190,8 @@ class Pickup_not_interrupted(Line):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: self.log.exists() and len(self.sent()) >= 1))
         time.sleep(0.2)
-        self.line.feed(he("script: The weather report says light rain on Tuesday."))
-        self.assertTrue(self.line.dropping and self.line.his_waiting, "his words wait for the pick-up")
+        self.line.feed(caller("script: The weather report says light rain on Tuesday."))
+        self.assertTrue(self.line.dropping and self.line.caller_waiting, "the caller's words wait for the pick-up")
         self.settle()
         lines = self.lines()
         self.assertNotIn("my turn ended: interrupted", lines)

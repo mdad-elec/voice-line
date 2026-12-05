@@ -85,7 +85,7 @@ class Base(unittest.TestCase):
 
     def flag(self, ln, m):
         n = len(m.said)
-        ln.feed(C.HisTurnEnd("please flag this and do it", evidence={"lexical_uncertain": False}))
+        ln.feed(C.CallerTurnEnd("please flag this and do it", evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (self.look(ln), "flag raised: do" in self.record())[1]))
         return n
 
@@ -131,7 +131,7 @@ class Talker(Base):
         door = l_door.FileDoor(self.d / "door")
         ln, m = self.line(door, self.failing_command())
         self.start(ln, m)
-        ln.feed(C.CallEnd("he ended it"))                             # (the ended marker fails after the call)
+        ln.feed(C.CallEnd("the caller ended it"))                             # (the ended marker fails after the call)
         self.assertTrue(wait(lambda: (ln.poll(), ln.handoff_untold)[1]))
         ln.feed(C.CallStart("c2"))
         pickup = [t for k, t in self.sent if k == "pickup"][-1]

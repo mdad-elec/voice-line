@@ -27,13 +27,13 @@ from . import stores as S
 
 TOOLS = {
     "list_sessions": {
-        "description": "List coding-CLI sessions on this PC, newest first, beyond or within the index. Filter by CLI, words "
+        "description": "List coding-CLI sessions on this machine, newest first, beyond or within the index. Filter by CLI, words "
                        "in the title or first prompt, or folder. older=true reaches sessions older than the index shows.",
         "properties": {"cli": {"type": "string", "enum": list(C.CLIS)}, "query": {"type": "string"},
                        "folder": {"type": "string"}, "limit": {"type": "integer"}, "older": {"type": "boolean"}}},
     "read_session": {
         "description": "Read a session's full transcript, a page at a time: its state, model, effort, permission mode, "
-                       "folder and running turn, then its exchanges (his prompts, its replies, tool calls counted; "
+                       "folder and running turn, then its exchanges (the user's prompts, its replies, tool calls counted; "
                        "full=true lists each tool call and its result, cut; notice-only turns are counted, not shown) "
                        "and background work. The last `turns` exchanges, or by time: since= / before= ('3h', '40m', "
                        "'1d' or an ISO time); at=<a turn's time> gives that one turn whole.",
@@ -229,7 +229,7 @@ class Orchestrator:
                                   view["permission"], view["last"])
             out += [view["note"]] if view.get("note") else []
             for k, t in enumerate(view["turns"], 1):
-                out.append(f"turn {k}: he: {t['he'] or '(none)'}")
+                out.append(f"turn {k}: user: {t['user'] or '(none)'}")
                 out.append(f"  it: {t['said'] or '(no text)'}" + (f" [{t['tools']} tool calls]" if t["tools"] else ""))
             return "\n".join(out)
         s = self.stores[cli].find(sid)
@@ -516,7 +516,7 @@ class Orchestrator:
         self.on_update(f"{h} {word}{tools}" + (f": {detail}" if detail else "") + ".")
         if cli == "agy" and sid:
             log = self.stores["agy"].own_log.setdefault(sid, [])
-            log.append({"he": run.prompt, "said": list(run.texts), "tools": run.tools})
+            log.append({"user": run.prompt, "said": list(run.texts), "tools": run.tools})
         run.got_id.set()
         self.on_busy()
         if nxt and status != "failed":

@@ -511,7 +511,7 @@ function drawView(v) {
 	(v.rows || []).forEach(function (r, i) {
 		var id = 'j:' + (r.id == null ? (v.base || 0) + i : r.id);
 		seen.add(id);
-		if (r.who === 'he') {
+		if (r.who === 'caller') {
 			if (!rowEls.has(id) && partialEl && lastHeId === partialBase) {
 				/* round 6: the caller's final reading takes the live bubble's place: same spot, no new row */
 				rowEls.set(id, partialEl); partialEl.classList.remove('ct-partial'); partialEl = null; metric('final');

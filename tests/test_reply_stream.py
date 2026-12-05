@@ -41,8 +41,8 @@ class One_turn_for_the_answer(unittest.TestCase):
         s.feed(C.PiecePlayed(pids[0]))
         s.feed(C.PiecePlaying(pids[1]))
         s.feed(C.NearVoice())
-        s.feed(C.HisVoiceOn())
-        out = s.feed(C.HisTurnEnd("a moment please", evidence={"lexical_uncertain": False}), 1.0)
+        s.feed(C.CallerVoiceOn())
+        out = s.feed(C.CallerTurnEnd("a moment please", evidence={"lexical_uncertain": False}), 1.0)
         cuts = [e for e in out if isinstance(e, C.TalkerCut)]
         self.assertEqual([(c.heard, c.unheard) for c in cuts],
                          [(("It failed because the disk was full.",), ("I cleared it.", "Then I reran it and it passed."))])

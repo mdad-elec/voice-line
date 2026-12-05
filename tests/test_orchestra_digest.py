@@ -30,7 +30,7 @@ def iso(t):
     return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
 
 
-def he(t, text):
+def caller(t, text):
     return {"type": "user", "timestamp": iso(t), "cwd": "/w/app", "message": {"role": "user", "content": text}}
 
 
@@ -69,8 +69,8 @@ def marker(t):
 def claude_session():
     """Before the last call (5 h ago): one exchange. Since: edits, a failed test run, a commit, a PR, a subagent and its
     background result, notice-only turns; now: a running turn."""
-    return [he(NOW - 5 * H, "Fix the login redirect"), say(NOW - 5 * H + 5, "Looking."), end(NOW - 5 * H + 6),
-            he(NOW - 2 * H, "Now make the tests pass"),
+    return [caller(NOW - 5 * H, "Fix the login redirect"), say(NOW - 5 * H + 5, "Looking."), end(NOW - 5 * H + 6),
+            caller(NOW - 2 * H, "Now make the tests pass"),
             tool(NOW - 2 * H + 10, "t1", "Edit", {"file_path": "/w/app/auth.py", "old_string": "a", "new_string": "b"}),
             result(NOW - 2 * H + 11, "t1", "ok"),
             tool(NOW - 2 * H + 20, "t2", "Bash", {"command": "pytest -q", "description": "Run the tests"}),
@@ -84,7 +84,7 @@ def claude_session():
             say(NOW - 2 * H + 90, "The redirect keeps the next target now; PR 12 is open."), end(NOW - 2 * H + 91)] \
         + notification(NOW - H, "a1", "completed", 'Agent "Review the diff" finished', "No blocking issues.") \
         + [end(NOW - H + 5), marker(NOW - H + 30), end(NOW - H + 31),
-           he(NOW - 600, "and the logout too"),
+           caller(NOW - 600, "and the logout too"),
            tool(NOW - 590, "t6", "Bash", {"command": "pytest tests/test_logout.py", "description": "Run the logout tests"})]
 
 
@@ -134,7 +134,7 @@ class Events(unittest.TestCase):
                  "status": "error", "input": {"command": "git commit -m x"}, "error": "nothing to commit"}},
                  {"type": "text", "text": "Nothing to commit."}]}]}
         evs = X.opencode_events(exp)
-        self.assertEqual([e["k"] for e in evs], ["he", "tool", "result", "said", "end"])
+        self.assertEqual([e["k"] for e in evs], ["user", "tool", "result", "said", "end"])
         self.assertEqual(evs[1]["kind"], "commit")
         self.assertTrue(evs[2]["error"])
 
@@ -142,7 +142,7 @@ class Events(unittest.TestCase):
         evs = X._Claude().rows(claude_session())
         ts = X.turns(evs)
         # (background work coming back is shown; a turn of a marker only is not)
-        self.assertEqual([t["he"] for t in ts if X.is_exchange(t)], ["Fix the login redirect", "Now make the tests pass",
+        self.assertEqual([t["user"] for t in ts if X.is_exchange(t)], ["Fix the login redirect", "Now make the tests pass",
                                                                     "", "and the logout too"])
         self.assertEqual(sum(1 for t in ts if not X.is_exchange(t)), 1)
         line = X.running(evs, now=NOW)
@@ -153,12 +153,12 @@ class Events(unittest.TestCase):
             p = pathlib.Path(d) / "s.jsonl"
             write_jsonl(p, claude_session()[:3])
             f = X.Follower("claude", p, NOW - 6 * H)
-            self.assertEqual([e["k"] for e in f.events], ["he", "said", "end"])
+            self.assertEqual([e["k"] for e in f.events], ["user", "said", "end"])
             with p.open("a") as fh:
-                fh.write(json.dumps(he(NOW, "next")) + "\n" + '{"type": "assistant", "timest')   # (a half-written line)
-            self.assertEqual([e["k"] for e in f.poll()], ["he"])
+                fh.write(json.dumps(caller(NOW, "next")) + "\n" + '{"type": "assistant", "timest')   # (a half-written line)
+            self.assertEqual([e["k"] for e in f.poll()], ["user"])
             self.assertEqual(f.poll(), [])
-            write_jsonl(p, [he(NOW, "a new file")])                                            # (replaced: read again)
+            write_jsonl(p, [caller(NOW, "a new file")])                                            # (replaced: read again)
             self.assertEqual([e["text"] for e in f.poll()], ["a new file"])
 
 
@@ -174,7 +174,7 @@ class WithStores(unittest.TestCase):
         write_jsonl(self.xrec, codex_session())
         os.utime(self.xrec, (NOW - 3 * H + 21, NOW - 3 * H + 21))
         old = self.home / ".claude/projects/-w-old" / f"{OLD}.jsonl"
-        write_jsonl(old, [he(NOW - 3 * 86400, "An old idea"), say(NOW - 3 * 86400 + 5, "Noted."), end(NOW - 3 * 86400 + 6)])
+        write_jsonl(old, [caller(NOW - 3 * 86400, "An old idea"), say(NOW - 3 * 86400 + 5, "Noted."), end(NOW - 3 * 86400 + 6)])
         os.utime(old, (NOW - 3 * 86400, NOW - 3 * 86400))
         bins = fake_bin(self.dir / "bin")
         self.updates = []
@@ -253,8 +253,8 @@ class WithStores(unittest.TestCase):
         text = self.orch.call("read_session", {"session": h, "turns": 3})
         self.assertIn("running for 10 min", text)
         self.assertIn("3 of 4 exchanges in this window; 1 turns of notices only, not shown", text)
-        self.assertIn("he: Now make the tests pass", text)
-        self.assertNotIn("he: Fix the login redirect", text)
+        self.assertIn("user: Now make the tests pass", text)
+        self.assertNotIn("user: Fix the login redirect", text)
         self.assertIn("[5 tool calls: 1 files edited (auth.py), 1 commands, 1 commits, 1 PR actions, 1 subagents "
                       "started, 1 failed tool calls]", text)
         self.assertIn("earlier: read_session before=", text)
@@ -268,8 +268,8 @@ class WithStores(unittest.TestCase):
         whole = self.orch.call("read_session", {"session": h, "at": at})
         self.assertIn("x" * 900, whole)
         earlier = self.orch.call("read_session", {"session": h, "before": at, "turns": 5})
-        self.assertIn("he: Fix the login redirect", earlier)
-        self.assertNotIn("he: Now make the tests pass", earlier)
+        self.assertIn("user: Fix the login redirect", earlier)
+        self.assertNotIn("user: Now make the tests pass", earlier)
         self.assertIn("must be like", self.orch.call("read_session", {"session": h, "since": "soon"}))
 
     def test_the_pick_up_tells_the_delta_unasked(self):
@@ -277,7 +277,7 @@ class WithStores(unittest.TestCase):
         calls = self.dir / "calls"
         calls.mkdir()
         note = T.pickup("c7", calls)
-        self.assertIn("Before he asks", note)
+        self.assertIn("Before they ask", note)
         self.assertIn("what the sessions did since the last call", note)
         self.assertIn("most important first", note)
         self.assertIn("then I offer more", note)

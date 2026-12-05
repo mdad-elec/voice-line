@@ -163,7 +163,7 @@ class Line_keeps_callers_words(Fake_codex):
         line.boot()
         line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: (line.pump(), "It is a calm day." in m.said)[1]))
-        line.feed(C.HisTurnEnd("the weather is mild today", evidence={"lexical_uncertain": False}))
+        line.feed(C.CallerTurnEnd("the weather is mild today", evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (line.pump(), line.poll(), C.LINES["away"] in m.said)[2]))
         for _ in range(20):
             line.poll()
@@ -185,7 +185,7 @@ class Claude_turn(unittest.TestCase):
             line.boot()
             line.feed(C.CallStart("c1"))
             self.assertTrue(wait(lambda: (line.pump(), line.fork.alive and not line.fork.in_turn and len(m.said) >= 2)[1]))
-            line.feed(C.HisTurnEnd("the slow river bends twice", evidence={"lexical_uncertain": False}))
+            line.feed(C.CallerTurnEnd("the slow river bends twice", evidence={"lexical_uncertain": False}))
             self.assertTrue(line.fork.in_turn)
             line.fork.p.kill()                   # (before any of the reply: the stand-in waits a second for "slow")
             self.assertTrue(wait(lambda: (line.pump(), line.poll(), C.LINES["away"] in m.said)[2]))
