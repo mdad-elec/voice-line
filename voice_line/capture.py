@@ -1,10 +1,10 @@
 """One consented echo recording (design rule: one take of the caller's phone in a loud room, kept on this machine only,
 for echo tuning; nothing wider). A separate tool: the units do not start it.
 
-A page he opens on his phone plays a fixed script in the line's own voice at call loudness and records his microphone with
+A page the caller opens on the caller's phone plays a fixed script in the line's own voice at call loudness and records the caller's microphone with
 the same browser constraints as the call page, for SCRIPT_SECS. It saves, on this machine only, in capture.dir:
-  take.wav   his mic as the browser delivered it (16 kHz mono int16), time-aligned to the script by the page's own clock
-  take.json  the browser's applied audio constraints, the page's play/record start times, the cue times he was shown
+  take.wav   the caller's mic as the browser delivered it (16 kHz mono int16), time-aligned to the script by the page's own clock
+  take.json  the browser's applied audio constraints, the page's play/record start times, the cue times the caller was shown
 The reference is script.wav itself (rendered once by `render`); the signal after the canceller is computed offline from
 take.wav + script.wav by the line's own canceller (echo.py), never on the phone. No recognition, nothing posted to any
 session, no talker, no outside service. ONE take: after one saved take every upload is refused (the `taken` mark), and
@@ -32,7 +32,7 @@ RATE = 16000
 SCRIPT_SECS = 75
 MAX_BYTES = RATE * 2 * (SCRIPT_SECS + 15)          # 16 kHz mono int16, at most 90 s: about 2.9 MB
 
-# What the line says (neutral sentences of the kind it speaks, as in the echo bench), and when he is asked to speak over it.
+# What the line says (neutral sentences of the kind it speaks, as in the echo bench), and when the caller is asked to speak over it.
 SCRIPT = [
     "I'm on it. I'll tell you when it's in.",
     "I'm reading the voice line's settings now.",
@@ -45,7 +45,7 @@ SCRIPT = [
     "I'm editing the sound gate now. The change keeps the reference and the microphone on one clock.",
     "I haven't got that yet. I'll tell you when I do.",
 ]
-# (seconds into the take, what he says): two stop words and one barge-in over the line's voice; the rest is echo alone
+# (seconds into the take, what the caller says): two stop words and one barge-in over the line's voice; the rest is echo alone
 CUES = [(20.0, "Stop."), (38.0, "Wait, check the backups first."), (55.0, "Stop.")]
 
 

@@ -39,7 +39,7 @@ async function liveCallOpen() {
   } catch (e) { return 'unknown: ' + e.name; }
 }
 
-// ---- the working session's record, read incrementally (turn starts/ends and his messages, wall-clock seconds)
+// ---- the working session's record, read incrementally (turn starts/ends and the caller's messages, wall-clock seconds)
 const WS = { off: 0, rest: '', ev: [] };
 function wsRead() {
   if (!A.rollout || !fs.existsSync(A.rollout)) return;

@@ -1,7 +1,7 @@
 """The working sounds: silence when nothing is happening; one short sound when
-his words are being read (once per turn); one sound per tool call, when it starts, never stacked; a thinking sound that
+the caller's words are being read (once per turn); one sound per tool call, when it starts, never stacked; a thinking sound that
 repeats while the line thinks and changes over a long think; one sound at a time, never over a voice; each sound a file of
-his choosing, read locally, never taken for his voice by the line's own voice detector.
+the caller's choosing, read locally, never taken for the caller's voice by the line's own voice detector.
 Run: python3 -m unittest tests.test_working_sound"""
 import os
 import pathlib
@@ -60,18 +60,18 @@ class Silence(unittest.TestCase):
 
 
 class Hearing(unittest.TestCase):
-    def test_one_sound_once_per_turn_while_his_words_are_read(self):
+    def test_one_sound_once_per_turn_while_callers_words_are_read(self):
         acts = run(conductor(), 20, hearing=lambda t: 1.0 <= t < 2.5 or 9.0 <= t < 9.4)
         self.assertEqual(plays(acts), [1.0, 9.0])
         self.assertEqual({n for _, _, n in acts}, {"hearing"})
 
-    def test_it_waits_for_the_quiet_after_his_voice_and_is_dropped_when_stale(self):
+    def test_it_waits_for_the_quiet_after_callers_voice_and_is_dropped_when_stale(self):
         acts = run(conductor(), 10, hearing=between(1.0, 1.5), quiet=lambda t: t >= 1.3)
         self.assertEqual(plays(acts), [1.3])                     # (played after the reading ended: within STALE_S)
         acts = run(conductor(), 10, hearing=between(1.0, 1.5), quiet=lambda t: t >= 1.0 + WS.STALE_S + 0.5)
         self.assertEqual(acts, [])
 
-    def test_no_other_sound_while_his_words_are_read(self):
+    def test_no_other_sound_while_callers_words_are_read(self):
         acts = run(conductor(), 6, hearing=between(1.0, 3.0), thinking=lambda t: t >= 0.5, tool_starts=starts(1.5))
         self.assertEqual([n for t, a, n in acts if 1.0 <= t < 3.0], ["hearing"])
 
@@ -300,7 +300,7 @@ class Sound(unittest.TestCase):
 
 class NotHeardAsSpeech(unittest.TestCase):
     """What lets the sounds reach the microphone at all: the line's own voice detector (Silero, through the turn detector
-    that opens his turn) neither opens a turn on them nor scores them as voice, at their level and well above it, alone and
+    that opens the caller's turn) neither opens a turn on them nor scores them as voice, at their level and well above it, alone and
     over a quiet room. The line checks every configured sound the same way at start (and refuses to start otherwise)."""
 
     def test_no_turn_opens_on_them(self):

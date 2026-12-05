@@ -21,7 +21,7 @@ SECOND_MODEL_DIR = pathlib.Path(config.settings().models.parakeet_dir)
 
 # ---------------------------------------------------------------------------------------------------------- the mouth
 class Mouth:
-    """Kyutai Pocket TTS (MIT code, CC-BY 4.0 weights) on this PC's CPU. One generation at a time."""
+    """Kyutai Pocket TTS (MIT code, CC-BY 4.0 weights) on this machine's CPU. One generation at a time."""
 
     def __init__(self):
         self.model = None

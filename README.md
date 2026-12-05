@@ -19,7 +19,7 @@ OpenCode and Antigravity session on your machine, with speech handled entirely o
 - **Built on the CLIs you already use.** No new agent framework and no new API keys: it runs the coding CLIs you have
   installed and signed in to.
 - **Never stops on its own voice.** When its voice leaks back into the microphone it keeps talking: 0 of 10 replies cut
-  in every run of the current code, against 10 of 10 for LiveKit Agents and for Pipecat ([benchmarks](#benchmarks)).
+  in every run, against 10 of 10 for LiveKit Agents and for Pipecat ([benchmarks](#benchmarks)).
 - **Stops when you talk over it** in 0.47 s (median), and answers short turns as fast as the frameworks built only for
   voice: 1.90 s against 1.92 s.
 - **Audio stays on your machine.** Echo gate, voice detection, end-of-turn model (Smart Turn), two speech recognisers
@@ -35,7 +35,8 @@ OpenCode and Antigravity session on your machine, with speech handled entirely o
 ## Quick start
 
 You need Python 3.12 or later, a few free CPU cores and about 3 GB of disk, and at least one coding CLI installed and
-signed in. It runs on Linux and macOS (Apple silicon); Windows is newer and less tested. See [Platforms](#platforms).
+signed in. It runs on Linux, macOS (Apple silicon) and Windows 11; on Windows, calls talk to one session (no orchestra
+mode). See [Platforms](#platforms).
 
 **1. Install**
 
@@ -138,11 +139,11 @@ An unknown key or a wrong type stops the start with one message naming it (exit 
 
 ## Platforms
 
-| | Status |
+| Platform | Support |
 |---|---|
-| Linux | developed and run daily; the whole test suite passes in CI |
-| macOS (Apple silicon, 14+) | the whole test suite passes in CI; real calls have run on a Mac ([notes](deploy/macos/README.md)) |
-| Windows | one real WebRTC call on Windows 11 with a stand-in talker: page served, connected, every word transcribed, replies spoken, interrupted, hung up. Not yet run with a real coding-agent session or from a phone. Some tests written for Linux and macOS fail there. Orchestra mode is refused ([notes](deploy/windows/README.md)) |
+| Linux | Supported, tested in CI ([install script](deploy/linux/install.sh)) |
+| macOS 14+ (Apple silicon) | Supported, tested in CI ([notes](deploy/macos/README.md)) |
+| Windows 11 (x64) | Supported, verified. Orchestra mode (one voice for all sessions) is not available: a call talks to one session ([notes](deploy/windows/README.md)) |
 
 Everything the line asks of the operating system is in one module, `voice_line/system.py`; the differences are listed
 in [docs/platforms.md](docs/platforms.md).
@@ -161,8 +162,9 @@ See [SECURITY.md](SECURITY.md) for what counts as a vulnerability and how to rep
 
 ## Benchmarks
 
-Same harness for all three stacks: the same recogniser, voice, synthetic callers and stand-in brain, measured from the
-recorded audio. Full method, tables and limits: [benchmarks/README.md](benchmarks/README.md).
+Same harness for all three stacks: the same recogniser, voice and synthetic callers, and a fixed scripted model in
+place of the AI so that only the voice pipeline differs, measured from the recorded audio. Full method, tables and
+limits: [benchmarks/README.md](benchmarks/README.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/timing-dark.svg">

@@ -2,8 +2,8 @@
 offset, complete lines only. Each line becomes at most one fact:
 
     ("read", text, at)        the session took a message in: between steps (queued_command) or as a new turn (a peer user row)
-    ("typed", text, at)       he typed to the session at the computer
-    ("said", text, at)        the session wrote text to him (assistant text)
+    ("typed", text, at)       the caller typed to the session at the computer
+    ("said", text, at)        the session wrote text to the caller (assistant text)
     ("step", tool, input, at, id) the session started a tool
     ("result", tool, text, at, line, id) a tool's result came back (line: its line in the record, so it can be read whole;
                               id: the tool_use id of its step; facts() itself gives ("result", id, text, at))
@@ -149,7 +149,7 @@ class Follower:
 
 
 def presence_point(path, block=4 << 20, upto=None):
-    """Where he was last present at the computer: his last typed message in the record (origin kind "human") and the end of
+    """Where the caller was last present at the computer: the caller's last typed message in the record (origin kind "human") and the end of
     the turn that answered it (the next turn_duration). -> {"typed_at", "typed", "seen_at", "seen_said"} or None. Read from
     the end backwards: the record is hundreds of MB. upto (ISO time): as it was then (the replay)."""
     path = pathlib.Path(path)
@@ -178,7 +178,7 @@ def presence_point(path, block=4 << 20, upto=None):
                         out = {"typed_at": row.get("timestamp") or "", "typed": c if isinstance(c, str) else _text(c),
                                "seen_at": None, "seen_said": ""}
                         said = ""
-                        for r in reversed(after):           # (forward from his message: the reply up to its turn end)
+                        for r in reversed(after):           # (forward from the caller's message: the reply up to its turn end)
                             for fct in facts(r):
                                 if fct[0] == "said":
                                     said = fct[1]

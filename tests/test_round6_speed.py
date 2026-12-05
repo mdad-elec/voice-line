@@ -1,7 +1,7 @@
 """Round 6, design rule: the voice path must be fast.
 - a confident Smart Turn 'complete' (p >= FAST_PROB) ends a turn of any length at the first ask (0.5 s);
-- the quiet before my acknowledgement is 0.3 s of no voice of his after his last voice, not 1.5 s;
-- words he adds within CONTINUE_S of a post go in as a continuation of it ("· continued"), never dropped or merged silently.
+- the quiet before my acknowledgement is 0.3 s of no voice of the caller's after the caller's last voice, not 1.5 s;
+- words the caller adds within CONTINUE_S of a post go in as a continuation of it ("· continued"), never dropped or merged silently.
 Run: python3 -m unittest discover -s tests -p 'test_round6_speed.py'"""
 import pathlib
 import sys
@@ -45,12 +45,12 @@ class Continued(unittest.TestCase):
         self.assertNotIn("continued", s.posts[1][1].splitlines()[0])
 
 
-class No_ack_in_his_pause(unittest.TestCase):
+class No_ack_in_callers_pause(unittest.TestCase):
     """Conversation check (round 6, runs 1-2): after a long answer ended at a 0.5 s pause, my first sentence started 0.9 s
-    after his last voice, in his thinking pause, and he spoke on over it. After a long turn the quiet before my voice is
+    after the caller's last voice, in the caller's thinking pause, and the caller spoke on over it. After a long turn the quiet before my voice is
     LONG_TURN_QUIET_S; after a short one, QUIET_AFTER_HIM_S."""
 
-    def test_after_a_long_turn_nothing_starts_in_his_pause(self):
+    def test_after_a_long_turn_nothing_starts_in_callers_pause(self):
         s = Sim(quiet=C.QUIET_AFTER_HIM_S)
         s.hold_mouth = True
         s.feed(C.HisVoiceOn())

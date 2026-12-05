@@ -1,9 +1,9 @@
 """The line's main thread never waits on the copy without a bound, and a copy's reader that fails ends its turn.
 
-Codex runs one process per turn. His words while a Codex turn is open wait in the line (sent when that turn ends), so the
+Codex runs one process per turn. The caller's words while a Codex turn is open wait in the line (sent when that turn ends), so the
 line never blocks on it. Should a turn's end still not come (its reader died silently), sending gives up after
 providers.codex.TURN_END_WAIT_S: the stuck turn is ended as died, and the new words run. A reader that crashes logs one line and
-ends its turn, as a turn whose process died (run once more if nothing was said; then the copy is down, his words kept).
+ends its turn, as a turn whose process died (run once more if nothing was said; then the copy is down, the caller's words kept).
 Claude Code: a reader that crashes logs one line and ends the turn the same way.
 Run: python3 -m unittest discover -s tests -p 'test_turn_wait.py'"""
 import pathlib
@@ -56,7 +56,7 @@ class Codex_wait(Fake_codex):
 
 class QuietDoor(doors.FileDoor):
     """A test door whose session record stays empty: the markers are taken, but no answer row is written, so no session
-    update turn ever starts and the fake Codex's scripted plan is used by the pick-up and his words alone."""
+    update turn ever starts and the fake Codex's scripted plan is used by the pick-up and the caller's words alone."""
 
     def post(self, text):
         self.sent = getattr(self, "sent", []) + [text]
@@ -78,7 +78,7 @@ class Codex_line(Fake_codex):
         self.assertTrue(wait(lambda: (line.pump(), PICKUP in m.said and not line.fork.in_turn and not line.turn_open)[1]))
         return line, m
 
-    def test_his_words_during_an_open_codex_turn_never_block_the_line(self):
+    def test_callers_words_during_an_open_codex_turn_never_block_the_line(self):
         line, m = self.line(["ok", "talkslow", "ok"])
         line.feed(C.HisTurnEnd("the weather is mild today", evidence={"lexical_uncertain": False}))
         self.assertTrue(wait(lambda: (line.pump(), line.poll(), "One part." in m.said)[2]))
@@ -127,7 +127,7 @@ class Codex_line(Fake_codex):
         self.assertEqual(len(sent), 1)
         self.assertIn("the shelf is tidy", sent[0])
 
-    def test_a_crashing_reader_keeps_his_words_with_existing_sentences_only(self):
+    def test_a_crashing_reader_keeps_callers_words_with_existing_sentences_only(self):
         line, m = self.line(["ok", "ok", "ok"])
         line.fork._say = lambda text: 1 / 0
         t0 = time.monotonic()

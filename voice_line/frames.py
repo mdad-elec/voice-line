@@ -83,7 +83,7 @@ class CaptureReceiver:
                 # so a sequence number can never arrive out of order; one that goes back is a NEW capture counting from its
                 # own start: the page was reloaded or rebuilt its audio (iOS, after another app was in front) and rejoined
                 # the call. Until this date such frames were counted "reordered" and refused: 5,931 frames, the line deaf
-                # for the last 252 s of that call while he spoke. It is the same microphone on a new clock: taken, and
+                # for the last 252 s of that call while the caller spoke. It is the same microphone on a new clock: taken, and
                 # every clock anchor of the old capture is dropped.
                 self.restarts.append((t, self._seq, seq, round(self.samples / RATE, 2)))
                 del self.restarts[:-50]

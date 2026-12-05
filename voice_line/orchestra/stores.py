@@ -156,7 +156,7 @@ def _claude_text(content):
 
 
 def _claude_prompt(row):
-    """His typed prompt in a Claude Code row, or ""."""
+    """The caller's typed prompt in a Claude Code row, or ""."""
     if row.get("type") != "user" or row.get("isMeta") or row.get("isSidechain"):
         return ""
     if (row.get("origin") or {}).get("kind") not in (None, "human"):
@@ -420,7 +420,7 @@ class CodexStore:
                 out.append(cur)
                 continue
             if row.get("type") != "response_item" or p.get("role") in ("user", "developer", "system"):
-                continue                    # (context the CLI adds, not his words)
+                continue                    # (context the CLI adds, not the caller's words)
             if cur is None:
                 cur = {"he": "", "said": [], "tools": 0}
                 out.append(cur)

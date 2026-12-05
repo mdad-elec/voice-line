@@ -1,4 +1,4 @@
-"""(2026-12-05) Nothing he hears changes but timing: a reply held only by his quiet time is made ahead (Prepare) and starts
+"""(2026-12-05) Nothing the caller hears changes but timing: a reply held only by the caller's quiet time is made ahead (Prepare) and starts
 when that time is up (held_until), not at the next poll of the session.
 Run: python3 -m unittest tests.test_parity"""
 import pathlib
@@ -12,7 +12,7 @@ from test_core import Sim  # noqa: E402
 
 
 def long_turn_reply(s):
-    """His long turn is read; the copy's first sentence arrives 0.4 s after his last voice (inside the long quiet)."""
+    """The caller's long turn is read; the copy's first sentence arrives 0.4 s after the caller's last voice (inside the long quiet)."""
     s.core.long_turn = True
     s.hold_mouth = True
     out = []

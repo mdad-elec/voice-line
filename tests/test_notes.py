@@ -1,4 +1,4 @@
-"""What the copy writes that is not for him.
+"""What the copy writes that is not for the caller.
 1. A note in square brackets is never spoken, whatever its length (a 461-character note was read aloud: an open bracket past
    400 characters used to count as ordinary text). An opening bracket silences the voice until its closing bracket; one that
    never closes silences the rest of the reply. The note stays in the copy's own record as written.

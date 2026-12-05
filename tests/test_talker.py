@@ -1,4 +1,4 @@
-"""The fork talker, step 1 (2026-11-28): A the fork process, B his words to it, C its text to speech,
+"""The fork talker, step 1 (2026-11-28): A the fork process, B the caller's words to it, C its text to speech,
 D the call transcript, E the flag. With a stand-in fork (tests/fake_fork.py) and a stand-in working session (door.FileDoor).
 Run: python3 -m unittest discover -s tests -p 'test_talker.py'"""
 import json
@@ -125,7 +125,7 @@ class Mouth:
 
 
 class End_to_end(unittest.TestCase):
-    def test_he_speaks_the_fork_answers_aloud_a_flag_reaches_the_session_and_the_transcript_is_right(self):
+    def test_caller_speaks_the_fork_answers_aloud_a_flag_reaches_the_session_and_the_transcript_is_right(self):
         with tempfile.TemporaryDirectory() as d:
             d = pathlib.Path(d)
             door = doors.FileDoor(d / "door")

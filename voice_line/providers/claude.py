@@ -2,10 +2,10 @@
 kept, on its own pinned model for talking, with a system prompt for talking, and fast).
 
 One long-lived `claude -p --resume <working session> --fork-session` process per call, stream-json in and out with partial
-messages. Never resumed without --fork-session (that would write into the working session's own record). His words go in as
+messages. Never resumed without --fork-session (that would write into the working session's own record). The caller's words go in as
 user turns; its text comes out sentence by sentence as it streams; an interrupt (the stream-json control message) cuts a turn.
 It has the read tools only. Passing work on to the computer is not a tool call: it is a tag in the reply's own text,
-`[flag: do|decided|direction]`, seen by the line as it streams and never spoken (Speech below). So nothing stands between his
+`[flag: do|decided|direction]`, seen by the line as it streams and never spoken (Speech below). So nothing stands between the caller's
 last word and the first spoken sentence but one generation.
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ READ_TOOLS = "Read,Grep,Glob,WebSearch,WebFetch"   # the talker reads and looks 
 
 
 class Speech:
-    """The reply as it streams -> the sentences to speak, and its tags. Design rule (detail, to report): no text inside square
+    """The reply as it streams -> the sentences to speak, and its tags. Design rule: no text inside square
     brackets is ever spoken. A span [flag: …] is a flag tag (its inner text goes to on_tag); [silent] and any other span is a
     note, kept off the voice. Spans are cut out as they close, before the text is cut into sentences, so a tag split across
     stream chunks or sitting inside a sentence is still seen, and a sentence holding one is spoken without it.
@@ -127,10 +127,10 @@ class TalkerConfig:
     command: object                 # call id -> argv; the real one is fork_command
     calls_dir: object               # where the call transcripts are kept
     wake: object = None             # called (from the reader thread) when something arrived: the line pumps
-    turn_rule: object = None        # text attached to each of his messages to the fork (None: line.PHONE_RULE; "": none)
+    turn_rule: object = None        # text attached to each of the caller's messages to the fork (None: line.PHONE_RULE; "": none)
     make: object = None             # provider seam: (argv-less) factory(call, on_sentence, on_end, log, on_tool, on_usage, on_tag)
                                     # -> a talker with start/send/interrupt/stop/alive/in_turn/session_id (None: Claude fork)
-    presence: object = None         # record path -> his presence point (default record.presence_point; the replay: as of then)
+    presence: object = None         # record path -> the caller's presence point (default record.presence_point; the replay: as of then)
     # the orchestrator mode (orchestra.on; docs/orchestrator.md): no working session; the talker's own updates and pick-up
     pickup: object = None           # call id -> the pick-up turn's text (None: line.pickup_note from the working session)
     update_head: str | None = None  # the head and rule of an update (None: line.UPDATE_HEAD, line.UPDATE_RULE)
@@ -142,7 +142,7 @@ class ForkTalker:
     """One call's fork. Callbacks run on the reader thread: on_sentence(text) per complete sentence of the streaming reply,
     on_turn_end(subtype) when the turn ends ("success", "interrupted", ...), on_tag(inner text) per [flag: …] tag."""
 
-    queues_mid_turn = True              # one stream for the call: his next words can be written while a turn runs
+    queues_mid_turn = True              # one stream for the call: the caller's next words can be written while a turn runs
 
     def __init__(self, argv, on_sentence, on_turn_end, env=None, log=lambda *a: None, on_tool=None, on_usage=None, on_text=None,
                  on_tag=None):
@@ -168,7 +168,7 @@ class ForkTalker:
 
     def _watch(self):
         """A turn with no output of any kind from the process for QUIET_S has hung: the process is killed (its reader then
-        ends the turn as a died one; the line keeps his words if nothing of it was said)."""
+        ends the turn as a died one; the line keeps the caller's words if nothing of it was said)."""
         while self.alive:
             time.sleep(min(1.0, QUIET_S / 4))
             if self.alive and self.in_turn and time.monotonic() - self.last_out > QUIET_S:

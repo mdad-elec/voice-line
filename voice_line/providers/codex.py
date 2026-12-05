@@ -34,11 +34,11 @@ CODEX_NOTE = ("\n\nOn this call my one tool is a read-only shell. Anything he as
               "flag tag at the end of my reply, as the phone rule says.")
 TURN_END_WAIT_S = config.settings().copy.turn_end_wait_s           # the longest sending waits for the turn before to be told ended (the 5 s stop() gives a turn's
                                 #  process to end); the line itself never sends while a turn is open, so this is a safety net
-# Sent instead of his words when a turn died before any reply was said but the copy had already saved his message (a retry
-# with the words would put them in its history twice). Plain and neutral: what happened, and to answer his last message.
+# Sent instead of the caller's words when a turn died before any reply was said but the copy had already saved the caller's message (a retry
+# with the words would put them in its history twice). Plain and neutral: what happened, and to answer the caller's last message.
 RETRY_NOTE = "(call note: my previous reply did not reach him. I answer his last message now.)"
 QUIET_S = claude.QUIET_S      # a turn whose process puts out nothing at all for this long has hung: ended as one that died
-SAVED_CHECK_S = config.settings().copy.saved_check_s             # the longest the retry waits to read the copy's saved session; past it, his words are sent again
+SAVED_CHECK_S = config.settings().copy.saved_check_s             # the longest the retry waits to read the copy's saved session; past it, the caller's words are sent again
 SMALLEST = "gpt-6-luna"         # `codex debug models`: "Fast and affordable model for easier tasks" (current generation)
 
 
@@ -57,7 +57,7 @@ def rollout(session_id):
 
 
 def _last_user_text(path):
-    """The text of the last message from him in a saved Codex session (None: none there). Reads the file's last 4 MB."""
+    """The text of the last message from the caller in a saved Codex session (None: none there). Reads the file's last 4 MB."""
     with pathlib.Path(path).open("rb") as f:
         f.seek(0, 2)
         f.seek(max(0, f.tell() - (4 << 20)))
@@ -75,7 +75,7 @@ def _last_user_text(path):
 
 
 def words_saved(session_id, text, limit=SAVED_CHECK_S):
-    """Did the copy's saved session already take these words as its last message from him? True / False, or None when it
+    """Did the copy's saved session already take these words as its last message from the caller? True / False, or None when it
     could not be read within `limit` seconds (the caller then sends the words again, as before)."""
     if not session_id:
         return False
@@ -113,7 +113,7 @@ def turn_config(model, prompt_text):
 
 class CodexForkTalker:
     """Same surface as providers.claude.ForkTalker: start, send, interrupt, stop, alive, in_turn, session_id, trace."""
-    queues_mid_turn = False             # one process per turn: his next words wait (in the line) until this turn has ended
+    queues_mid_turn = False             # one process per turn: the caller's next words wait (in the line) until this turn has ended
 
     def __init__(self, parent, model, prompt_text, on_sentence, on_turn_end, log=lambda *a: None,
                  on_tool=None, on_usage=None, on_tag=None, cwd=None, extra=()):
@@ -266,7 +266,7 @@ class CodexForkTalker:
     def _ended(self, p, done):
         if not done and not self._cut and not self._said and self.running:
             # the turn's process died (killed, failed, no output) before any of the reply was said: the same words once
-            # more; a second failure puts the copy down (the line keeps his words). A reply cut short after part of it
+            # more; a second failure puts the copy down (the line keeps the caller's words). A reply cut short after part of it
             # was said is not run again.
             if self._tries < 2:
                 # (on this reader thread, bounded: the line's thread never waits for it)
@@ -370,7 +370,7 @@ def facts(row):
 
 
 def presence_point(path):
-    """His last message in the Codex session (a user message that is not context) and the end of the turn that answered it."""
+    """The caller's last message in the Codex session (a user message that is not context) and the end of the turn that answered it."""
     if not path:
         return None
     last, said, seen = None, "", None

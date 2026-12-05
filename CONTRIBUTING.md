@@ -113,8 +113,8 @@ most of the CPU. Do not run them while a real call is open on the same machine.
 - Python 3.12, standard library first, no new dependency without a reason and its licence in `THIRD_PARTY.md`.
 - Lines up to 120 characters, four-space indents (`.editorconfig` has the rest).
 - Comments and docstrings state the rule the code keeps, in plain words.
-- Continuous integration runs the hermetic suite on Linux for every pull request (`.github/workflows/tests.yml`); it
-  must pass. `ffmpeg` on `PATH` is needed for the state-sound tests.
+- Continuous integration runs the hermetic suite on Linux and macOS for every pull request
+  (`.github/workflows/tests.yml`); it must pass on both. `ffmpeg` on `PATH` is needed for the state-sound tests.
 
 ## Commits
 
@@ -139,6 +139,21 @@ One `main` serves Linux, macOS and Windows. Everything the line asks of the oper
 `voice_line/system.py` (one implementation per system, each covered by tests with stand-ins); shared behaviour files
 (the core, the line, the doors, the copies, the audio shell, the page protocol) hold no platform branches of their own.
 See `docs/platforms.md`.
+
+The platform tests:
+
+- `tests/test_system.py`: each system's reading of a process start, with stand-ins for `/proc`, sysctl and
+  `GetProcessTimes`; the door's presence tests rerun under Linux's and macOS's semantics on any machine; processes, open
+  files and folders from stand-ins for `/proc`, `ps`/`lsof` and CIM; Windows' interrupt, kill, command-line splitting,
+  CLI paths, `CODEX_HOME` and key-file checks; on macOS and on Linux, live checks against the machine itself.
+- `tests/test_service.py`: the service files of all three systems (plists parsed, and checked by `plutil` on macOS; the
+  Task Scheduler XML parsed).
+- `tests/test_parakeet_provider.py`, `tests/test_handoff.py` (the Windows default driver),
+  `tests/test_server_handoff.py` (orchestra refused on Windows), `tests/test_deploy.py`, `tests/test_deploy_windows.py`.
+
+On Windows, run the suite with `python -X utf8 -m unittest discover -s tests`. Many tests are written for Linux and
+macOS (stand-in CLIs as shell scripts, Unix sockets, POSIX signals, file modes, orchestra mode) and fail there; they are
+not yet skipped or marked.
 
 ## What will not be accepted
 

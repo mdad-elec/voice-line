@@ -48,7 +48,7 @@ class BridgeAndMcp(unittest.TestCase):
         self.bridge.close()
         self.tmp.cleanup()
 
-    def test_the_socket_is_the_owners_only_and_answers(self):
+    def test_the_socket_is_the_users_only_and_answers(self):
         self.assertEqual(stat.S_IMODE(self.sock.stat().st_mode) & 0o077, 0)
         self.assertEqual(B.ask(self.sock, "stop_session", {"session": "c1"}), 'stop_session done with {"session": "c1"}')
 
@@ -176,7 +176,7 @@ class LineDelivers(unittest.TestCase):
         self.busy[0] = True
         self.assertTrue(self.line.thinking())
 
-    def test_his_words_carry_the_orchestra_rule(self):
+    def test_callers_words_carry_the_orchestra_rule(self):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: (self.look(), not self.line.turn_open)[1]))
         sent = []

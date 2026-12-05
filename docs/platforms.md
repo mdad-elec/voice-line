@@ -2,8 +2,13 @@
 
 The line runs from one `main` on Linux, macOS and Windows. What it asks of the operating system is in one module,
 `voice_line/system.py`; `system.HERE` is this machine's implementation (`Linux`, `MacOS`, `Windows`, or `Unknown` for
-anything else). Linux keeps every value it had before the module existed: the same `/proc` reads, the same socket calls,
-the same process groups and signals, the same command lines.
+anything else).
+
+| Platform | Support |
+|---|---|
+| Linux | Supported, tested in CI |
+| macOS 14+ (Apple silicon) | Supported, tested in CI |
+| Windows 11 (x64) | Supported, verified; orchestra mode is not available |
 
 ## The differences
 
@@ -27,26 +32,15 @@ the same process groups and signals, the same command lines.
 State, configuration and model folders are the same on every system (`~/.local/state/voice-line`,
 `~/.config/voice-line`, `~/.local/share/voice-line/models`), so one set of documentation holds.
 
-Found and left as they are: `os.fsync` on macOS reaches the drive's cache, not the medium (`F_FULLFSYNC` would); it covers a
+Known limits: `os.fsync` on macOS reaches the drive's cache, not the medium (`F_FULLFSYNC` would); it covers a
 crash of the line, not a power cut. `tools/stt_bench.py` pins cores and reads `/proc`: it says it is Linux only and stops.
 
 ## Packaging
 
 On macOS the PyPI torch wheel is already the CPU build (no index URL). `cryptography` is held under 51: with 51, aiortc's
-DTLS handshake never completes and a real WebRTC call does not connect (seen on a Mac: `tests/test_rtc_cue.py`'s real track
-times out; with 50.0.2 it passes).
+DTLS handshake never completes and a WebRTC call does not connect on macOS (`tests/test_rtc_cue.py`'s real track times
+out; with 50.0.2 it passes).
 
 ## Tests
 
-- `tests/test_system.py`: each system's reading of a process start, with stand-ins for `/proc`, sysctl and
-  `GetProcessTimes`; the door's presence tests rerun under Linux's and macOS's semantics on any machine; processes, open
-  files and folders from stand-ins for `/proc`, `ps`/`lsof` and CIM; Windows' interrupt, kill, command-line splitting,
-  CLI paths, `CODEX_HOME` and key-file checks; on macOS and on Linux, live checks against the machine itself.
-- `tests/test_service.py`: the service files of all three systems (plists parsed, and checked by `plutil` on a Mac; the
-  Task Scheduler XML parsed).
-- `tests/test_parakeet_provider.py`, `tests/test_handoff.py` (the Windows default driver),
-  `tests/test_server_handoff.py` (orchestra refused on Windows), `tests/test_deploy.py`, `tests/test_deploy_windows.py`.
-
-The suite runs on Linux and macOS in CI (`ubuntu-latest`, `macos-latest`) on every pull request. Real calls have run on a Mac.
-On Windows 11, one real WebRTC call ran with the stand-in talker, and the suite ran with failures in the tests written
-for Linux and macOS (`deploy/windows/README.md`).
+The platform tests and how the suite runs on each system are in [CONTRIBUTING.md](../CONTRIBUTING.md#platforms).

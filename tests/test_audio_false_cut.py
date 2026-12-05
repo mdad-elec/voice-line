@@ -1,9 +1,9 @@
-"""A cut that turns out to be no voice of his (my own echo, a noise) resumes by itself and says nothing odd.
+"""A cut that turns out to be no voice of the caller's (my own echo, a noise) resumes by itself and says nothing odd.
 
-K's journal (11-25..28): of 35 cuts "he took the floor", 20 were followed by no admissible words (readings disagreeing during
-my playback, one witness, lost frames). Now, when the hearing after a pause is noise (the gate's sound was not his), my
-voice continues in place, with no "I didn't catch that". A real interruption (his words) cuts it, and the copy is told what
-he did not hear.
+The call journal (11-25..28): of 35 cuts "the caller took the floor", 20 were followed by no admissible words (readings disagreeing during
+my playback, one witness, lost frames). Now, when the hearing after a pause is noise (the gate's sound was not the caller's), my
+voice continues in place, with no "I didn't catch that". A real interruption (the caller's words) cuts it, and the copy is told what
+the caller did not hear.
 Run: python3 -m unittest discover -s tests -p 'test_audio_*.py'
 """
 import pathlib
@@ -37,10 +37,10 @@ def cut_reply(s, sentences_played=1):
 
 
 class False_cut_resumes(unittest.TestCase):
-    def test_a_cut_followed_by_no_voice_of_his_resumes_from_the_cut_sentence(self):
+    def test_a_cut_followed_by_no_voice_of_callers_resumes_from_the_cut_sentence(self):
         s = Sim()
         n = cut_reply(s, sentences_played=2)
-        out = s.feed(C.HearingUncertain(ECHO))     # it was not his voice
+        out = s.feed(C.HearingUncertain(ECHO))     # it was not the caller's voice
         s.feed(C.Tick())
         after = s.said[n:]
         # round 8: the paused sentence continues in place (Resume); nothing is said again from its start
@@ -63,7 +63,7 @@ class False_cut_resumes(unittest.TestCase):
         self.assertTrue(any(isinstance(e, C.Resume) for e in out), out)     # (round 8: the fixed line continues in place)
         self.assertEqual(s.said[n:], [], s.said)
 
-    def test_a_real_interruption_cuts_and_the_copy_is_told_what_he_did_not_hear(self):
+    def test_a_real_interruption_cuts_and_the_copy_is_told_what_caller_did_not_hear(self):
         s = Sim()
         n = cut_reply(s)
         out = s.feed(C.HisTurnEnd("a moment please", evidence={"lexical_uncertain": False}))
@@ -73,10 +73,10 @@ class False_cut_resumes(unittest.TestCase):
 
 
 class Short_words_over_my_voice_stop_it(unittest.TestCase):
-    """The bench (barge, K settings): "Stop." said over a reply missed the cut in 3 of 6 cases: its voiced time is under
-    YIELD_SECS, so the floor never passed to him; the word went in, but my voice talked on over it."""
+    """The bench (barge, an earlier build's settings): "Stop." said over a reply missed the cut in 3 of 6 cases: its voiced time is under
+    YIELD_SECS, so the floor never passed to the caller; the word went in, but my voice talked on over it."""
 
-    def test_his_admitted_words_over_my_voice_stop_it(self):
+    def test_callers_admitted_words_over_my_voice_stop_it(self):
         s = Sim()
         asked(s, "the weather is mild today")
         s.hold_mouth = True

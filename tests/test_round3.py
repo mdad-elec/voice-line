@@ -1,9 +1,9 @@
 """Round 3, from the first real call on L (2026-11-28): nothing of the caller's own words is said back to the caller.
 
-R2 (say a doubtful reading back before sending) is WITHDRAWN. Every utterance of his is typed at once, as heard
+R2 (say a doubtful reading back before sending) is WITHDRAWN. Every utterance of the caller's is typed at once, as heard
 (primary reading); when the readings differ in words the label carries "· unsure" and the post adds "(second reading: …)".
-Nothing of his own words is ever spoken to him. The readings are compared on words only. Nothing the line originates
-starts while he speaks or within QUIET_AFTER_HIM_S of his last sound; "I didn't catch that." at most once per silence.
+Nothing of the caller's own words is ever spoken to the caller. The readings are compared on words only. Nothing the line originates
+starts while the caller speaks or within QUIET_AFTER_HIM_S of the caller's last sound; "I didn't catch that." at most once per silence.
 Run: python3 -m unittest discover -s tests -p 'test_round3.py'
 """
 import pathlib
@@ -45,16 +45,16 @@ class No_say_back(unittest.TestCase):
         self.assertNotIn("sayback", C.LINES)
 
 
-class Never_over_him(unittest.TestCase):
-    def test_didnt_catch_waits_until_he_has_been_quiet(self):
+class Never_over_caller(unittest.TestCase):
+    def test_didnt_catch_waits_until_caller_has_been_quiet(self):
         s = Sim(quiet=C.QUIET_AFTER_HIM_S)
         s.feed(C.HisVoiceOn())
-        s.feed(C.HearingUncertain(UNREAD, more=True))     # unreadable sound while he is still talking
+        s.feed(C.HearingUncertain(UNREAD, more=True))     # unreadable sound while the caller is still talking
         self.assertNotIn(C.LINES["didnt_catch"], s.said)
         s.feed(C.HisVoiceOn(), 0.2)
         s.feed(C.HisTurnEnd("and then run the tests", evidence={"lexical_uncertain": False}), 2.0)
         s.feed(C.Tick(), 2.0)
-        self.assertNotIn(C.LINES["didnt_catch"], s.said)    # a later utterance of his was understood
+        self.assertNotIn(C.LINES["didnt_catch"], s.said)    # a later utterance of the caller's was understood
 
     def test_didnt_catch_at_most_once_per_silence(self):
         s = Sim(quiet=C.QUIET_AFTER_HIM_S)
@@ -66,7 +66,7 @@ class Never_over_him(unittest.TestCase):
             s.feed(C.Tick(), 1.0)
         self.assertEqual(s.said.count(C.LINES["didnt_catch"]), 1, s.said)
 
-    def test_nothing_starts_within_the_quiet_after_his_last_sound(self):
+    def test_nothing_starts_within_the_quiet_after_callers_last_sound(self):
         s = Sim(quiet=C.QUIET_AFTER_HIM_S)
         s.hold_mouth = True
         s.feed(C.HisVoiceOn())
@@ -77,9 +77,9 @@ class Never_over_him(unittest.TestCase):
         self.assertTrue(any(isinstance(e, C.Say) for e in out), out)
 
 
-    def test_the_quiet_runs_from_his_last_voice_not_from_the_turn_end(self):
-        # round 4: the turn end reaches the core about 1.4 s after his last voice (hold + recognition); the quiet runs
-        # from his voice, so the copy's first sentence is not delayed further
+    def test_the_quiet_runs_from_callers_last_voice_not_from_the_turn_end(self):
+        # round 4: the turn end reaches the core about 1.4 s after the caller's last voice (hold + recognition); the quiet runs
+        # from the caller's voice, so the copy's first sentence is not delayed further
         s = Sim(quiet=C.QUIET_AFTER_HIM_S)
         s.hold_mouth = True
         s.feed(C.HisVoiceOn())
@@ -115,9 +115,9 @@ class Shut_up_means_silence(unittest.TestCase):
             for _ in range(40):
                 s.feed(C.Tick(), 1.0)
             self.assertEqual(s.said[n:], [], (word, s.said[n:]))
-            self.assertEqual(s.posts[-1][1].splitlines()[1], word)   # his word went to the copy
+            self.assertEqual(s.posts[-1][1].splitlines()[1], word)   # the caller's word went to the copy
 
-    def test_his_confirmed_voice_over_mine_stops_it_at_once(self):
+    def test_callers_confirmed_voice_over_mine_stops_it_at_once(self):
         # round 4: the cut waits for the gate's confirmation (HisVoiced), not its provisional sound (HisVoiceOn), which
         # echo raises about 3 times a minute; any confirmed voiced time stops the line (no 0.45 s yield on top)
         s = Sim()

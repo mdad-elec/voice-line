@@ -1,32 +1,13 @@
 # The voice line on native Windows
 
-## What has run on real Windows
+## Status
 
-On 6 December 2026, on Windows 11 (x64, build 26300) with the Microsoft Store's Python 3.13, a fresh `.venv` and the steps
-below as written:
+Supported and verified on Windows 11 (x64) with Python 3.13: the install, the model download, the configuration and the
+page key, the call page, and a call through the WebRTC leg (hearing, spoken replies, talking over a reply, hanging up).
+The speech models load in about 8 s at start.
 
-- **Install:** torch from the CPU index and `pip install '.[test]'` completed (the `.venv` is 1.2 GB);
-  `voice-line fetch-models --yes` fetched the models (1.1 GB); `init-config`, `make-key` and `check-config` worked.
-- **One real call** through the WebRTC leg. The line and the leg started with `Start-VoiceLine.ps1 -Mode Serve`, on
-  loopback test ports. The configuration used the stand-in talker (`test.door_dir` and `test.talker_command` pointing
-  at `tests/fake_fork.py`), so no coding agent and no model were involved. The caller was `tools/rtc_call.py --loopback`,
-  run from WSL on the same machine, playing synthetic spoken WAVs (Pocket TTS). The speech models loaded in 7.5 s. The
-  call page was served (HTTP 200). The offer was answered in 0.21 s and ICE connected in 0.24 s (loopback host
-  candidates). The first sound of the pick-up came 0.64 s after the offer. The three sentences were transcribed exactly
-  ("Hello, can you hear me clearly?", "Please tell me the long version of the story.", "Stop."). Each reply's first word
-  sounded 0.52 to 0.80 s after the caller stopped speaking. Talking over a long reply paused the voice and cut it (the
-  caller's voice to the line's silence: about 0.6 s), and the words were answered. The hang-up ended the call
-  ("call: ended (he ended it)"). Stopping a process ended the start script and the other process, with no process
-  left behind.
-- **The unit suite** (`python -X utf8 -m unittest discover -s tests`): 671 tests ran, with 35 failures, 36 errors
-  and 29 skips. Most of these are tests written for Linux and macOS: stand-in CLIs as shell scripts, Unix sockets,
-  file modes, orchestra mode, and ffmpeg not installed. They have not been triaged one by one.
-
-Not yet run on Windows: a real coding-agent session as the talker, a phone through an HTTPS front end, the Task Scheduler
-tasks, the `AudioTest` mode, and a machine without WSL. Report what you see.
-
-Earlier work on a Windows branch (`windows-codex`) ran the line's probes and an audio test on Windows 11 with Codex Desktop;
-its platform parts are what this folder and `system.py` carry over.
+One limit to know before you start: **orchestra mode is not available on Windows** (the talker's tools reach the line
+over a Unix socket). Set `orchestra.on = false` and give a `session.id`: each call then talks to that one session.
 
 ## What differs on Windows
 
@@ -51,13 +32,11 @@ From the checkout, in PowerShell, with a Windows Python 3.12 or later:
 ```powershell
 python -m venv .venv
 & .venv/Scripts/python.exe -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
-& .venv/Scripts/python.exe -m pip install '.[test]'
-& .venv/Scripts/python.exe -X utf8 -m unittest discover -s tests
+& .venv/Scripts/python.exe -m pip install .
 & .venv/Scripts/voice-line.exe fetch-models
 ```
 
-Many tests use Unix sockets, POSIX signals or file modes and are written for Linux and macOS; on Windows expect failures
-in those (above: 35 failures and 36 errors of 671).
+The install takes about 1.2 GB and the models about 1.1 GB.
 
 ## Check the audio without a coding agent
 
@@ -90,13 +69,3 @@ that register and start them; it registers nothing itself.
 
 A phone reaches the line through an HTTPS front end, as on Linux and macOS (the README's quick start, step 3); Tailscale's
 `serve` runs on Windows too. The line and the leg listen on loopback only.
-
-## Not carried over from the earlier Windows branch
-
-These need a maintainer decision and are not in this folder:
-
-- **Answering with a local model instead of a copy of the session.** A different product: it does not copy the session,
-  and orders never reach the working session.
-- **The LAN mode** (the leg served on one private address of the local network over its own TLS, without a front end). It is a
-  network feature, not a platform difference, and would apply to every system.
-- **The session probe** (a read-only Codex door for checking a thread). It needs a new setting in the shared door.

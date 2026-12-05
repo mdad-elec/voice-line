@@ -1,7 +1,7 @@
-"""His first words during the pick-up. A replay shaped like a call's first seven record lines (made-up sentences)
-on the stand-in fork (call started; pick-up begun; his words while the pick-up is still being written; then his sound with
+"""The caller's first words during the pick-up. A replay shaped like a call's first seven record lines (made-up sentences)
+on the stand-in fork (call started; pick-up begun; the caller's words while the pick-up is still being written; then the caller's sound with
 no words made out). Before: the pick-up was interrupted (its read thrown away; "my turn ended" on record line 4). After: the
-pick-up ends, nothing of it is spoken, its sentences are recorded as not said and told to me once (with his words), his
+pick-up ends, nothing of it is spoken, its sentences are recorded as not said and told to me once (with the caller's words), the caller's
 words are answered once, and nothing is said twice.
 Run: python -m unittest discover -s tests -p 'test_pickup.py'"""
 import collections
@@ -32,14 +32,14 @@ class ReplayOfAPickup(R.Line):
         if self.saved_resay is not None:
             R.os.environ["FAKE_FORK_RESAY"] = self.saved_resay
 
-    def test_his_first_words_during_the_pick_up(self):
+    def test_callers_first_words_during_the_pick_up(self):
         self.line.feed(C.CallStart("c000000000000000b"))                     # 1-2
         self.assertTrue(wait(lambda: self.log.exists() and len(self.sent()) >= 1))
         time.sleep(0.5)
-        self.line.feed(R.he(WORDS))                                           # 3: his words, the pick-up still being written
+        self.line.feed(R.he(WORDS))                                           # 3: the caller's words, the pick-up still being written
         self.settle()
         self.line.feed(C.HearingUncertain({"reason": "no recognizer produced words for confirmed sound", "clarify": True}))
-        self.settle()                                                         # 5-7: his sound, no words; the timings
+        self.settle()                                                         # 5-7: the caller's sound, no words; the timings
         self.line.feed(C.CallEnd("he ended it"))
         lines = self.lines()
         self.assertFalse(any(ln.startswith("my turn ended") for ln in lines), lines)
@@ -59,12 +59,12 @@ if __name__ == "__main__":
 
 
 class End_while_waiting(ReplayOfAPickup):
-    def test_the_call_ending_while_his_words_wait_for_the_pick_up_still_posts_the_ended_marker(self):
+    def test_the_call_ending_while_callers_words_wait_for_the_pick_up_still_posts_the_ended_marker(self):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: self.log.exists() and len(self.sent()) >= 1))
         time.sleep(0.3)
         self.line.feed(R.he(WORDS))
-        self.assertTrue(self.line.his_waiting)                               # (his words wait for the pick-up)
+        self.assertTrue(self.line.his_waiting)                               # (the caller's words wait for the pick-up)
         self.line.feed(C.CallEnd("he ended it"))
         posts = self.door.posted()
         self.assertRegex(posts[-1], r"^\[my phone call c1 · ended · record .* · last line \d+\]$")

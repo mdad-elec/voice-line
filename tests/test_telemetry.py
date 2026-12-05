@@ -1,6 +1,6 @@
 """The call's numbers (design rule: latency, usage and response time are shown on the screen): every number is a
 measurement taken on the line, at the point named, never estimated in the page.
-  A one turn's parts: his speech end -> his words final (heard) -> sent to the talker (waited) -> its first sentence (thinking)
+  A one turn's parts: the caller's speech end -> the caller's words final (heard) -> sent to the talker (waited) -> its first sentence (thinking)
     -> the first sound out (speaking); total = speech end -> first sound
   B usage per turn and per call (input / cached / output as the fork reports it) and the count of updates sent to the talker
   C pick-up: call start -> the talker ready, -> its first sound
@@ -88,7 +88,7 @@ class A_turn_parts(unittest.TestCase):
         self.assertEqual(len(self.lines), 1)
         self.assertIn("no reply sounded (I said nothing; turn ended after 4.0 s)", self.lines[0])
 
-    def test_his_next_words_before_any_sound_close_the_earlier_turn(self):
+    def test_callers_next_words_before_any_sound_close_the_earlier_turn(self):
         tm = self.tm
         tm.heard(100.0, 0.5)
         tm.words_in(100.0)

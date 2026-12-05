@@ -17,7 +17,7 @@ from . import orchestrator as O
 PROMPT = pathlib.Path(__file__).resolve().parent.parent / "prompts" / "orchestra.md"
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
-# (detail, to report) the texts below ride on his messages, on updates and on the pick-up, as in the fork mode (line.py)
+# the texts below ride on the caller's messages, on updates and on the pick-up, as in the fork mode (line.py)
 TURN_RULE = ("(phone rule: I answer him in one short sentence, two at most, never more than three, and my first sentence "
              "comes before any slow tool call. I name sessions by what they are about, never by handle or id. For a "
              "running session, urgent words (stop, a correction, an answer it waits for) go in now; the rest wait for "
@@ -34,7 +34,7 @@ PICKUP = ("(call note: the call has started (call {call}). He is on the phone no
           "deployed, background work that came back, a session waiting for him, what is running now), in two or three "
           "short spoken sentences, naming each session by what it is about; then I offer more. If no session did "
           "anything since then, I say so in a few words.)")
-PICKUP_LAST = 30            # lines of the last call record given at pick-up (what he heard)
+PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)
 
 
 class NoDoor:

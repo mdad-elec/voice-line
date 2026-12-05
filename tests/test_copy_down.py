@@ -1,8 +1,8 @@
-"""The copy is down while the working session is there: his words are kept, never re-sent in a loop.
+"""The copy is down while the working session is there: the caller's words are kept, never re-sent in a loop.
 
-A failed pass to the copy is not the working session going away. While no copy is running his words are kept (he hears the
+A failed pass to the copy is not the working session going away. While no copy is running the caller's words are kept (the caller hears the
 first-absence sentence once, "Kept." for each later one); nothing is re-sent while it stays down; when a copy runs again the
-kept words go in exactly once and he hears the "I'm back" sentence once. No copy is restarted within a call: the next call's
+kept words go in exactly once and the caller hears the "I'm back" sentence once. No copy is restarted within a call: the next call's
 copy takes them. Polled 5 times a second for 10 s on a fake clock, with a stand-in fork and a stand-in session (always there).
 Run: python3 -m unittest discover -s tests -p 'test_copy_down.py'"""
 import json
@@ -87,7 +87,7 @@ class Copy_down(unittest.TestCase):
         return [t for t in self.mouth.said if t in C.LINES.values()]
 
     def delivered(self, text):
-        """How many of the copy's turns carried these words as his (the pick-up note may quote an earlier call's record)."""
+        """How many of the copy's turns carried these words as the caller's (the pick-up note may quote an earlier call's record)."""
         if not self.log.exists():
             return 0
         turns = [json.loads(x)["content"] for x in self.log.read_text().splitlines()]
@@ -145,7 +145,7 @@ class Copy_down(unittest.TestCase):
 
 
 class Second_call_in_the_same_absence(unittest.TestCase):
-    """What he hears on a second call while the absence lasts: the copy being down is told exactly as the working session
+    """What the caller hears on a second call while the absence lasts: the copy being down is told exactly as the working session
     being away (today: the first-absence sentence is not said again; "Kept." only)."""
 
     def run_two_calls(self, **sim):

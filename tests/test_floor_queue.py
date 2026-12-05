@@ -1,7 +1,7 @@
 """Updates hold a queue: what results from the working session reaches the copy, and anything the copy says from it starts,
-only when the floor is free on both sides: nothing of mine in the mouth, he is not speaking, no turn of his is open or
-waiting for its reading, and his quiet time since his last voice has passed (the same quiet a sentence of mine waits for).
-And a new sentence of mine never starts while a turn of his is open in the hearing, even in a breath of his."""
+only when the floor is free on both sides: nothing of mine in the mouth, the caller is not speaking, no turn of the caller's is open or
+waiting for its reading, and the caller's quiet time since the caller's last voice has passed (the same quiet a sentence of mine waits for).
+And a new sentence of mine never starts while a turn of the caller's is open in the hearing, even in a breath of the caller's."""
 import json
 import os
 import pathlib
@@ -31,7 +31,7 @@ class Clock:
         return self.t
 
 
-class Update_waits_for_his_quiet(unittest.TestCase):
+class Update_waits_for_callers_quiet(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
         d = pathlib.Path(self.d.name)
@@ -64,10 +64,10 @@ class Update_waits_for_his_quiet(unittest.TestCase):
         self.line.poll()
         self.line.update_newest -= 2            # (past the settle time)
 
-    def test_an_update_is_not_delivered_within_his_quiet_time(self):
+    def test_an_update_is_not_delivered_within_callers_quiet_time(self):
         self.clock.t += 5
         self.line.feed(C.HisVoiceOn())
-        self.line.feed(C.HisVoiceOff())          # (a sound of his that made no turn: the floor is open again)
+        self.line.feed(C.HisVoiceOff())          # (a sound of the caller's that made no turn: the floor is open again)
         self.an_update_is_waiting()
         self.clock.t += C.QUIET_AFTER_HIM_S / 2
         self.line.poll(), self.line.pump()
@@ -78,7 +78,7 @@ class Update_waits_for_his_quiet(unittest.TestCase):
         self.assertTrue(wait(lambda: len(self.sent()) == 2))
         self.assertTrue(self.sent()[1].startswith(runtime.UPDATE_HEAD))
 
-    def test_after_a_long_turn_of_his_the_update_waits_the_long_quiet(self):
+    def test_after_a_long_turn_of_callers_the_update_waits_the_long_quiet(self):
         self.clock.t += 5
         self.line.core.long_turn = True
         self.line.feed(C.HisVoiceOn())
@@ -138,13 +138,13 @@ class Update_waits_for_his_quiet(unittest.TestCase):
             self.assertIn(s, self.sent()[1])
 
 
-class No_new_start_while_his_turn_is_open(unittest.TestCase):
+class No_new_start_while_callers_turn_is_open(unittest.TestCase):
     def audio(self):
         audio, _, _ = bare_audio()
         now = time.monotonic()
         audio.near_voice_at = now - 10
         audio.last_window_at = now
-        audio.raw_voice_at = now - 10            # (a breath of his: no voice on the mic just now)
+        audio.raw_voice_at = now - 10            # (a breath of the caller's: no voice on the mic just now)
         audio.last_played_at = now - 10          # (a new start, not the next sentence of a reply)
         audio.det = type("D", (), {"open": False})()
         audio.reader_busy = False
@@ -153,12 +153,12 @@ class No_new_start_while_his_turn_is_open(unittest.TestCase):
     def test_nothing_holds_a_start_on_a_free_floor(self):
         self.assertFalse(self.audio()._hold_start())
 
-    def test_his_open_turn_holds_a_new_start(self):
+    def test_callers_open_turn_holds_a_new_start(self):
         a = self.audio()
         a.det.open = True
         self.assertTrue(a._hold_start())
 
-    def test_his_turn_waiting_for_its_reading_holds_a_new_start(self):
+    def test_callers_turn_waiting_for_its_reading_holds_a_new_start(self):
         a = self.audio()
         a.reader_busy = True
         self.assertTrue(a._hold_start())

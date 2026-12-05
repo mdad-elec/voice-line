@@ -1,4 +1,4 @@
-"""Privacy-safe regression fixtures for K's hearing and playback contract.
+"""Privacy-safe regression fixtures for the hearing and playback contract.
 
 Run: python -m unittest discover -s tests -p test_hearing.py
 No model downloads, call gateways, live ports or original recordings.
@@ -39,7 +39,7 @@ class HearingBoundary(unittest.TestCase):
 
     def test_pinned_nov23_false_enough_incomplete_historical_evidence(self):
         # The longer false utterance caused a cut, so the old gate did mark
-        # it confirmed. Old J's transcript compressed empty and agreeing
+        # it confirmed. An older build's transcript compressed empty and agreeing
         # second readings into the same form; no original audio/window log
         # is retained. Incomplete overlap evidence must not admit the text.
         result = decide(acoustic(confirmed=True, caller=10, ref=18, speech=.54, clip=1.2),
@@ -147,10 +147,10 @@ class OverlapIsPerWindow(unittest.TestCase):
     """Overlap belongs to the windows my playback covered, not to the whole turn."""
 
     def long_turn(self, clean):
-        # A cut over my voice, then his voice runs on alone: 84 of 755 windows held reference.
+        # A cut over my voice, then the caller's voice runs on alone: 84 of 755 windows held reference.
         return replace(acoustic(caller=755, ref=84, speech=24.5, clip=28.0), clean_caller_secs=clean)
 
-    def test_turn_that_continues_after_my_voice_is_his_with_uncertain_wording(self):
+    def test_turn_that_continues_after_my_voice_is_callers_with_uncertain_wording(self):
         result = decide(self.long_turn(21.5), (Reading("parakeet", "we should move the box to the second floor today"),
                                                Reading("moonshine", "we should move the box to a second floor today")))
         self.assertTrue(result.accepted)
