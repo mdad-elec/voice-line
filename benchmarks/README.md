@@ -1,14 +1,14 @@
 # Benchmarks: the voice line against LiveKit Agents and Pipecat
 
-The first comparison of this line with two open voice-agent frameworks, LiveKit Agents and Pipecat, measured on
-2026-11-30. It measures the **audio path**: turn-taking, interruptions, echo, pauses, hearing, and cost. Every stack got
-the same speech recogniser, the same voice and the same **stand-in brain** (no AI model), so the differences are in how
-each stack handles the call, not in what an AI answers. A second part runs this line alone with real models.
+A comparison of this line with two open voice-agent frameworks, LiveKit Agents and Pipecat. It measures the **audio
+path**: turn-taking, interruptions, echo, pauses, hearing, and cost. Every stack got the same speech recogniser, the
+same voice and the same **fixed scripted model** in place of the AI (the "stand-in brain" below), so only the voice
+pipeline differs, not what an AI answers. A second part runs this line alone with real models.
 
 It does **not** measure whether a spoken request reaches the working session and gets done, or whether the caller hears
 what finished: that is the goal-level benchmark in [`goal/`](goal/README.md) (with a first pilot, n=1 per case).
 
-In the tables and CSVs, **"N (ours)" is this voice line** (the stack's short name during the comparison).
+In the CSVs and scripts, **"N (ours)" or `n` is this voice line**.
 
 - [Latest results (3-4 Dec 2026)](#latest-results-3-4-dec-2026)
 - [Results (30 Nov 2026)](#results)
@@ -24,11 +24,10 @@ In the tables and CSVs, **"N (ours)" is this voice line** (the stack's short nam
 ## Latest results (3-4 Dec 2026)
 
 Same harness, sessions, analyser, thresholds and stand-in brain (first word at 0.3 s) as the first comparison below. The
-rivals were run again on 3 Dec at the same versions and defaults. This line was measured on 3 Dec at commit `cb567f1`
-and again on 4 Dec at commit `2b10067` (on `main` since), with the echo sessions repeated six and seven times and the
-long-turn session twice (the run whose recording aligned is the one counted). Verdicts use a
-noise band: the larger of a bootstrap of the difference and the rival's own drift between the two days; counts use
-Fisher's exact test.
+rivals were run again on 3 Dec at the same versions and defaults. This line was measured on 3 and 4 Dec, on
+development code from before 0.1.0, with the echo sessions repeated six and seven times and the long-turn session twice
+(the run whose recording aligned is the one counted). Verdicts use a noise band: the larger of a bootstrap of the
+difference and the rival's own drift between the two days; counts use Fisher's exact test.
 
 | Measure | this line | LiveKit Agents | Pipecat | Verdict |
 |---|---|---|---|---|
@@ -182,13 +181,13 @@ audio and analyser. Times are from the caller's last word to the agent's first s
   Codex reply had started, and Claude's replies had already ended.
 - Not scored: the Claude sonnet 12-turn call ran while the Claude account used for the test hit its usage limit; every
   one of its 14 turns ended with no reply (0 tokens). It was not repeated. The sonnet pick-ups ran after the limit lifted.
-  One Codex call was stopped by the harness's busy check and rerun.
 - LiveKit and Pipecat were not run with a real model: Codex has no streaming text interface to plug in as their language
-  model, so a fair adapter is more than a thin wrapper; skipped for time.
+  model, and a fair adapter is more than a thin wrapper.
 
 ## Weak spots found in this line
 
-Found by this comparison and not fixed at the time of writing:
+Found by the first comparison (30 Nov); the [latest results](#latest-results-3-4-dec-2026) have newer numbers for
+several of them:
 
 1. Answers 0.4 s later than both others on short turns (2.32 s against 1.93 and 1.92 s median); the line's own log puts
    1.0 s of its time in "heard" (end of voice to words ready).
@@ -226,11 +225,11 @@ Found by this comparison and not fixed at the time of writing:
   outside connection.
 - Real-model numbers rest on few samples (10 to 30 turns, 1 to 3 pick-ups per session size) and on the providers' load at
   that hour; they say nothing about LiveKit or Pipecat with real models.
-- No fourth stack was run: the best candidate (Hugging Face's FastRTC, local WebRTC with pause-based turn-taking) was left
-  out for time; the TEN framework's default transport is a hosted service.
+- No fourth stack was run. The closest candidate is Hugging Face's FastRTC (local WebRTC with pause-based turn-taking);
+  the TEN framework's default transport is a hosted service.
 - It does not test the line's purpose: whether a spoken request reaches the working session and gets done, and whether
   the caller hears what finished. That is the goal-level benchmark in progress.
-- It measured an earlier snapshot of this line's code, not this commit (next sections).
+- It measured development code from before 0.1.0, not the code you have checked out (next section).
 
 ## How it was measured
 
@@ -275,17 +274,15 @@ Found by this comparison and not fixed at the time of writing:
 
 ## Which code of this line was measured
 
-The numbers were measured on a development snapshot of the line (last commit 2026-11-29), before its code became the
-`voice_line` package in this repository; the snapshot's history is not part of this repository. Since then the code was
-reorganised into the package, moved to one configuration file, had the status mode removed and other changes; the
-differences in the call core alone run to several hundred lines. Nobody has checked which of them change the measured
-behaviour, and **this commit has not been measured**. A rerun with the harness here
-measures the code you have checked out, which may differ from the published numbers.
+The first comparison (30 Nov) measured a development version of the line from before its code became the `voice_line`
+package; the latest results (3-4 Dec) measured development code from those days. **0.1.0 itself has not been
+measured.** A rerun with the harness here measures the code you have checked out,
+which may differ from the published numbers.
 
-The harness was also adapted for this repository: paths and machine-specific checks became settings (`env.sh`), the
-line's launcher starts this package (`python -m voice_line serve` and `rtc`) instead of the snapshot, and the
-real-recording session takes a file of your own. **This adapted harness has not been run end to end yet**; only its
-syntax and the chart script were checked. Expect to fix small things on the first run.
+The harness was adapted for this repository: paths and machine-specific checks became settings (`env.sh`), the line's
+launcher starts this package (`python -m voice_line serve` and `rtc`), and the real-recording session takes a file of
+your own. **The adapted harness has not been run end to end**; its syntax and the chart script
+were checked. A first run may need small fixes.
 
 ## Reproduce
 

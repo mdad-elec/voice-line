@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "voice-line"
 dynamic = ["version"]
-description = "A voice line to a running coding-agent CLI session: a phone browser page, local speech models, a copy of the session."
+description = "Call your coding agents: one voice, on your phone or in a browser, for your Claude Code, Codex, OpenCode and Antigravity sessions, with speech on your own CPU."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
