@@ -219,7 +219,8 @@ class Server:
             self.orch, self.bridge, talker = orchestra.setup(
                 CFG, STATE, provider, model, wake=self.wake, on_update=lambda text: self.line.add_update(text), log=log,
                 inbox_post=self.orchestra_post,
-                in_call=lambda: getattr(self, "line", None) is not None and self.line.call_rec is not None)
+                in_call=lambda: getattr(self, "line", None) is not None and self.line.call_rec is not None,
+                on_tool=lambda name, inp: self.line.add_tool(name, inp))
         elif provider == "codex":
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
             text = (prompt.read_text() if prompt.exists() else "") + codex.CODEX_NOTE
@@ -304,7 +305,8 @@ class Server:
             models="ready" if (self.ready["audio"] or self.ready["protocol"]) else "loading",
             there=core.there, there_why=ln.there_why, call=call,
             media_wait=ln.media_wait is not None and ln.media_wait == call,
-            copy=ln.copy_state, pickup=ln.pickup, latched=bool(call) and self.ready_call == call)
+            copy=ln.copy_state, pickup=ln.pickup, latched=bool(call) and self.ready_call == call,
+            labels=page_state.ORCHESTRA_LABELS if ORCHESTRA else None)
         if call and r["ready"]:
             self.ready_call = call      # (a call that was ready once stays ready: the loading never comes back mid-call)
         return {"type": "ready", **r}

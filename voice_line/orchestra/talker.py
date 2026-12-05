@@ -53,7 +53,7 @@ class NoDoor:
         return None
 
 
-def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=4000):
+def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000):
     """The talker's instructions, how the CLIs and tools work, the index (the last refresh; never built on the call path
     unless none was built yet), and the digests of the sessions active since `since` (the previous call's end)."""
     prompt = pathlib.Path(prompt_file) if prompt_file else PROMPT
@@ -62,6 +62,7 @@ def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=4000):
         if digester.warmed is not None:
             digester.refresh()          # (incremental: only what was appended since the last background look)
             digester.start_call()
+            orch.driven.clear()
             parts.append(digester.render(since, digest_tokens))
         else:
             parts.append("## Active and recent sessions\n(still being read as the line starts: use read_session.)")
@@ -96,7 +97,7 @@ def mcp_env():
 
 
 def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, prompt_file=None, inbox_post=None,
-          in_call=lambda: False):
+          in_call=lambda: False, on_tool=None):
     """-> (orchestrator, bridge, TalkerConfig) for the server. inbox_post: how a message reaches a Claude Code session open
     in a terminal (the server's hand-off for session.id; default: its inbox)."""
     from ..providers import claude
@@ -107,15 +108,17 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     br = B.Bridge(orch, sock).start()
     orch.start_refresh()
     hours = cfg.orchestra.digest_hours
-    digester = DG.Digester(orch, hours)
-    warm = DG.Warm(digester, on_update, in_call, watch_s=cfg.orchestra.watch_s).start()
+    digester = DG.Digester(orch, hours, cfg.orchestra.active_tokens)
+    if on_tool is not None:
+        orch.on_tool = on_tool
+    warm = DG.Warm(digester, on_update, in_call, watch_s=cfg.orchestra.watch_s, on_tool=orch.on_tool).start()
     atexit.register(warm.close)
     atexit.register(orch.close)          # (the line stops: its runs are interrupted, then killed)
     atexit.register(br.close)
     argv, env = mcp_argv(sock), mcp_env()
     calls = pathlib.Path(state) / "calls"
     common = dict(calls_dir=calls, wake=wake, turn_rule=TURN_RULE, pickup=lambda call: pickup(call, calls),
-                  update_head=UPDATE_HEAD, update_rule=UPDATE_RULE, work_busy=orch.busy)
+                  update_head=UPDATE_HEAD, update_rule=UPDATE_RULE, work_busy=orch.busy, show_own_tools=True)
 
     def text(call):
         t0 = time.monotonic()

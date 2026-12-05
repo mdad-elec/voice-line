@@ -560,9 +560,29 @@ class Line:
         if self.talker.wake:
             self.talker.wake()
 
+    def add_tool(self, name, inp):
+        """(orchestrator mode, any thread) A tool call of a session the talker drives: a line under the orb, as the
+        working session's tool calls were in the fork mode."""
+        self.inbox.put(("tool", name, inp))
+        if self.talker.wake:
+            self.talker.wake()
+
+    def _page_tool(self, name, inp, now=None):
+        now = time.monotonic() if now is None else now
+        lines = page_state.tool_lines(name, inp)
+        if lines:
+            self.tool_starts += 1
+            self.session_seen = now
+        for kind, text in lines:
+            self.tools_n += 1
+            self.tools.append({"id": self.tools_n, "kind": kind, "text": text, "seen": now})
+
     def _take_inbox(self):
         while not self.inbox.empty():
             text = self.inbox.get()
+            if isinstance(text, tuple):
+                self._page_tool(text[1], text[2])
+                continue
             if self.call_rec is not None:
                 self.updates.append(f"[{time.strftime('%H:%M:%S', time.gmtime(self.clock()))}Z] {text}")
                 self.update_newest = self.clock()
@@ -684,6 +704,8 @@ class Line:
                 self.telemetry.usage(self._owner(), x)
             elif kind == "tool":
                 self.telemetry.tool(self._owner(), x[2])
+                if self.talker.show_own_tools:      # (orchestrator mode: the talker's own tool calls under the orb too)
+                    self._page_tool(x[0], x[1])
                 if self.call_rec is not None:
                     self.call_rec.add("my tool", f"{x[0]} {json.dumps(x[1], ensure_ascii=False)[:300]}")
             elif kind == "tag":

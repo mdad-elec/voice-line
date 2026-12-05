@@ -70,10 +70,38 @@ terminal (sign-in, permission prompts).
   cannot run the same session.
 - A running session not run by this line counts as a writer: a terminal (interactive or background) process, or
   another orchestrator. It is detected before every send, start-from-fork and stop (section 3, writer detection).
-  Then nothing is resumed: where the CLI has its own way to hand a message to the running process (Claude Code's inbox,
-  `codex queue`), the message goes that way and the session's own process writes it; otherwise the tool refuses and
-  says why ("open in a terminal").
-- `after_turn` to a session open in a terminal with a busy status waits in the queue until its status reads idle.
+  Then nothing is resumed: the message goes in through that session's own way in (below), and the session's own
+  process writes it; where there is none, the tool says so.
+- **Busy means a turn is running**, as the session's own transcript shows it: his message or a tool loop with no turn
+  end yet (Claude Code `turn_duration`, Codex `task_complete`, OpenCode a completed reply). It never comes from a
+  process being alive or from the CLI's own status word: a terminal session whose turn has ended stays "busy" there
+  while background shells and subagents run, and takes a message at once (it can act on it: run, start subagents).
+  Process liveness only says WHO holds the session. `after_turn` to a session whose turn runs waits for that turn's
+  end in its transcript (held in the line's memory: a line restart drops what was still waiting).
+
+### Passing his words into a session he already runs
+
+The constraint: people keep using their CLIs however they start them (any terminal, an IDE, an app); the line adds
+ears and hands without restarting, stopping, wrapping or reconfiguring a session. So it uses, in this order: the CLI's
+own channel into the running process; typing into the terminal only where the terminal itself offers that to other
+programs; else, for an idle session, nothing (a session held by a process is never resumed beside it).
+
+| Way in | Live into a running session? | Needs | Limits |
+|---|---|---|---|
+| Claude Code: its inbox socket (`~/.claude/sessions/<pid>.json` → `messagingSocketPath`, the peer-message channel) | yes: an idle session starts a turn at once, a running one takes it at its next step, as typed text does | nothing | shown to it as a message from another session, not as his own typing |
+| Claude Code: Remote Control | yes | he turns it on in that session (`/remote-control` or `--remote-control`); goes through the vendor's cloud | not local; a change to his session |
+| Claude Code: `--input-format stream-json`, hooks, IDE MCP | no | a process started with it / config changes / the IDE's side | not for a session already running |
+| Codex: `codex queue --thread <id>` | at its next turn; with `--resume`, tried on the shared local app-server the TUI uses | nothing | a turn already running keeps going; live start depends on the TUI being on the shared daemon (to verify per version) |
+| OpenCode: its local server (`/session/:id/prompt_async`, `/tui/append-prompt` + `/tui/submit-prompt`) | yes (the TUI is a client of that server) | the server's address: found from the TUI process's listening socket, or the shared service's port | to build next; password if he set one |
+| Antigravity: `agy remote-control` | yes, when on | he turns it on | not on this machine yet |
+| tmux / screen pane | yes, exactly as typed | he already works in tmux | only those sessions (built: `keys.py`) |
+| macOS Terminal (`do script … in tab`), iTerm2 (`write text`) | yes, as typed | automation permission once | macOS only (not built) |
+| Windows Terminal / ConPTY (incl. WSL in it) | no API to write a tab's input from outside | — | none without a wrapper (ruled out) |
+| TIOCSTI on his terminal | yes, as typed | root: `sysctl dev.tty.legacy_tiocsti=1` (off by default since Linux 6.2) AND CAP_SYS_ADMIN for a terminal not the line's own | weakens the whole system's terminal security: not used |
+| OS keystroke injection (xdotool, SendInput, AppleScript keystroke) | only into the focused window | — | steals focus, mixes with his own typing: not used |
+
+Built now: the transcript busy rule; tmux typing first where the session is in a tmux pane; then Claude Code's inbox and
+`codex queue`; else the tool says why it does not write.
 
 ## 5. Seeding and the index
 

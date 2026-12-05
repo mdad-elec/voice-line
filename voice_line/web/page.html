@@ -1323,12 +1323,12 @@ function dbgLat(j) {
 	if (j.kind === 'turn' && j.mode === 'best') { var p = j.parts || {};
 		lastLat = 'you stopped → first word ' + j.speech_end_to_first_word_s + ' s (' + j.route + ', draft ' + j.draft + ')\n  turn judged over +' + p.end_of_turn_decided_s + ' · draft began +' + p.draft_started_after_speech_end_s + ' · first clause ' + p.talker_first_clause_s + ' · voice ' + p.voice_first_audio_s + ' · to you ' + p.to_the_phone_and_playing_s; }
 	else if (j.kind === 'turn') lastLat = 'you stopped → first word ' + j.speech_end_to_first_word_s + ' s · your words on screen ' + j.speech_end_to_your_words_on_screen_s + ' s (' + j.route + ')';
-	if (j.kind === 'turn' && j.machine) lastLat += j.machine.busy ? '\n⚠ the lab PC was busy on this turn: ' + j.machine.why : '\n  lab PC: load ' + j.machine.load1 + '/' + j.machine.cores + ', stall ' + j.machine.stall_ms + ' ms';
-	if (j.kind === 'post') { var pp = j.parts || {}; latHist.push('you stopped → in the inbox ' + j.speech_end_to_inbox_s + ' s (' + j.turns + ' turn' + (j.turns > 1 ? 's' : '') + '; turn over +' + pp.end_of_turn_decided_s + ' · heard ' + pp.hearing_s + ' · merge wait ' + pp.merge_wait_s + ')'); }
+	if (j.kind === 'turn' && j.machine) lastLat += j.machine.busy ? '\n⚠ this computer was busy on this turn: ' + j.machine.why : '\n  this computer: load ' + j.machine.load1 + '/' + j.machine.cores + ', stall ' + j.machine.stall_ms + ' ms';
+	if (j.kind === 'post') { var pp = j.parts || {}; latHist.push('you stopped → passed on ' + j.speech_end_to_inbox_s + ' s (' + j.turns + ' turn' + (j.turns > 1 ? 's' : '') + '; turn over +' + pp.end_of_turn_decided_s + ' · heard ' + pp.hearing_s + ' · merge wait ' + pp.merge_wait_s + ')'); }
 	else if (j.kind === 'reply') latHist.push('reply seen → first word ' + j.reply_seen_to_first_word_s + ' s');
 	else if (j.kind === 'turn') latHist.push(lastLat.split('\n')[0]);
 	if (latHist.length > 6) latHist.splice(0, latHist.length - 6);
-	if (j.kind === 'post' || j.kind === 'reply' || j.kind === 'turn') lastLat = latHist.join('\n') + (j.kind === 'turn' && j.machine && j.machine.busy ? '\n⚠ the lab PC was busy on this turn: ' + j.machine.why : '');
+	if (j.kind === 'post' || j.kind === 'reply' || j.kind === 'turn') lastLat = latHist.join('\n') + (j.kind === 'turn' && j.machine && j.machine.busy ? '\n⚠ this computer was busy on this turn: ' + j.machine.why : '');
 	if (j.kind === 'answer') lastLat += '\nanswer: first text ' + (j.speech_end_to_answer_first_text_s != null ? j.speech_end_to_answer_first_text_s + ' s after you stopped' : j.sent_to_first_text_s + ' s after sending') + ' · done ' + j.sent_to_done_s + ' s';
 	dbg();
 }

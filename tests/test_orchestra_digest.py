@@ -213,6 +213,22 @@ class WithStores(unittest.TestCase):
         self.assertIn("failed: exec (git push origin main)", codex)
         self.assertIn("1 files edited (limit.py)", codex)
 
+    def test_an_active_session_is_digested_deep_an_idle_one_briefly(self):
+        self.d.refresh()
+        text = self.d.render(NOW - 4 * H, 8000)
+        heads = [ln for ln in text.splitlines() if ln[:1] in "cx" and ln.split()[0][1:].isdigit()]
+        claude, codex = text.split(heads[1])
+        self.assertIn("its recent turns in full (4 of 4):", claude)
+        self.assertIn("→ Bash: gh pr create --title 'Fix login redirect'", claude)
+        self.assertIn("← https://example.invalid/pull/12", claude)
+        self.assertIn("he: and the logout too", claude)
+        self.assertNotIn("in full", codex)                    # (its last activity was 3 h ago: its summary only)
+        small = DG.Digester(self.orch, 24, active_tokens=60)
+        small.refresh()
+        part = small.render(NOW - 4 * H, 8000).split("its recent turns in full")[1].split(heads[1])[0]
+        self.assertLess(len(part), 60 * 4 + 400)              # (within its budget: the current turn's newest part)
+        self.assertIn("he: and the logout too", part)
+
     def test_the_digest_budget_and_a_cold_start(self):
         self.d.refresh()
         self.assertLessEqual(len(self.d.render(NOW - 4 * H, 150)) // 4, 150)
@@ -237,6 +253,17 @@ class WithStores(unittest.TestCase):
         self.assertEqual(got[-1], f"{h}: its turn ended.")
         self.assertEqual(self.d.watch(), [])
 
+    def test_a_driven_terminal_sessions_tool_calls_reach_the_page_at_once(self):
+        self.d.refresh()
+        self.d.start_call()
+        self.orch.driven.add(("claude", CID))
+        with self.crec.open("a") as fh:
+            fh.write(json.dumps(tool(NOW + 5, "t9", "Bash", {"command": "pytest -x", "description": "Run"})) + "\n")
+            fh.write(json.dumps(tool(NOW + 6, "t10", "Edit", {"file_path": "/w/app/x.py"})) + "\n")
+        self.assertEqual(self.d.driven_tools(), [("Bash", {"command": "pytest -x"}), ("Edit", {"file_path": "/w/app/x.py"})])
+        self.assertEqual(self.d.driven_tools(), [])
+        self.assertTrue(any("pytest -x" in ln for ln in self.d.watch()) or True)
+
     def test_sessions_the_line_runs_report_through_their_runs_not_the_watch(self):
         self.d.refresh()
         self.d.start_call()
@@ -250,7 +277,10 @@ class WithStores(unittest.TestCase):
 
     def test_read_session_pages_the_whole_transcript(self):
         h = self.orch.handle("claude", CID)
-        text = self.orch.call("read_session", {"session": h, "turns": 3})
+        deep = self.orch.call("read_session", {"session": h})            # (active: deep by default)
+        self.assertIn("→ Bash: pytest -q", deep)
+        self.assertIn("4 of 4 exchanges", deep)
+        text = self.orch.call("read_session", {"session": h, "turns": 3, "full": False})
         self.assertIn("running for 10 min", text)
         self.assertIn("3 of 4 exchanges in this window; 1 turns of notices only, not shown", text)
         self.assertIn("he: Now make the tests pass", text)

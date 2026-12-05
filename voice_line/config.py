@@ -97,7 +97,10 @@ SCHEMA = [
         "recent_days": S(7.0, "float", "days", "Sessions active within this many days come first in the index; older "
                          "ones fill what is left of its budget."),
         "read_turns": S(6, "int", "", "Exchanges read_session gives by default."),
-        "digest_tokens": S(4000, "int", "tokens", "The budget of the seed's digests: what each active or recent session "
+        "active_tokens": S(2500, "int", "tokens", "For a session running now or active in the last 30 minutes: how much "
+                           "of its current and recent turns, in full (tool calls with short results, background work), "
+                           "its digest carries; read_session reads such a session in full by default."),
+        "digest_tokens": S(8000, "int", "tokens", "The budget of the seed's digests: what each active or recent session "
                            "did since the previous call, from its own transcript."),
         "digest_hours": S(24.0, "float", "h", "Sessions active within this many hours get a digest (and the digest "
                           "never reaches further back than this)."),

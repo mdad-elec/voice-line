@@ -42,7 +42,8 @@ class Base(unittest.TestCase):
                   "agy": S.AgyStore(self.bins["agy"], lambda argv, timeout=30: "")}
         adapters = {c: C.adapter(c, self.bins[c]) for c in C.CLIS}
         return O.Orchestrator(state or self.dir / "state", stores=stores, adapters=adapters,
-                              on_update=self.updates.append, inbox_post=lambda sid, t: (self.posts.append((sid, t)) or (True, "")))
+                              on_update=self.updates.append, inbox_post=lambda sid, t: (self.posts.append((sid, t)) or (True, "")),
+                              typer=lambda pid: None)
 
     def tearDown(self):
         self.orch.close()
@@ -64,6 +65,13 @@ class Tools(Base):
         self.assertTrue(self.updated(rf"^{h} finished its turn, 1 tool calls\."))
         self.assertIn(f"{h} wrote: echo: make a plan", self.updates)
         self.assertFalse(self.orch.busy())
+
+    def test_the_tool_calls_of_a_session_it_runs_go_to_the_page(self):
+        seen = []
+        self.orch.on_tool = lambda name, inp: seen.append(name)
+        self.orch.call("start_session", {"cli": "claude", "folder": str(self.dir), "prompt": "hello"})
+        self.assertTrue(wait(lambda: seen))
+        self.assertEqual(seen, ["Read"])
 
     def test_start_refuses_a_missing_folder_and_a_bad_setting(self):
         self.assertIn("no folder", self.orch.call("start_session", {"cli": "claude", "folder": "/nope/x", "prompt": "p"}))
@@ -177,7 +185,9 @@ class Tools(Base):
         self.assertIn(f"{h} Claude Code · idle", text)
         self.assertIn("model: claude-opus-5-5", text)
         self.assertIn("] he: Fix the login redirect", text)
-        self.assertIn("[1 tool calls: reads and lookups]", text)
+        self.assertIn("→ Read:", text)                     # (written a minute ago: active, read in full)
+        brief = self.orch.call("read_session", {"session": h, "full": False})
+        self.assertIn("[1 tool calls: reads and lookups]", brief)
         self.assertIn("it: Looking. Fixed it.", text)
 
 
@@ -188,22 +198,82 @@ class OneWriter(Base):
         (reg / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": CID, "kind": "interactive",
                                                      "status": status, "procStart": doors._proc_start(pid)}))
 
-    def test_a_terminal_claude_session_gets_it_through_its_own_inbox(self):
+    def transcript(self, ended):
+        write_jsonl(self.home / ".claude/projects/-w-app" / f"{CID}.jsonl", claude_rows(ended=ended))
+        self.orch.stores["claude"] = S.ClaudeStore(self.home)
+
+    def test_busy_is_a_running_turn_by_the_transcript_not_a_live_process(self):
+        # (the bug of 5 Dec: his session's main turn had ended, background shells and subagents ran on, its CLI's own
+        # status said busy: his after_turn messages waited for an idle that never came)
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         try:
-            self.registry(p.pid, "idle")
-            h = self.orch.handle("claude", CID)
-            self.assertIn("open in a terminal", self.orch.call("send_message", {"session": h, "text": "hello"}))
-            self.assertEqual(self.posts, [(CID, "hello")])
-            self.assertEqual(self.prompts(), [])                    # (never resumed under it)
             self.registry(p.pid, "busy")
-            self.assertIn("busy", self.orch.call("send_message", {"session": h, "text": "after", "when": "after_turn"}))
+            self.transcript(ended=True)
+            h = self.orch.handle("claude", CID)
+            self.assertEqual(self.orch.state_of("claude", CID)[0], "open-terminal")
+            ans = self.orch.call("send_message", {"session": h, "text": "go on", "when": "after_turn"})
+            self.assertIn("through its inbox", ans)
+            self.assertEqual(self.posts, [(CID, "go on")])              # (delivered at once)
+            self.assertEqual(self.prompts(), [])                        # (never resumed under it)
+        finally:
+            p.kill()
+            p.wait()
+
+    def test_after_turn_waits_for_the_transcripts_turn_end_then_goes_in(self):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self.registry(p.pid, "idle")                                # (its status word does not decide it either)
+            self.transcript(ended=False)
+            h = self.orch.handle("claude", CID)
+            self.assertEqual(self.orch.state_of("claude", CID)[0], "running-terminal")
+            self.assertIn("goes in when that turn ends",
+                          self.orch.call("send_message", {"session": h, "text": "after", "when": "after_turn"}))
             time.sleep(2.5)
-            self.assertEqual(len(self.posts), 1)
-            self.registry(p.pid, "idle")
-            self.assertTrue(self.updated(rf"^{h}: handed your waiting message"))
-            self.assertEqual(self.posts[-1], (CID, "after"))
+            self.assertEqual(self.posts, [])
+            self.transcript(ended=True)
+            self.assertTrue(self.updated(rf"^{h}: its turn ended; your waiting message: handed to"))
+            self.assertEqual(self.posts, [(CID, "after")])
             self.assertIn("cannot stop", self.orch.call("stop_session", {"session": h}))
+        finally:
+            p.kill()
+            p.wait()
+
+    def test_now_into_a_running_terminal_turn_goes_at_once(self):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self.registry(p.pid, "busy")
+            self.transcript(ended=False)
+            self.orch.call("send_message", {"session": f"claude:{CID}", "text": "stop, wrong file", "when": "now"})
+            self.assertEqual(self.posts, [(CID, "stop, wrong file")])
+        finally:
+            p.kill()
+            p.wait()
+
+    def test_a_terminal_session_is_typed_into_when_it_can_be(self):
+        typed = []
+
+        class Target:
+            how = "tmux"
+
+            def type(self, text):
+                typed.append(text)
+                return True, ""
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self.registry(p.pid, "busy")
+            self.transcript(ended=True)
+            self.orch.typer = lambda pid: Target() if pid == p.pid else None
+            ans = self.orch.call("send_message", {"session": f"claude:{CID}", "text": "carry on"})
+            self.assertIn("typed into", ans)
+            self.assertEqual((typed, self.posts), (["carry on"], []))    # (typed; the inbox only when it cannot be)
+
+            class Broken(Target):
+                def type(self, text):
+                    return False, "no pane"
+            self.orch.typer = lambda pid: Broken()
+            ans = self.orch.call("send_message", {"session": f"claude:{CID}", "text": "again"})
+            self.assertIn("typing failed: no pane", ans)
+            self.assertEqual(self.posts, [(CID, "again")])
         finally:
             p.kill()
             p.wait()
