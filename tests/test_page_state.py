@@ -86,7 +86,7 @@ class ToolLines(unittest.TestCase):
     def test_codex_tools(self):
         cases = [
             (("shell", {"command": ["bash", "-lc", "ls -la src"], "workdir": "/srv"}), ("shell", "ls -la src")),
-            (("exec_command", {"cmd": "git status --short"}), ("shell", "git status --short")),
+            (("exec_command", {"cmd": "git status --short"}), ("git", "git status --short")),
             (("apply_patch", {"input": "*** Begin Patch\n*** Update File: src/a.py\n@@\n-x\n+y\n*** Add File: src/b.py\n+z\n*** End Patch"}),
              ("edit", "src/a.py src/b.py")),
             (("view_image", {"path": "/srv/shot.png"}), ("read", "/srv/shot.png")),
@@ -105,7 +105,7 @@ class ToolLines(unittest.TestCase):
                                                                       "input": code}}
         step = codex.facts(row)[0]
         self.assertEqual(P.tool_lines(step[1], step[2]),
-                         [("shell", "git diff --stat"), ("web", "release notes"), ("edit", "src/a.py")])
+                         [("git", "git diff --stat"), ("web", "release notes"), ("edit", "src/a.py")])
         self.assertEqual(P.tool_lines("exec", {"input": "const x = all_tools.filter(t => /drive/.test(t.name)); text(x)"}), [])
         self.assertEqual(P.tool_lines("wait", {"cell_id": "1", "yield_time_ms": 10}), [])
 
