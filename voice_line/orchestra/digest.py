@@ -17,6 +17,8 @@ import time
 from . import index as ix
 from . import transcript as X
 
+ACTIVE_S = 1800            # a session running now or written to within this is active: its digest goes deep
+DEEP_RESULT = 160          # a tool result in an active session's recent turns
 PER_SESSION = 8             # a session's newest consequential lines in its digest
 BIG = ("pr", "commit", "push", "merge", "deploy")
 RESULT_CUT = 300            # a tool result in a page of read_session
@@ -78,8 +80,8 @@ def items(evs, tools_by_id=None):
 
 
 class Digester:
-    def __init__(self, orch, hours=24.0):
-        self.orch, self.hours = orch, hours
+    def __init__(self, orch, hours=24.0, active_tokens=2500):
+        self.orch, self.hours, self.active_tokens = orch, hours, active_tokens
         self.followers = {}             # (cli, id) -> transcript.Follower
         self.opencode = {}              # id -> (updated, events)
         self.unseen = {}                # (cli, id) -> [events] not yet given by watch()
@@ -190,9 +192,38 @@ class Digester:
         lines += [f"  [{X.hm(at)}] {text}" for at, _w, text in sorted(its, key=lambda i: -i[0])]
         if len(items(evs, known)) > PER_SESSION:
             lines.append(f"  … more: read_session {h} since={X.iso(since)}")
-        weight = (3 if run else 0) + (2 if any(c[k] for k in BIG) or c["failures"] else 0) + (1 if c["bg"] else 0)
         last = max([e["at"] for e in evs] or [s.last if s else 0])
+        if run or now - last < ACTIVE_S:
+            lines += self.deep(all_evs, self.active_tokens * 4)
+        weight = (3 if run else 0) + (2 if any(c[k] for k in BIG) or c["failures"] else 0) + (1 if c["bg"] else 0)
         return weight, last, lines
+
+    @staticmethod
+    def deep(evs, chars):
+        """An active session's current and recent turns in full (the caller's words, its words, each tool call with a short
+        result, background work), newest last, within `chars`: enough to talk about it, not just its last replies."""
+        ex = [t for t in X.turns(evs) if X.is_exchange(t)]
+        blocks = []
+        used = 0
+        for t in reversed(ex):
+            block = ["    " + ln for ln in _turn(t, full=True, cut=DEEP_RESULT)]
+            size = sum(len(x) + 1 for x in block)
+            if blocks and used + size > chars:
+                break
+            if size > chars:                    # (the current turn alone is longer: its start and its newest part)
+                tail, room = [], chars - len(block[0]) - 8
+                for ln in reversed(block[1:]):
+                    if room - len(ln) - 1 < 0:
+                        break
+                    tail.insert(0, ln)
+                    room -= len(ln) + 1
+                block = block[:1] + ["    …"] + tail
+                size = sum(len(x) + 1 for x in block)
+            blocks.insert(0, block)
+            used += size
+        if not blocks:
+            return []
+        return [f"  its recent turns in full ({len(blocks)} of {len(ex)}):"] + [ln for b in blocks for ln in b]
 
     def render(self, since, budget_tokens=4000, now=None):
         now = self.orch.clock() if now is None else now
@@ -226,6 +257,26 @@ class Digester:
             out.append("No session did anything since then.")
         return "\n".join(out)
 
+    def driven_tools(self):
+        """The new tool calls of the terminal sessions the talker drives on this call (it sent to them), read now from
+        their transcripts, as (name, input) for the call page; what is read also waits for watch()."""
+        with self.orch.mu:
+            keys = [k for k in self.orch.driven if k not in self.orch.runs]   # (its own runs report their tools)
+        out = []
+        with self.mu:
+            for key in keys:
+                f = self.followers.get(key)
+                if f is None:
+                    continue
+                try:
+                    new = f.poll()
+                except OSError:
+                    continue
+                if new:
+                    self.unseen.setdefault(key, []).extend(new)
+                out += [page_input(e) for e in new if e["k"] == "tool"]
+        return out
+
     def start_call(self):
         """A call starts: what is queued for watch() is in the seed already."""
         with self.mu:
@@ -252,6 +303,16 @@ class Digester:
             if ends:
                 out.append(f"{h}: its turn ended.")
         return out
+
+
+def page_input(e):
+    """A transcript tool event -> (name, input) as the call page's tool lines read a tool call (page_state.tool_line)."""
+    if e["cmd"]:
+        return "Bash", {"command": e["cmd"]}
+    if e["kind"] == "edit":
+        return "Edit", {"file_path": e["path"]}
+    return e["name"], {"file_path": e["what"], "path": e["what"], "pattern": e["what"], "url": e["what"],
+                       "description": e["what"], "prompt": e["what"]}
 
 
 # --------------------------------------------------------------------------------------------------- read_session
@@ -336,17 +397,21 @@ def _turn(t, full, cut):
 class Warm:
     """Keeps the digester warm in the background, and during a call gives the talker what changed (watch)."""
 
-    def __init__(self, digester, on_update, in_call, every_s=30.0, watch_s=20.0):
+    def __init__(self, digester, on_update, in_call, every_s=30.0, watch_s=20.0, on_tool=None, tools_s=2.0):
         self.d, self.on_update, self.in_call = digester, on_update, in_call
-        self.every_s, self.watch_s = every_s, watch_s
+        self.every_s, self.watch_s, self.on_tool, self.tools_s = every_s, watch_s, on_tool, tools_s
         self._stop = threading.Event()
 
     def start(self):
         def loop():
-            last = 0.0
-            while not self._stop.wait(1.0):
+            last = tools = 0.0
+            while not self._stop.wait(0.5):
                 now = time.monotonic()
                 try:
+                    if self.in_call() and self.on_tool is not None and now - tools >= self.tools_s:
+                        tools = now
+                        for name, inp in self.d.driven_tools():
+                            self.on_tool(name, inp)
                     if self.in_call():
                         if now - last >= self.watch_s:
                             last = now

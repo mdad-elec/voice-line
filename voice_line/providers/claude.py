@@ -136,6 +136,7 @@ class TalkerConfig:
     update_head: str | None = None  # the head and rule of an update (None: line.UPDATE_HEAD, line.UPDATE_RULE)
     update_rule: str | None = None
     work_busy: object = None        # () -> True while work the talker started runs (the thinking sound)
+    show_own_tools: bool = False    # the talker's own tool calls are shown under the orb (the orchestrator mode)
 
 
 class ForkTalker:

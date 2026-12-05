@@ -82,9 +82,13 @@ model = ""
 #recent_days = 7.0
 # Exchanges read_session gives by default. Variable: VOICE_LINE_ORCHESTRA_READ_TURNS.
 #read_turns = 6
+# For a session running now or active in the last 30 minutes: how much of its current and recent turns, in full (tool
+# calls with short results, background work), its digest carries; read_session reads such a session in full by
+# default. Unit: tokens. Variable: VOICE_LINE_ORCHESTRA_ACTIVE_TOKENS.
+#active_tokens = 2500
 # The budget of the seed's digests: what each active or recent session did since the previous call, from its own
 # transcript. Unit: tokens. Variable: VOICE_LINE_ORCHESTRA_DIGEST_TOKENS.
-#digest_tokens = 4000
+#digest_tokens = 8000
 # Sessions active within this many hours get a digest (and the digest never reaches further back than this). Unit: h.
 # Variable: VOICE_LINE_ORCHESTRA_DIGEST_HOURS.
 #digest_hours = 24.0

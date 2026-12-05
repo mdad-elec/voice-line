@@ -136,7 +136,8 @@ class LineDelivers(unittest.TestCase):
                                  talker=claude.TalkerConfig(
                                      command=lambda call: FAKE, calls_dir=d / "calls", turn_rule=T.TURN_RULE,
                                      pickup=lambda call: self.picked.append(call) or f"(call note: pick-up {call})",
-                                     update_head=T.UPDATE_HEAD, update_rule=T.UPDATE_RULE, work_busy=lambda: self.busy[0]))
+                                     update_head=T.UPDATE_HEAD, update_rule=T.UPDATE_RULE, work_busy=lambda: self.busy[0],
+                                     show_own_tools=True))
         self.mouth = Mouth()            # (every sentence plays at once: the floor comes free)
         self.mouth.line, self.line.mouth = self.line, self.mouth
         self.line.boot()
@@ -149,6 +150,17 @@ class LineDelivers(unittest.TestCase):
     def look(self):
         self.line.pump()
         self.line.observe(self.line.door.present(), [])
+
+    def test_tool_calls_show_under_the_orb_the_driven_sessions_and_the_talkers_own(self):
+        # (the regression of 5 Dec: in this mode nothing reached the page's tool lines)
+        self.line.add_tool("Bash", {"command": "pytest -q"})
+        self.look()
+        self.assertEqual([(t["kind"], t["text"]) for t in self.line.tools], [("shell", "pytest -q")])
+        self.line.feed(C.CallStart("c1"))
+        self.line.from_fork.put(("tool", ("Read", {"file_path": "/w/app/auth.py"}, self.line.clock())))
+        self.look()
+        self.assertEqual([t["kind"] for t in self.line.tools], ["shell", "read"])
+        self.assertGreaterEqual(self.line.tool_starts, 2)
 
     def test_updates_go_to_the_talker_in_a_call_and_are_dropped_outside(self):
         self.line.add_update("x1 wrote: before the call")
@@ -190,3 +202,13 @@ class LineDelivers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PageSteps(unittest.TestCase):
+    def test_the_loading_steps_speak_of_his_sessions_in_this_mode(self):
+        from voice_line import page_state as P
+        r = P.readiness(models="ready", there=True, call="c1", copy="up", pickup="reading", labels=P.ORCHESTRA_LABELS)
+        self.assertEqual([s["label"] for s in r["steps"]], ["speech models", "your sessions", "call audio", "starting up",
+                                                           "reading your sessions"])
+        old = P.readiness(models="ready", there=True, call="c1", copy="up", pickup="reading")
+        self.assertIn("reading the session", [s["label"] for s in old["steps"]])

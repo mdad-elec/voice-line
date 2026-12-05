@@ -6,7 +6,7 @@
     adapter.parse(line) -> [event]                                one line of the run's output, as events:
         ("session", id)             the session the run writes (a new one learns its id here)
         ("text", text)              a whole message the session wrote
-        ("tool", name)              the session started a tool
+        ("tool", name, input)       the session started a tool (input: its arguments as far as the output shows them)
         ("end", status, detail)     the turn ended: finished | failed | stopped
     adapter.prompt_via              "stream": a stream-json user message on stdin (kept open for the turn); "stdin": plain
                                     text on stdin, then closed; "argv": on the command line
@@ -133,7 +133,8 @@ class Claude(Adapter):
             text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
             if text:
                 out.append(("text", text))
-            out += [("tool", b.get("name", "")) for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
+            out += [("tool", b.get("name", ""), b.get("input") if isinstance(b.get("input"), dict) else {})
+                    for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
         elif t == "result":
             ok = ev.get("subtype") == "success" and not ev.get("is_error")
             detail = "" if ok else (ev.get("result") or ev.get("subtype") or "error")
@@ -183,7 +184,11 @@ class Codex(Adapter):
         if t == "item.completed" and item.get("type") == "agent_message" and item.get("text"):
             return [("text", item["text"])]
         if t == "item.started" and item.get("type") in ("command_execution", "mcp_tool_call", "web_search", "file_change"):
-            return [("tool", item.get("tool") or {"command_execution": "shell"}.get(item["type"], item["type"]))]
+            name = item.get("tool") or {"command_execution": "shell"}.get(item["type"], item["type"])
+            inp = {"command": item["command"]} if isinstance(item.get("command"), str) else \
+                {"path": ", ".join(c.get("path", "") for c in item.get("changes") or [] if isinstance(c, dict))} \
+                if item["type"] == "file_change" else {"query": item.get("query") or ""}
+            return [("tool", name if item["type"] != "file_change" else "apply_patch", inp)]
         if t == "turn.completed":
             return [("end", "finished", "")]
         if t == "turn.failed":
@@ -245,7 +250,7 @@ class OpenCode(Adapter):
         if t == "text" and part.get("text", "").strip():
             out.append(("text", part["text"].strip()))
         elif t == "tool_use":
-            out.append(("tool", part.get("tool") or "tool"))
+            out.append(("tool", part.get("tool") or "tool", (part.get("state") or {}).get("input") or {}))
         elif t == "error":
             err = ev.get("error") or {}
             out.append(("end", "failed", str((err.get("data") or {}).get("message") or err.get("name") or "error")[:300]))
@@ -305,7 +310,7 @@ class Agy(Adapter):
                     if text:
                         out.append(("text", text))
             elif s.get("step_type") == "tool" and s.get("state") == "DONE":
-                out.append(("tool", s.get("tool_name") or "tool"))
+                out.append(("tool", s.get("tool_name") or "tool", (s.get("tool_info") or {}).get("parameters") or {}))
         elif kind == "result":
             r = ev.get("result") or {}
             status = r.get("status") or ""
