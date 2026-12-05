@@ -77,7 +77,7 @@ terminal (sign-in, permission prompts).
   process being alive or from the CLI's own status word: a terminal session whose turn has ended stays "busy" there
   while background shells and subagents run, and takes a message at once (it can act on it: run, start subagents).
   Process liveness only says WHO holds the session. `after_turn` to a session whose turn runs waits for that turn's
-  end in its transcript (held in the line's memory: a line restart drops what was still waiting).
+  end in its transcript (kept on disk: a restart loses nothing, below).
 
 ### Passing his words into a session he already runs
 
@@ -92,7 +92,7 @@ programs; else, for an idle session, nothing (a session held by a process is nev
 | Claude Code: Remote Control | yes | he turns it on in that session (`/remote-control` or `--remote-control`); goes through the vendor's cloud | not local; a change to his session |
 | Claude Code: `--input-format stream-json`, hooks, IDE MCP | no | a process started with it / config changes / the IDE's side | not for a session already running |
 | Codex: `codex queue --thread <id>` | at its next turn; with `--resume`, tried on the shared local app-server the TUI uses | nothing | a turn already running keeps going; live start depends on the TUI being on the shared daemon (to verify per version) |
-| OpenCode: its local server (`/session/:id/prompt_async`, `/tui/append-prompt` + `/tui/submit-prompt`) | yes (the TUI is a client of that server) | the server's address: found from the TUI process's listening socket, or the shared service's port | to build next; password if he set one |
+| OpenCode: its local server (`POST /session/<id>/prompt_async`, `/abort`) | yes: the turn runs on the server and his TUI shows it as it runs (verified on a throwaway session, 1.18.31) | a TUI that serves on a port: started with `--port`, attached to `opencode serve`, or a shared OpenCode service; found from the processes' listening sockets, confirmed by `GET /session/<id>` | built (`ocserver.py`). A plain `opencode` TUI of 1.18 serves no port: then not live (no way in while it holds the session); a server with a password: not used |
 | Antigravity: `agy remote-control` | yes, when on | he turns it on | not on this machine yet |
 | tmux / screen pane | yes, exactly as typed | he already works in tmux | only those sessions (built: `keys.py`) |
 | macOS Terminal (`do script … in tab`), iTerm2 (`write text`) | yes, as typed | automation permission once | macOS only (not built) |
@@ -100,8 +100,12 @@ programs; else, for an idle session, nothing (a session held by a process is nev
 | TIOCSTI on his terminal | yes, as typed | root: `sysctl dev.tty.legacy_tiocsti=1` (off by default since Linux 6.2) AND CAP_SYS_ADMIN for a terminal not the line's own | weakens the whole system's terminal security: not used |
 | OS keystroke injection (xdotool, SendInput, AppleScript keystroke) | only into the focused window | — | steals focus, mixes with his own typing: not used |
 
-Built now: the transcript busy rule; tmux typing first where the session is in a tmux pane; then Claude Code's inbox and
-`codex queue`; else the tool says why it does not write.
+Built now: the transcript busy rule; OpenCode's own server first for an OpenCode session; tmux typing where the session
+is in a tmux pane; then Claude Code's inbox and `codex queue`; else the tool says why it does not write.
+
+What waits (`after_turn` while a turn runs, a queue behind a run here) is kept on disk (`orchestra/pending.json`, 0600
+in the line's state folder) as well as in memory. After a restart it waits again and goes in once the session's turn
+has ended: into the process holding it, or, with none, as a headless resume.
 
 ## 5. Seeding and the index
 

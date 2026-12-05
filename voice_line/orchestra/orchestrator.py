@@ -22,6 +22,7 @@ from .. import door as doors
 from . import clis as C
 from . import digest as DG
 from . import keys
+from . import ocserver
 from . import index as ix
 from . import runs as R
 from . import stores as S
@@ -95,7 +96,7 @@ def _home_short(path):
 class Orchestrator:
     def __init__(self, state_dir, *, clis=C.CLIS, on_update=None, on_busy=None, stores=None, adapters=None,
                  read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None,
-                 typer=None):
+                 typer=None, oc_find=None):
         self.state = pathlib.Path(state_dir)
         self.locks = self.state / "locks"
         self.clis = tuple(c for c in clis if c in C.CLIS)
@@ -108,6 +109,7 @@ class Orchestrator:
         self.inbox_post = inbox_post or (lambda sid, text: doors.ClaudeCodeDoor(sid).post(text))
         self.on_tool = lambda name, inp: None     # (set by the line: a driven session's tool call, for the call page)
         self.driven = set()                         # (cli, id) the talker sent to or started on this call
+        self.oc_find = oc_find or ocserver.find     # (an OpenCode TUI's process, a session -> its server, or None)
         self.typer = typer or keys.find      # (the CLI's process -> a way to type into its terminal, or None)
         self.mu = threading.RLock()
         self.handles, self.keys, self.counts = {}, {}, {}
@@ -117,9 +119,13 @@ class Orchestrator:
         self.urgent = {}            # (cli, id) -> [text]: to send the moment its interrupted turn has stopped (now)
         self.settings = {}          # (cli, id) -> Settings: for its next turn
         self.folders = {}           # (cli, id) -> the folder a session started here runs in
-        self.terminal_wait = {}     # (cli, id) -> [text]: for a terminal session, when its status reads idle
+        self.terminal_wait = {}     # (cli, id) -> [text]: when its turn (by its transcript) has ended
+        # every list above is kept on disk too (pending.json, 0600 in the state folder): a restart loses nothing; what
+        # was waiting goes in once the session's turn has ended, as when it was waiting for a terminal
+        self.pending_file = self.state / "pending.json"
         self._index, self._index_at = None, 0.0
         self._stop = threading.Event()
+        self._load_pending()
 
     # ------------------------------------------------------------------------------------------------ handles
     def handle(self, cli, sid):
@@ -346,11 +352,13 @@ class Orchestrator:
             if run is not None:
                 if when == "after_turn":
                     self.queue.setdefault(key, []).append(text)
+                    self._save_pending()
                     return f"queued for {h}: it goes in when its turn ends."
                 if run.steer(text):
                     run.steered.append(text)
                     return f"steered into {h}'s running turn: it takes it at its next step."
                 self.urgent.setdefault(key, []).append(text)
+                self._save_pending()
                 run.interrupt()
                 return f"interrupted {h}'s turn; your message goes in as soon as it stops."
         state, w = self.state_of(cli, sid)
@@ -388,11 +396,18 @@ class Orchestrator:
         if when == "after_turn" and self.turn_open(cli, sid):
             with self.mu:
                 self.terminal_wait.setdefault((cli, sid), []).append(text)
+            self._save_pending()
             self._watch_terminal()
             return f"{h} is in a turn in its terminal: your message goes in when that turn ends."
         return self._deliver_terminal(cli, sid, h, text, w)
 
     def _deliver_terminal(self, cli, sid, h, text, w):
+        if cli == "opencode":               # (its own local server: the TUI shows the turn as it runs)
+            srv = self.oc_find(w.pid if w is not None else None, sid)
+            if srv is not None:
+                ok, why = srv.prompt(sid, text)
+                if ok:
+                    return f"sent into {h} through its OpenCode server: its terminal runs it now."
         target = self.typer(w.pid) if w is not None and w.pid else None
         if target is not None:
             ok, why = target.type(text)
@@ -425,35 +440,96 @@ class Orchestrator:
                 if not waiting:
                     return
                 for key, texts in waiting.items():
-                    cli, sid = key
-                    if self.turn_open(cli, sid):
-                        continue
-                    with self.mu:
-                        self.terminal_wait.pop(key, None)
-                    h = self.handle(*key)
-                    w = self._writers(cli).get(sid)
-                    if w is None:
-                        self.on_update(f"{h}: its terminal closed; {len(texts)} waiting message(s) not sent "
-                                       "(it is idle now: send again to resume it).")
-                        continue
-                    for t in texts:
-                        self.on_update(f"{h}: its turn ended; your waiting message: "
-                                       + self._deliver_terminal(cli, sid, h, t, w))
+                    try:
+                        self._flush_waiting(key, texts)
+                    except Exception as x:  # noqa: BLE001
+                        self.on_update(f"{self.handle(*key)}: a waiting message could not go in yet: {type(x).__name__}")
         self._tw = threading.Thread(target=loop, daemon=True)
         self._tw.start()
+
+    def _flush_waiting(self, key, texts):
+        """What waits for a session goes in once its turn has ended: into the process holding it (typed, or its own
+        channel), else, nobody holding it, as a headless resume of its own."""
+        cli, sid = key
+        with self.mu:
+            if key in self.runs:
+                return                      # (a run of it here: its end sends what waits, _done)
+        if self.turn_open(cli, sid):
+            return
+        h = self.handle(*key)
+        w = self._writers(cli).get(sid)
+        with self.mu:
+            self.terminal_wait.pop(key, None)
+        self._save_pending()
+        if w is not None:
+            for t in texts:
+                self.on_update(f"{h}: its turn ended; your waiting message: " + self._deliver_terminal(cli, sid, h, t, w))
+            return
+        text = "\n\n".join(texts)
+        s = self._resume_settings(cli, sid)
+        folder = self._folder(cli, sid)
+        try:
+            self._launch(cli, sid, self.adapters[cli].resume_argv(sid, text, s, folder), folder, text, s)
+            self.on_update(f"{h}: sent your {len(texts)} waiting message(s).")
+        except LookupError as x:
+            with self.mu:
+                self.terminal_wait.setdefault(key, [])[:0] = texts
+            self._save_pending()
+            self.on_update(f"{h}: the waiting message(s) could not go in yet: {x}")
+
+    def _save_pending(self):
+        with self.mu:
+            data = {name: {f"{k[0]}:{k[1]}": list(v) for k, v in d.items() if v and k[1]}
+                    for name, d in (("queue", self.queue), ("urgent", self.urgent), ("waiting", self.terminal_wait))}
+        try:
+            if not any(data.values()):
+                self.pending_file.unlink(missing_ok=True)
+                return
+            self.pending_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.pending_file.with_suffix(".tmp")
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, self.pending_file)
+        except OSError:
+            pass
+
+    def _load_pending(self):
+        """At start: what was waiting when the line stopped (its own runs' queues too: those runs are gone) waits again,
+        for its session's turn to end."""
+        try:
+            data = json.loads(self.pending_file.read_text())
+        except (OSError, ValueError):
+            return
+        n = 0
+        for name in ("urgent", "queue", "waiting"):
+            for ref, texts in (data.get(name) or {}).items():
+                cli, _, sid = ref.partition(":")
+                if cli in self.clis and sid and isinstance(texts, list):
+                    self.terminal_wait.setdefault((cli, sid), []).extend(str(t) for t in texts)
+                    n += len(texts)
+        if n:
+            self._save_pending()
+            self._watch_terminal()
 
     def t_stop_session(self, session):
         cli, sid = self.resolve(session)
         key, h = (cli, sid), self.handle(cli, sid)
         with self.mu:
             run = self.runs.get(key)
-            dropped = len(self.queue.pop(key, [])) + len(self.urgent.pop(key, []))
+            dropped = len(self.queue.pop(key, [])) + len(self.urgent.pop(key, [])) + len(self.terminal_wait.pop(key, []))
+            self._save_pending()
         if run is not None:
             run.interrupt()
             return f"stopping {h}" + (f"; dropped {dropped} queued message(s)." if dropped else ".")
         state, w = self.state_of(cli, sid)
         if w is None:
             return f"{h} is not running."
+        if cli == "opencode":
+            srv = self.oc_find(w.pid, sid)
+            if srv is not None:
+                ok, why = srv.abort(sid)
+                return f"stopped {h}'s turn through its OpenCode server." if ok else f"{h}: {why}"
         if cli == "claude" and w.kind == "background":
             short = self._claude_bg_id(sid)
             if short:
@@ -565,6 +641,7 @@ class Orchestrator:
                 self.urgent.setdefault(key, [])[:0] = run.steered
             # what was sent "now" goes alone, at once; what waits for a turn's end then waits for that one's end
             nxt = (self.urgent.pop(key, None) or self.queue.pop(key, [])) if sid else []
+        self._save_pending()
         tools = f", {run.tools} tool calls" if run.tools else ""
         word = {"finished": "finished its turn", "stopped": "stopped", "failed": "failed"}.get(status, status)
         self.on_update(f"{h} {word}{tools}" + (f": {detail}" if detail else "") + ".")
@@ -585,6 +662,7 @@ class Orchestrator:
         elif nxt:
             with self.mu:
                 self.queue.setdefault(key, [])[:0] = nxt
+            self._save_pending()
             self.on_update(f"{h}: {len(nxt)} waiting message(s) kept (it failed); send again to retry.")
 
     def busy(self):
