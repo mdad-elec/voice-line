@@ -120,13 +120,14 @@ def _home_short(path):
 class Orchestrator:
     def __init__(self, state_dir, *, clis=C.CLIS, on_update=None, on_busy=None, stores=None, adapters=None,
                  read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None,
-                 typer=None, oc_find=None, held_of=None, attest=True):
+                 typer=None, oc_find=None, held_of=None, attest=True, on_event=None):
         self.state = pathlib.Path(state_dir)
         self.locks = self.state / "locks"
         self.clis = tuple(c for c in clis if c in C.CLIS)
         self.adapters = adapters or {c: C.adapter(c) for c in self.clis}
         self.stores = stores or {c: S.STORES[c]() for c in self.clis}
         self.on_update = on_update or (lambda text: None)
+        self._on_event = on_event or (lambda kind: None)    # an event with a sound (sound_sets.EVENTS) -> the line
         self.on_busy = on_busy or (lambda: None)
         self.read_turns, self.index_tokens, self.recent_days = read_turns, index_tokens, recent_days
         self.quiet_s, self.clock = quiet_s, clock
@@ -392,7 +393,19 @@ class Orchestrator:
         folder = (s.folder if s else "") or str(pathlib.Path.home())
         return folder if os.path.isdir(folder) else str(pathlib.Path.home())
 
+    def event(self, kind):
+        """Something with an event sound happened (sound_sets.EVENTS); a failing listener never breaks the work."""
+        try:
+            self._on_event(kind)
+        except Exception:  # noqa: BLE001
+            pass
+
     def t_send_message(self, session, text, when="queue"):
+        said = self._send_message(session, text, when)
+        self.event("sent")
+        return said
+
+    def _send_message(self, session, text, when="queue"):
         cli, sid = self.resolve(session)
         self._ready(cli)
         mode = WHEN.get(when)
@@ -535,6 +548,7 @@ class Orchestrator:
                             self.on_update(f"{h}: {self._name(s, h)} is holding my message for approval in its terminal, so "
                                            f"nothing of it is done until someone approves it there (the message: "
                                            f"«{text[:120]}»" + (f"; its own words: «{cause}»" if cause else "") + ").")
+                            self.event("held")
             self._hw = threading.Thread(target=loop, daemon=True)
             self._hw.start()
 
@@ -646,6 +660,7 @@ class Orchestrator:
                 self.terminal_wait.setdefault(key, [])[:0] = texts
             self._save_pending()
             self.on_update(f"{h}: your message(s) from before could not go in yet: {x}")
+            self.event("needs_you")
 
     def _save_pending(self):
         with self.mu:
@@ -876,6 +891,8 @@ class Orchestrator:
         tools = f", {run.tools} tool calls" if run.tools else ""
         word = {"finished": "finished its turn", "stopped": "stopped", "failed": "failed"}.get(status, status)
         self.on_update(f"{h} {word}{tools}" + (f": {detail}" if detail else "") + ".")
+        if status in ("finished", "failed"):
+            self.event("finished" if status == "finished" else "error")
         if cli == "agy" and sid:
             log = self.stores["agy"].own_log.setdefault(sid, [])
             log.append({"user": run.prompt, "said": list(run.texts), "tools": run.tools})

@@ -68,6 +68,8 @@ HANDOFF_WAITING = "what I passed on to my work at the computer has not gone in y
 HANDOFF_LATE = "what I passed on to my work at the computer, which I had found not taken in, was taken in after all."
 HANDOFF_HELD = ("what I passed on to my work at the computer has not gone in: {why}. Nothing of it is done until someone "
                 "approves it there.")
+# a hand-off's event -> its event sound (sound_sets.EVENTS): taken in = sent; not gone in yet = it waits for you
+HANDOFF_SOUND = {"started": "sent", "held": "held", "failed": "error", "waiting": "needs_you"}
 HANDOFF_UNTOLD = "(a fact from before this call: {text})"
 BUSY_STALE_S = 900.0        # a tool call counts as running at most this long after the last line of the session's record
                             # (a session that died in the middle of a tool call writes no result)
@@ -220,6 +222,7 @@ class Line:
         self.copy_state, self.pickup = None, None   # None | "up" | "failed: <why>";  None | "reading" | "done" | "failed: <why>"
         self.tools_open, self.session_seen = 0, 0.0     # the working session's tool calls started and not yet ended
         self.tool_starts = 0            # the working session's tool calls started, in all (one tool-call sound each)
+        self.sound_events = {}          # event -> how many so far (sent, finished, needs_you, held, error): one event sound each
         self.session_busy = False       # the working session is in a turn (any line of its record but a turn end)
         self.there_why = ""             # why the working session is away (the door's word), for the page
         self.tools, self.tools_n = collections.deque(maxlen=page_state.TOOL_KEEP), 0
@@ -555,6 +558,11 @@ class Line:
         count for the running turn."""
         return self.unended[0] if self.unended else self.fork_turn
 
+    def add_event(self, kind):
+        """(any thread) Something happened to the work that has a sound (sound_sets.EVENTS): counted; the call's working
+        sounds (working_sound.Conductor) play one sound for each new one, on a call only."""
+        self.sound_events = dict(self.sound_events, **{kind: self.sound_events.get(kind, 0) + 1})
+
     def add_update(self, text):
         """(orchestrator mode, any thread) One line of what the sessions the talker runs did: delivered as an update in a
         call, between turns, like the working session's entries; outside a call it is not kept (the next call's index
@@ -857,6 +865,9 @@ class Line:
         """What the hand-off's watch saw -> the log, the call record, and anything but a start or an end as an update to me
         (outside a call: told at the next pick-up)."""
         self.log(f"hand-off {ev.hid} ({ev.driver}): {ev.kind}" + (f": {ev.why}" if ev.why else ""))
+        sound = HANDOFF_SOUND.get(ev.kind)
+        if sound:
+            self.add_event(sound)
         if ev.kind == "done":
             return
         if ev.kind == "started":

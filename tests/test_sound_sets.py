@@ -115,5 +115,24 @@ class Conducting(unittest.TestCase):
         self.assertIsNone(c.step(0.2 + WS.EVENT_STALE_S + 1, quiet=True, events={"finished": 1, "held": 1}))
 
 
+class Wiring(unittest.TestCase):
+    def test_hand_off_events_count_as_event_sounds(self):
+        import types
+        from voice_line import handoff, line
+        got = []
+        stub = types.SimpleNamespace(log=lambda *a: None, call_rec=None, handoff_untold=[], add_event=got.append)
+        for kind in ("started", "held", "failed", "waiting", "done", "late"):
+            line.Line._handoff_event(stub, handoff.Event(kind, 1, "why", "inbox"))
+        self.assertEqual(got, ["sent", "held", "error", "needs_you"])
+        self.assertTrue(set(line.HANDOFF_SOUND.values()) <= set(SS.EVENTS))
+
+    def test_the_line_counts_them_for_the_conductor(self):
+        from voice_line import line
+        stub = type("L", (), {"sound_events": {}, "add_event": line.Line.add_event})()
+        stub.add_event("held")
+        stub.add_event("held")
+        self.assertEqual(stub.sound_events, {"held": 2})
+
+
 if __name__ == "__main__":
     unittest.main()
