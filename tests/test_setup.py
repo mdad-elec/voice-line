@@ -187,6 +187,27 @@ class Sounds_service_selftest(Base):
         self.wizard({"sound_set": "warm", "sound.error": "builtin:error-drop"}, steps=["sounds"])
         self.assertEqual(self.cfg.read_text(), before)
 
+    def test_a_sound_per_state_is_asked_only_on_a_yes(self):
+        asked = []
+
+        def inp(prompt):
+            asked.append(prompt)
+            return ""
+
+        self.m = self.machine()
+        w = W.Wizard(self.cfg, W.Answers(interactive=True, inp=inp, out=lambda *a: None), machine=self.m,
+                     out=lambda *a: None)
+        w.run(["sounds"])
+        self.assertEqual([p for p in asked if p.startswith("The sound when")], [])     # (Enter: the set covers it)
+        self.assertTrue(any(p.startswith("Pick a different sound for single states?") for p in asked))
+        asked.clear()
+        w = W.Wizard(self.cfg, W.Answers({"sound_states": True}, interactive=True, inp=inp, out=lambda *a: None),
+                     machine=self.m, out=lambda *a: None)
+        w.run(["sounds"])
+        states = [p for p in asked if p.startswith("The sound when")]
+        self.assertEqual(len(states), len(W.SOUND_STATES))
+        self.assertTrue(all("builtin:error-drop/" not in p for p in states))       # (the hint, not 35 names)
+
     def test_the_service_is_written_and_started_only_on_yes_then_its_health_is_checked(self):
         self.wizard({}, steps=["reach", "service"])
         self.assertTrue((self.d / "agents").exists())

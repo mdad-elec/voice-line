@@ -70,6 +70,7 @@ relay_url = "https://line.example.org"   # for reach = "relay"
 tailscale_serve = false
 keychain = false
 sound_set = "warm"           # retro | minimal | warm
+sound_states = true          # interactive: ask a sound per state (the set covers them all otherwise); a sound.* answer implies it
 "sound.held" = "builtin:error-drop"   # also sound.hearing, .tool, .tool_end, .thinking, .sent, .finished, .needs_you, .error; "set" = the set's, "" = none
 start_service = false
 self_test = false
