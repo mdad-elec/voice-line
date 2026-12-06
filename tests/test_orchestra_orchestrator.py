@@ -340,6 +340,34 @@ class OneWriter(Base):
             p.kill()
             p.wait()
 
+    def test_a_message_the_terminal_session_holds_for_approval_is_told_never_silent(self):
+        held = {}
+        self.orch.close()
+        self.orch = O.Orchestrator(self.dir / "state2", stores=self.orch.stores, adapters=self.orch.adapters,
+                                   on_update=self.updates.append, inbox_post=self._post, typer=lambda pid: None,
+                                   oc_find=lambda pid, sid: None, held_of=lambda sid: held.pop(sid, []))
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self.registry(p.pid, "busy")
+            self.transcript(ended=False)
+            h = self.orch.handle("claude", CID)
+            self.orch.call("send_message", {"session": h, "text": "carry on with the tests"})
+            held[CID] = [("carry on with the tests", "The sender did not attest its permission mode.")]
+            self.assertTrue(self.updated(rf"^{h}: .*is holding my message for approval in its terminal.*did not attest"),
+                            self.updates)
+        finally:
+            p.kill()
+            p.wait()
+
+    def test_one_inbox_door_per_session_with_the_attestation_setting(self):
+        self.assertIs(self.orch.inbox_door(CID), self.orch.inbox_door(CID))     # (it remembers what it sent)
+        self.assertTrue(self.orch.inbox_door(CID).attest)
+        o = O.Orchestrator(self.dir / "state3", stores=self.orch.stores, adapters=self.orch.adapters, attest=False)
+        try:
+            self.assertFalse(o.inbox_door(CID).attest)
+        finally:
+            o.close()
+
     def test_steer_into_a_running_terminal_turn_goes_through_its_inbox_with_priority_now(self):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         try:

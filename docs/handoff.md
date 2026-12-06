@@ -1,7 +1,7 @@
 # The hand-off
 
 How what the line passes on reaches the working session: the copy's `[flag: …]` markers and a call's started and ended
-markers; in orchestra mode, the talker's messages to `session.id` while that session is open in a terminal. One module,
+markers; in orchestra mode, the talker's messages to the working session (`session.id` or `session.pick`) while that session is open in a terminal. One module,
 `voice_line/handoff.py`, with three drivers and a watch over every hand-off. The settings are the `[handoff]` section of
 `voice-line.toml` (see `voice-line.example.toml`).
 
@@ -76,15 +76,42 @@ The line writes each into the call record (`hand-off: taken in (headless)`, `han
 and late to the copy as an update, at its next free moment, as its own memory: "what I passed on to my work at the computer did
 not go through: <reason>. Nothing of it is being done there." A failure with no call open is told at the next pick-up.
 
-The watch reads `session.id`'s record. If the program that wraps the session gives it a new Claude Code id (a reset, a
-restart), set `session.id` to the new one: otherwise the watch sees no turn and reports a hand-off as failed while it runs.
+A session that bypasses permission prompts may **hold** a hand-off that came through its inbox for approval in its
+terminal (docs/cli-commands.md, "Held messages and the sender's permission mode"). The line attests its messages so that
+does not happen; when it does anyway, the session's own held notice is read from its record and told at once, with or
+without the watch: **held** "<session> is holding my message for approval in its terminal; its own words: «…»". An
+approval later is told as taken in after all; a held hand-off never times out as failed.
+
+The watch reads the working session's record. If the program that wraps the session gives it a new Claude Code id (a
+reset, a restart), a fixed `session.id` goes stale: the watch sees no turn and reports a hand-off as failed while it runs.
+Leave `session.id` empty and let the line find the session instead (below).
+
+## Finding the session: session.pick
+
+`session.id` is a fixed id. A program that wraps Claude Code starts a new session under a new id whenever it restarts its
+own, so the line can look the session up instead, when it starts and again at the start of every call (`voice_line/pick.py`):
+
+```toml
+[session]
+provider = "claude"
+id = ""                                       # (a fixed id here overrides the lookup)
+pick = "latest"
+pick_folder = "/path/to/the/wrapper's/workspace"
+pick_contains = "a marker the wrapper puts in each session's first prompt"
+```
+
+`latest` is the session whose record (`~/.claude/projects/<folder>/<id>.jsonl`) was written to last among those in
+`pick_folder` whose first 512 KB hold `pick_contains` (a text inside a prompt is matched as it was typed, its quotes
+escaped as the record stores them). When a call starts on a different session than the last, the line logs it and moves
+its door, the record it follows, the copy it forks and the hand-off to the new one (in orchestra mode, the hand-off). A
+lookup that finds nothing keeps the session the line had; at the line's start it refuses with what was looked for.
 
 ## Orchestra mode
 
 With `orchestra.on = true` the line has no working session of its own, so its markers do not go through the hand-off. When
 `session.id` is set, the hand-off carries the talker's `send_message` to that one session while it is open in a terminal
 (`orchestrator.inbox_post`); other sessions open in a terminal get their inbox, as before. The record is not followed there:
-a command's exit 0 confirms it.
+a command's exit 0 confirms it. With `session.pick` the hand-off's session is the one found at the call's start.
 
 ## A session another program wraps
 
@@ -100,15 +127,19 @@ watch_s = 30.0
 
 For an OpenClaw gateway, the command is `<node> <openclaw> agent --session-key <the gateway's key for that session>
 --message-file /dev/stdin --timeout 3600`: a real gateway run in the same session, with its tools, and the reply not
-delivered to the chat app (no `--deliver`). Keep `session.id` as that session's Claude Code id: the copy forks it and the
-line follows its record.
+delivered to the chat app (no `--deliver`). The gateway gives the Claude Code session a new id when it restarts its own
+session, so name it with `session.pick` (above) rather than a fixed `session.id`: for example `pick_folder` = the gateway's
+workspace and `pick_contains` = the channel marker the gateway writes into each session's first prompt. The copy forks
+that session and the line follows its record.
 
 ## Tests
 
 `tests/test_handoff.py` (drivers, the watch, the choice, the settings, the platform seam; fake CLIs in
 `tests/fake_harness.py`), `tests/test_handoff_facts.py` (the record's `refused` and `prompt` facts),
 `tests/test_line_handoff.py` (a failure reaches the copy and is said; refused tools under the inbox; a failure with no call
-open is told at the next pick-up; the defaults change nothing; orchestra mode), `tests/test_server_handoff.py`.
+open is told at the next pick-up; a held hand-off is told; the defaults change nothing; orchestra mode),
+`tests/test_server_handoff.py` (and `session.pick` followed at a call's start), `tests/test_session_pick.py`,
+`tests/test_door_attest.py` (the attestation and the held notices).
 
 ## Seen on a Mac
 

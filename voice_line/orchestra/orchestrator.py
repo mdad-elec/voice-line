@@ -95,6 +95,7 @@ TOOLS = {
 ACTIVE_TURNS = 12           # read_session's default for an active session (running, or written to lately)
 CLAUDE_MODELS = "Claude Code takes an alias (fable, opus, sonnet, haiku) or a full model name."
 START_WAIT_S = 20.0         # start and fork wait this long for the new session's id, so the answer carries its handle
+HELD_POLL_S = 0.5           # how often a session that was sent a message through its inbox is read for a held notice
 WHEN = {"queue": "queue", "steer": "steer", "now": "steer", "after_turn": "queue"}     # (now, after_turn: older names)
 
 
@@ -119,7 +120,7 @@ def _home_short(path):
 class Orchestrator:
     def __init__(self, state_dir, *, clis=C.CLIS, on_update=None, on_busy=None, stores=None, adapters=None,
                  read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None,
-                 typer=None, oc_find=None):
+                 typer=None, oc_find=None, held_of=None, attest=True):
         self.state = pathlib.Path(state_dir)
         self.locks = self.state / "locks"
         self.clis = tuple(c for c in clis if c in C.CLIS)
@@ -129,7 +130,11 @@ class Orchestrator:
         self.on_busy = on_busy or (lambda: None)
         self.read_turns, self.index_tokens, self.recent_days = read_turns, index_tokens, recent_days
         self.quiet_s, self.clock = quiet_s, clock
-        self.inbox_post = inbox_post or (lambda sid, text, priority=None: doors.ClaudeCodeDoor(sid).post(text, priority))
+        self.attest = attest        # (handoff.attest: the line's attestation on Claude Code inbox messages)
+        self.inbox_doors = {}       # sid -> door.ClaudeCodeDoor: one per session, so it knows what it sent (held notices)
+        self.inbox_post = inbox_post or (lambda sid, text, priority=None: self.inbox_door(sid).post(text, priority))
+        self.held_of = held_of or (lambda sid: self.inbox_door(sid).held())
+        self.held_watch = {}        # sid -> until when its record is read for a held notice about what went in
         self.on_tool = lambda name, inp: None     # (set by the line: a driven session's tool call, for the call page)
         self.driven = set()                         # (cli, id) the talker sent to or started on this call
         self.oc_find = oc_find or ocserver.find     # (an OpenCode TUI's process, a session -> its server, or None)
@@ -489,7 +494,56 @@ class Orchestrator:
         return r.returncode == 0, (r.stderr.strip().splitlines() or [""])[-1][:160]
 
     def _inbox(self, sid, text, priority=None):
-        return self.inbox_post(sid, text, priority) if priority else self.inbox_post(sid, text)
+        ok, why = self.inbox_post(sid, text, priority) if priority else self.inbox_post(sid, text)
+        if ok:
+            self._watch_held(sid)
+        return ok, why
+
+    def inbox_door(self, sid):
+        """The one inbox door of a Claude Code session (it remembers what it sent, for the session's held notices)."""
+        with self.mu:
+            d = self.inbox_doors.get(sid)
+            if d is None:
+                d = self.inbox_doors[sid] = doors.ClaudeCodeDoor(sid, attest=self.attest)
+            return d
+
+    def _watch_held(self, sid):
+        """After a message went in through a session's inbox: its record is read for a while for the session's own notice
+        that it holds the message for its user's approval (a session that bypasses permission prompts and did not take
+        the line's attestation: docs/cli-commands.md). Told at once, as a fact, never left silent."""
+        with self.mu:
+            self.held_watch[sid] = time.monotonic() + doors.HELD_WINDOW_S
+            if getattr(self, "_hw", None) and self._hw.is_alive():
+                return
+
+            def loop():
+                while not self._stop.wait(HELD_POLL_S):
+                    with self.mu:
+                        now = time.monotonic()
+                        for k in [k for k, until in self.held_watch.items() if until <= now]:
+                            del self.held_watch[k]
+                        watching = list(self.held_watch)
+                    if not watching:
+                        return
+                    for s in watching:
+                        try:
+                            notices = self.held_of(s)
+                        except Exception:  # noqa: BLE001    (a record that cannot be read never breaks the line)
+                            continue
+                        for text, cause in notices or []:
+                            h = self.handle("claude", s)
+                            self.on_update(f"{h}: {self._name(s, h)} is holding my message for approval in its terminal, so "
+                                           f"nothing of it is done until someone approves it there (the message: "
+                                           f"«{text[:120]}»" + (f"; its own words: «{cause}»" if cause else "") + ").")
+            self._hw = threading.Thread(target=loop, daemon=True)
+            self._hw.start()
+
+    def _name(self, sid, h):
+        try:
+            name = self.inbox_door(sid).session_name()
+        except Exception:  # noqa: BLE001
+            name = None
+        return f"the session «{name}»" if name else f"the session {h}"
 
     def _deliver_terminal(self, cli, sid, h, text, w, mode="queue"):
         """A session held by another process (the caller's terminal, an app, another line): never resumed beside it (one

@@ -66,6 +66,8 @@ INLINE_CHARS = 600          # a result or tool input longer than this is given b
 HANDOFF_FAILED = "what I passed on to my work at the computer did not go through: {why}. Nothing of it is being done there."
 HANDOFF_WAITING = "what I passed on to my work at the computer has not gone in yet: {why}."
 HANDOFF_LATE = "what I passed on to my work at the computer, which I had found not taken in, was taken in after all."
+HANDOFF_HELD = ("what I passed on to my work at the computer has not gone in: {why}. Nothing of it is done until someone "
+                "approves it there.")
 HANDOFF_UNTOLD = "(a fact from before this call: {text})"
 BUSY_STALE_S = 900.0        # a tool call counts as running at most this long after the last line of the session's record
                             # (a session that died in the middle of a tool call writes no result)
@@ -793,6 +795,17 @@ class Line:
         self._recover_open_calls()      # (a call cut by a restart still gets its ended marker)
         self.follower.poll()            # (the first look starts at the end of the record)
 
+    def retarget(self, door=None, follower=None, handoff=None):
+        """(server.refresh_session, at a call's start) The working session is another one now (session.pick found a new
+        id): its door and the record followed (read from its end, as at boot), and the hand-off. door None: the line keeps
+        its own (orchestra mode: only the hand-off changes)."""
+        if door is not None:
+            self.door = door
+            if follower is not None:
+                self.follower = follower
+                self.follower.poll()
+        self.handoff = handoff or handoffs.Direct(self.door)
+
     def poll(self):
         """Level, every look: the working session's presence from its own door, then what its record shows, then time."""
         self.observe(self.door.present(), self.follower.poll())
@@ -850,7 +863,8 @@ class Line:
             if self.call_rec is not None:
                 self.call_rec.add("hand-off", f"taken in ({ev.driver})")
             return
-        text = {"failed": HANDOFF_FAILED, "waiting": HANDOFF_WAITING, "late": HANDOFF_LATE}[ev.kind].format(why=ev.why.rstrip("."))
+        text = {"failed": HANDOFF_FAILED, "waiting": HANDOFF_WAITING, "late": HANDOFF_LATE,
+                "held": HANDOFF_HELD}[ev.kind].format(why=ev.why.rstrip("."))
         if self.call_rec is None:
             if ev.kind != "waiting":
                 self.handoff_untold.append(text)

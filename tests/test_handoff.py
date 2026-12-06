@@ -360,6 +360,53 @@ class Inbox_without_watch(Base):
         self.assertEqual(h.open, {})
 
 
+class HeldDoor(FakeDoor):
+    """An inbox whose session holds what it is sent for its user's approval (door.ClaudeCodeDoor.held)."""
+
+    def __init__(self, **kw):
+        super().__init__(there=True, **kw)
+        self.holding = []
+
+    def held(self):
+        out, self.holding = self.holding, []
+        return out
+
+    def session_name(self):
+        return "the gateway session"
+
+
+class Held(Base):
+    CAUSE = "The sender did not attest its permission mode and this session bypasses prompts."
+
+    def test_a_held_message_is_told_with_the_session_s_name_and_its_own_reason(self):
+        door = HeldDoor()
+        h = H.Handoffs({"inbox": H.InboxDriver(door)}, mode="inbox", door=door)        # (no watch: still told)
+        _, _, hid = h.send(MARK)
+        self.assertEqual(h.poll(), [])
+        door.holding.append((MARK, self.CAUSE))
+        ev = h.poll()
+        self.assertEqual(kinds(ev, hid), ["held"])
+        self.assertIn("the gateway session is holding my message for approval in its terminal", ev[0].why)
+        self.assertIn(self.CAUSE, ev[0].why)
+        self.assertEqual(h.poll(), [])                                                   # (told once)
+
+    def test_held_is_not_a_timeout_and_an_approval_later_is_told_as_taken_in_after_all(self):
+        now = [100.0]
+        door = HeldDoor()
+        h = H.Handoffs({"inbox": H.InboxDriver(door)}, mode="inbox", door=door, watch_s=30, clock=lambda: now[0])
+        _, _, hid = h.send(MARK)
+        door.holding.append((MARK, self.CAUSE))
+        self.assertEqual(kinds(h.poll(), hid), ["held"])
+        now[0] = 200.0
+        self.assertEqual(h.poll(), [])                                                   # (no "failed: no turn within 30 s")
+        self.assertEqual(kinds(h.poll([("read", MARK, "t")]), hid), ["late"])
+
+    def test_a_door_with_no_held_notices_is_fine(self):
+        h = H.Handoffs({"inbox": H.InboxDriver(FakeDoor(there=True))}, mode="inbox", door=FakeDoor(there=True))
+        h.send(MARK)
+        self.assertEqual(h.poll(), [])
+
+
 class Choice(Base):
     def drivers(self, door, cmd=False):
         d = {"inbox": H.InboxDriver(door), "headless": self.headless()}

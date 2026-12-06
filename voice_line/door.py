@@ -13,6 +13,14 @@ sessions stay behind, so a file alone proves nothing: the session is there only 
 that very start time AND its socket accepts a connection. Only `*.json` registry files are read; the `.key` files beside them
 are never opened.
 
+The sender's permission mode (measured on 2.1.337, docs/cli-commands.md): a session that bypasses permission prompts HOLDS a
+message whose sender did not attest its permission mode ("Held peer message", for its user to approve in its terminal), and
+one whose attested class differs from its own. The attestation is Claude Code's own envelope around the text,
+`<cross-session-message from-name="…" from-mode="bypass|prompting">\\n…\\n</cross-session-message>`, which the session
+parses out of the message (a label the sender asserts; the inbox also reads the connecting pid from the kernel). The door
+attests the class of the session's own last recorded permission mode (`envelope`, `mode_class`), and reads the session's
+record for a held notice about what it sent (`held`). With no recorded mode the text goes as it is, as before.
+
 The Codex door is providers.codex.CodexDoor. FileDoor stands in for a working session in tests."""
 from __future__ import annotations
 
@@ -20,10 +28,99 @@ import dataclasses as dc
 import json
 import os
 import pathlib
+import re
+import time
+import unicodedata
 
 from . import system
 
 HOME = pathlib.Path.home()
+SENDER_NAME = "voice line"              # how the session names the line (from-name: "Message from @voice-line")
+TAG = "cross-session-message"
+HELD_MARK = "Held peer message"         # the start of the session's own record row for a message it holds
+HELD_WINDOW_S = 300.0                   # a sent text is looked for in held notices this long after it was sent
+MODE_TAIL = 1 << 18                     # the record's last bytes read for its permission mode (records are hundreds of MB)
+# The modes whose class is certain from the record alone. bypassPermissions is the bypass class; plan is the bypass class only
+# when it was entered from bypass, which the record does not say, so it has no class here.
+_PROMPTING = ("default", "acceptEdits", "auto", "dontAsk")
+# Claude Code escapes a body where an opening angle (or one of its lookalikes) starts the envelope's own tag, and then the
+# rebuilt envelope differs and the attestation is dropped. A text holding "<", a character NFKC folds to "<", or one of these
+# angle lookalikes is sent without the envelope, never in one the session would read differently. (« and », common in
+# Arabic, are not among them.)
+_OPENERS = set("<＜﹤‹˂ᐸ〈⟨〈❮⧼❬❰⟪")
+
+
+def mode_class(mode):
+    """A Claude Code permission mode -> "bypass" | "prompting" | None (not certain from the record)."""
+    if mode == "bypassPermissions":
+        return "bypass"
+    return "prompting" if mode in _PROMPTING else None
+
+
+def envelope(text, klass, name=SENDER_NAME):
+    """The text in Claude Code's cross-session envelope with the attested class, exactly as the session builds and checks it
+    (it rebuilds the envelope from what it parsed and drops the attestation unless the two are equal), or None: no class, or
+    a text the envelope could not carry intact."""
+    if klass not in ("bypass", "prompting"):
+        return None
+    if any(c in _OPENERS or unicodedata.normalize("NFKC", c) == "<" for c in text):
+        return None
+    if "crosssessionmessage" in re.sub(r"[^a-z]", "", unicodedata.normalize("NFKC", text).casefold()):
+        return None
+    return f'<{TAG} from-name="{name}" from-mode="{klass}">\n{text}\n</{TAG}>'
+
+
+def last_mode(path, tail=MODE_TAIL):
+    """The session's last recorded permission mode: the last "permissionMode" in its record (a "permission-mode" row, or a
+    user row's own field), read from the end, or None. Claude Code writes it with the session's rows, so a mode changed
+    since the last row is not seen yet."""
+    try:
+        with pathlib.Path(path).open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - tail))
+            lines = f.read().split(b"\n")
+    except (OSError, TypeError):
+        return None
+    for raw in reversed(lines):
+        if b'"permissionMode"' not in raw:
+            continue
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and isinstance(row.get("permissionMode"), str):
+            return row["permissionMode"]
+    return None
+
+
+_HELD = re.compile(r"preview: «(?P<preview>.*)»(?P<summary>[^«»]*?) — not delivered to Claude "
+                   r"\((?P<n>\d+) held\)\.\s*(?P<cause>.*)$", re.S)
+
+
+def held_notice(row):
+    """A record row -> (preview, cause) when it is the session's notice that it holds a message, else None."""
+    if not isinstance(row, dict) or row.get("type") != "system":
+        return None
+    c = row.get("content")
+    if not isinstance(c, str) or not c.startswith(HELD_MARK):
+        return None
+    m = _HELD.search(c)
+    if not m:
+        cause = c.split(" held). ", 1)[1] if " held). " in c else ""
+        return "", cause.strip()
+    return m.group("preview"), m.group("cause").strip()
+
+
+def _flat(s):
+    return " ".join(str(s).split())
+
+
+def _names(preview, text):
+    """The preview a held notice shows (the start of the text, maybe cut short with an ellipsis) names this text."""
+    p = _flat(preview).rstrip("…").rstrip()
+    t = _flat(text)
+    return bool(p) and (t.startswith(p) or _flat(text.split("\n", 1)[0]).startswith(p))
 
 
 @dc.dataclass(frozen=True)
@@ -112,14 +209,19 @@ def record_title(path, seen):
 
 
 class ClaudeCodeDoor:
-    def __init__(self, session_id, sessions=None, projects=None, connect_timeout=1.0, platform=None):
+    def __init__(self, session_id, sessions=None, projects=None, connect_timeout=1.0, platform=None, attest=True,
+                 clock=time.monotonic):
         self.session_id = session_id
         self.platform = platform or system.HERE
         self.sessions = pathlib.Path(sessions or HOME / ".claude/sessions")
         self.projects = pathlib.Path(projects or HOME / ".claude/projects")
         self.connect_timeout = connect_timeout
+        self.attest = attest
+        self.clock = clock
         self._socket = None
         self._names = {}
+        self._sent = []             # [(text, sent at)]: what went in lately, looked for in the session's held notices
+        self._held_seen = {}        # scan_appended's memory of the record, from the first send on
 
     def _candidates(self):
         out = []
@@ -165,10 +267,13 @@ class ClaudeCodeDoor:
         p = self.present()
         if not p.there:
             return False, p.why
-        msg = {"type": "user", "message": {"role": "user", "content": text}}
+        record = self.record()
+        content = (envelope(text, mode_class(last_mode(record))) if self.attest and record else None) or text
+        msg = {"type": "user", "message": {"role": "user", "content": content}}
         if priority:
             msg["priority"] = priority
         line = json.dumps(msg, ensure_ascii=False) + "\n"
+        self._mark(record)
         s = self.platform.inbox_socket()
         s.settimeout(self.connect_timeout)
         try:
@@ -178,7 +283,52 @@ class ClaudeCodeDoor:
             return False, f"the inbox refused: {type(e).__name__}"
         finally:
             s.close()
+        self._sent.append((text, self.clock()))
         return True, ""
+
+    def _mark(self, record):
+        """Before the first send that is looked for: the record is read for held notices from its end as it is now."""
+        if self._sent or not record:
+            return
+        try:
+            st = pathlib.Path(record).stat()
+        except OSError:
+            return
+        self._held_seen.clear()
+        self._held_seen.update(path=str(record), inode=st.st_ino, offset=st.st_size)
+
+    def held(self):
+        """-> [(text, why)]: what this door sent that the session holds for its user's approval (its own "Held peer message"
+        notice in its record), each told once. why is the session's own reason."""
+        now = self.clock()
+        self._sent = [(t, at) for t, at in self._sent if now - at < HELD_WINDOW_S]
+        if not self._sent:
+            return []
+        record = self.record()
+        if not record:
+            return []
+        notices = []
+
+        def take(raw):
+            if raw is None or HELD_MARK.encode() not in raw:
+                return
+            try:
+                n = held_notice(json.loads(raw))
+            except ValueError:
+                return
+            if n:
+                notices.append(n)
+        if not self._held_seen:
+            self._held_seen.update(path=str(record), inode=None, offset=0)
+        scan_appended(record, self._held_seen, take)
+        out = []
+        for preview, cause in notices:
+            hit = next((i for i, (t, _) in enumerate(self._sent) if _names(preview, t)), None)
+            if hit is None and not preview and len(self._sent) == 1:
+                hit = 0
+            if hit is not None:
+                out.append((self._sent.pop(hit)[0], cause))
+        return out
 
     def record(self):
         hits = sorted(self.projects.glob(f"*/{self.session_id}.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
