@@ -11,10 +11,12 @@ from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
 from voice_line import cli  # noqa: E402
 from voice_line import config  # noqa: E402
 from voice_line import doctor  # noqa: E402
 from voice_line import wizard  # noqa: E402
+from fake_machine import FakeMachine  # noqa: E402
 
 OLD = '[session]\nprovider = "claude"\nid = "abc"\n[copy]\nmodel = "sonnet"\n'
 
@@ -40,7 +42,8 @@ class Commands(unittest.TestCase):
     def test_setup_with_an_answers_file_writes_the_configuration(self):
         answers = self.d / "answers.toml"
         answers.write_text('[answers]\nname = "Sam"\nprovider = "claude"\nmodel = "haiku"\n')
-        with contextlib.redirect_stdout(io.StringIO()):
+        fake = FakeMachine(self.d / "home", installed={"claude": "2.1.337"})      # (never the real machine's CLIs)
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(wizard, "Machine", lambda: fake):
             code = cli.main(["--config", str(self.f), "setup", "--answers", str(answers), "--steps", "name,talker"])
         self.assertEqual(code, 0)
         v = tomllib.loads(self.f.read_text())
