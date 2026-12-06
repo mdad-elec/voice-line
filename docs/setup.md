@@ -28,7 +28,7 @@ it writes (the configuration, the page key, Claude Code's settings) are private 
 | `talker` | The CLI the talker runs on (`session.provider`) and its model (`copy.model`); checks that CLI is signed in. The talker uses that CLI's own sign-in, so the line keeps no model key of its own. | no |
 | `models` | Shows this machine's memory and suggests one recogniser or two (two need about 8 GB); downloads the speech models on a yes, each licence shown first (`voice-line fetch-models`). | downloading |
 | `reach` | How your phone reaches the line: this machine only, Tailscale, the LAN, or your own HTTPS relay. Makes the page key if there is none, offers to keep it in the system keychain (macOS Keychain, or `secret-tool` on Linux) and read it with `line.key_command`, then prints the address and a QR code to scan. For Tailscale it prints the two `tailscale serve` commands and runs them on a yes. | the keychain; `tailscale serve` |
-| `sounds` | A sound for each state (hearing, tool, tool end, thinking): a packaged one, or none. Plays each one first on a yes. | playing sounds |
+| `sounds` | The sound set (`sounds.set`: retro, minimal or warm), played first on a yes at the line's levels; then, for each state (hearing, tool, tool end, thinking and the events sent, finished, needs you, held, error), the set's sound, another packaged one, or none. A state is written to the file only when it differs from the set's, so changing the set later still reaches it. | playing sounds |
 | `service` | Writes the service files for this system (`voice-line install-service`); on a yes, starts the line and its WebRTC leg and waits up to 60 s for the line to answer. | starting the services |
 | `selftest` | On a yes: a throwaway Claude Code session in an empty temporary folder, never saved, on the cheapest model (haiku). One message goes in queued and one steered (`priority: "now"`), and each is confirmed by the CLI taking it in. Your own sessions are never touched. | runs `claude` |
 
@@ -69,7 +69,8 @@ reach = "tailscale"          # local | tailscale | lan | relay
 relay_url = "https://line.example.org"   # for reach = "relay"
 tailscale_serve = false
 keychain = false
-"sound.hearing" = "builtin:hearing-tick"   # sound.tool, sound.tool_end, sound.thinking too; "" = none
+sound_set = "warm"           # retro | minimal | warm
+"sound.held" = "builtin:error-drop"   # also sound.hearing, .tool, .tool_end, .thinking, .sent, .finished, .needs_you, .error; "set" = the set's, "" = none
 start_service = false
 self_test = false
 claude_accept_inbound = false
