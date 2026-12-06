@@ -6,6 +6,8 @@
 **Call your coding agents.** One voice, on your phone or in a browser, that knows and drives every Claude Code, Codex,
 OpenCode and Antigravity session on your machine, with speech handled entirely on your own CPU.
 
+<p align="center"><img src="docs/assets/demo.gif" alt="A call: the line starts, reads your sessions, and tells you what they did since your last call" width="300"></p>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
   <img alt="A phone or browser calls voice-line over WebRTC. voice-line hears and speaks on the machine and passes text to the talker, which drives your CLI sessions." src="docs/assets/architecture.svg" width="800">
@@ -132,7 +134,7 @@ units; the ones you are likely to touch:
 | `orchestra.clis` | which CLIs the talker sees (default: all four) |
 | `orchestra.digest_hours` | how far back the pick-up digest reaches (default 24 h) |
 | `speech.voice` | the Pocket TTS voice (default `alba`; check its licence in [THIRD_PARTY.md](THIRD_PARTY.md)) |
-| `tool_sound`, `thinking_sound`, `hearing_sound` | short state sounds while it works, from your own files |
+| `tool_sound`, `thinking_sound`, `hearing_sound` | the short state sounds while it works: six packaged ones by default, or your own files ([docs/sounds.md](docs/sounds.md)) |
 | `rtc.mode`, `rtc.turn_urls` | real calls over the network, and your own TURN server |
 
 An unknown key or a wrong type stops the start with one message naming it (exit 78).

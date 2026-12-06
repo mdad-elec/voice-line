@@ -152,18 +152,19 @@ model = ""
 # ---- The hearing sound: one short sound when the caller's words have ended and are being read
 [hearing_sound]
 # Play it: once per turn of the caller's, when the caller's voice has ended and the caller's words are being read
-# (before the line has them), if the line is quiet by then. Never over the line's voice or the caller's. Off by
-# default. Variable: VOICE_LINE_HEARING_SOUND_ON.
-#on = false
-# The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on this machine. Empty: a generated
-# soft tick. A missing or unreadable file stops the start. Variable: VOICE_LINE_HEARING_SOUND_FILE.
-#file = ""
+# (before the line has them), if the line is quiet by then. Never over the line's voice or the caller's. Variable:
+# VOICE_LINE_HEARING_SOUND_ON.
+#on = true
+# The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on this machine. builtin:<name> is a
+# sound packaged with the line (docs/sounds.md). Empty: a generated soft tick. A missing or unreadable file stops the
+# start. Variable: VOICE_LINE_HEARING_SOUND_FILE.
+#file = "builtin:hearing-tick"
 # Played this much higher (lower when negative), as a tape played faster (slower): pitch and speed change together, so
 # lower is also longer. Unit: semitones. Variable: VOICE_LINE_HEARING_SOUND_PITCH_SEMITONES.
 #pitch_semitones = 0.0
 # Its loudness: the sound's peak is set to this (0 is full scale). A level at which the line's voice detector would
 # take it for speech stops the start. Unit: dBFS. Variable: VOICE_LINE_HEARING_SOUND_LEVEL_DB.
-#level_db = -30.0
+#level_db = -17.0
 
 # ---- The tool-call sound: one sound for each tool call the working session starts
 [tool_sound]
@@ -172,23 +173,24 @@ model = ""
 # skipped. Never over the line's voice or the caller's. On every call: the WebRTC leg or the page plays it. Variable:
 # VOICE_LINE_TOOL_SOUND_ON.
 #on = true
-# The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on this machine. Empty: a generated
-# soft tick. A missing or unreadable file stops the start. Variable: VOICE_LINE_TOOL_SOUND_FILE.
-#file = ""
+# The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on this machine. builtin:<name> is a
+# sound packaged with the line (docs/sounds.md). Empty: a generated soft tick. A missing or unreadable file stops the
+# start. Variable: VOICE_LINE_TOOL_SOUND_FILE.
+#file = "builtin:tool-blip"
 # Played this much higher (lower when negative), as a tape played faster (slower): pitch and speed change together, so
 # lower is also longer. Unit: semitones. Variable: VOICE_LINE_TOOL_SOUND_PITCH_SEMITONES.
 #pitch_semitones = 0.0
 # Its loudness: the sound's peak is set to this (0 is full scale). A level at which the line's voice detector would
 # take it for speech stops the start. Unit: dBFS. Variable: VOICE_LINE_TOOL_SOUND_LEVEL_DB.
-#level_db = -30.0
+#level_db = -17.0
 # Tool calls that start while a sound is playing wait for it, at most this many; further ones are skipped. A waiting
 # sound not played within 2 s is dropped. Unit: sounds. Variable: VOICE_LINE_TOOL_SOUND_MAX_QUEUED.
 #max_queued = 3
-# A second sound, played once when the tool calls have all finished after running at least end_after_s. Empty: none.
-# Variable: VOICE_LINE_TOOL_SOUND_END_FILE.
-#end_file = ""
+# A second sound, played once when the tool calls have all finished after running at least end_after_s (builtin:<name>
+# as for file). Empty: none. Variable: VOICE_LINE_TOOL_SOUND_END_FILE.
+#end_file = "builtin:tool-end-chirp"
 # The peak of the end_file sound. Unit: dBFS. Variable: VOICE_LINE_TOOL_SOUND_END_LEVEL_DB.
-#end_level_db = -30.0
+#end_level_db = -20.0
 # The end_file sound plays only when the tool calls ran at least this long (short calls give their start sound only).
 # Unit: s. Variable: VOICE_LINE_TOOL_SOUND_END_AFTER_S.
 #end_after_s = 4.0
@@ -199,23 +201,24 @@ model = ""
 # sound has started for every_s), and again every every_s while that goes on. Never over the line's voice or the
 # caller's; never together with another working sound. Variable: VOICE_LINE_THINKING_SOUND_ON.
 #on = true
-# The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on this machine. Empty: a generated
-# soft tick. A missing or unreadable file stops the start. Variable: VOICE_LINE_THINKING_SOUND_FILE.
-#file = ""
+# The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on this machine. builtin:<name> is a
+# sound packaged with the line (docs/sounds.md). Empty: a generated soft tick. A missing or unreadable file stops the
+# start. Variable: VOICE_LINE_THINKING_SOUND_FILE.
+#file = "builtin:thinking-boop"
 # Played this much higher (lower when negative), as a tape played faster (slower): pitch and speed change together, so
 # lower is also longer. Unit: semitones. Variable: VOICE_LINE_THINKING_SOUND_PITCH_SEMITONES.
-#pitch_semitones = -5.0
+#pitch_semitones = 0.0
 # Its loudness: the sound's peak is set to this (0 is full scale). A level at which the line's voice detector would
 # take it for speech stops the start. Unit: dBFS. Variable: VOICE_LINE_THINKING_SOUND_LEVEL_DB.
-#level_db = -30.0
+#level_db = -20.0
 # While the thinking goes on, the sound starts again this long after the last tool-call or thinking sound began. Unit:
 # s. Variable: VOICE_LINE_THINKING_SOUND_EVERY_S.
-#every_s = 16.0
+#every_s = 5.0
 # The sound evolving over a long piece of work: further sounds, each from a time after the work began, for example
 # [{after_s = 8.0, file = "b.ogg"}, {after_s = 20.0, file = "c.ogg", level_db = -20.0}]. Each step has after_s and
-# file, and may have level_db (default: this section's) and pitch_semitones (default 0). Before the first step: file.
-# At most 8 steps. Variable: VOICE_LINE_THINKING_SOUND_STEPS.
-#steps = []
+# file (builtin:<name> as for file), and may have level_db (default: this section's) and pitch_semitones (default 0).
+# Before the first step: file. At most 8 steps; [] for none. Variable: VOICE_LINE_THINKING_SOUND_STEPS.
+#steps = [{after_s = 8.0, file = "builtin:thinking-bubble"}, {after_s = 20.0, file = "builtin:thinking-arpeggio"}]
 
 # ---- Hearing the caller: recognisers, and when the caller's turn starts and ends
 [hearing]
