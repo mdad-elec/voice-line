@@ -45,6 +45,14 @@ class Defaults(unittest.TestCase):
         self.assertTrue(config.build({}, env={}).hearing_sound.on)
         self.assertNotIn("hearing", plan({"hearing_sound": {"on": False}}).sounds)
 
+    def test_the_packaged_sounds_are_not_git_ignored_and_other_audio_still_is(self):
+        paths = [f"voice_line/sounds/{s}.ogg" for s, _ in DEFAULTS.values()]
+        r = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "--no-index", *paths, "recording.ogg", "voice_line/x.ogg",
+                            "voice_line/sounds/extra.wav"], capture_output=True, text=True)
+        if r.returncode == 128:
+            self.skipTest("not a git checkout")
+        self.assertEqual(sorted(r.stdout.split()), ["recording.ogg", "voice_line/sounds/extra.wav", "voice_line/x.ogg"])
+
     def test_the_packaged_sounds_are_exactly_the_six_the_defaults_use(self):
         self.assertEqual(sorted(p.name for p in SOUNDS.iterdir()), sorted(f"{s}.ogg" for s, _ in DEFAULTS.values()))
 
