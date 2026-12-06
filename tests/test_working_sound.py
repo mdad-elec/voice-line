@@ -210,11 +210,14 @@ class Settings(unittest.TestCase):
     def test_the_defaults(self):
         """The defaults are the packaged sounds (tests/test_default_sounds.py has the files): all three states on."""
         p = WS.plan_of(config.build({}, env={}))
-        self.assertEqual(list(p.sounds), ["hearing", "tool", "tool_end", "thinking", "thinking_1", "thinking_2"])
+        self.assertEqual(list(p.sounds), ["hearing", "tool", "tool_end", "thinking", "thinking_1", "thinking_2",
+                                          "sent", "finished", "needs_you", "held", "error"])     # (then the event sounds)
         self.assertEqual({n: s.pitch for n, s in p.sounds.items()}, dict.fromkeys(p.sounds, 0.0))
         self.assertEqual({n: s.level_db for n, s in p.sounds.items()},
                          {"hearing": -17.0, "tool": -17.0, "tool_end": -20.0, "thinking": -20.0, "thinking_1": -20.0,
-                          "thinking_2": -20.0})
+                          "thinking_2": -20.0, "sent": -22.0, "finished": -20.0, "needs_you": -18.0, "held": -19.0,
+                          "error": -18.0})
+        self.assertEqual(p.events, ("sent", "finished", "needs_you", "held", "error"))
         self.assertEqual(p.think_steps, ((0.0, "thinking"), (8.0, "thinking_1"), (20.0, "thinking_2")))
         self.assertEqual((p.think_every_s, p.max_queued, p.end_after_s), (5.0, 3, 4.0))
 
@@ -239,7 +242,8 @@ class Settings(unittest.TestCase):
                          '[thinking_sound]\nfile = "k.ogg"\npitch_semitones = 0.0\nlevel_db = -20.0\nevery_s = 5.0\n'
                          'steps = [{after_s = 8.0, file = "k1.ogg"}, {after_s = 20, file = "/abs/k2.ogg", level_db = -22.0}]\n')
             p = WS.plan_of(config.read(f, env={}))
-        self.assertEqual(list(p.sounds), ["hearing", "tool", "tool_end", "thinking", "thinking_1", "thinking_2"])
+        self.assertEqual([n for n in p.sounds if not n.startswith(("sent", "finished", "needs", "held", "error"))],
+                         ["hearing", "tool", "tool_end", "thinking", "thinking_1", "thinking_2"])
         self.assertEqual(p.think_steps, ((0.0, "thinking"), (8.0, "thinking_1"), (20.0, "thinking_2")))
         self.assertEqual(p.sounds["thinking_1"].file, str(pathlib.Path(d).resolve() / "k1.ogg"))   # (relative to the file's folder)
         self.assertEqual((p.sounds["thinking_1"].level_db, p.sounds["thinking_2"].level_db), (-20.0, -22.0))
@@ -324,7 +328,8 @@ class NotHeardAsSpeech(unittest.TestCase):
 
     def test_the_start_check(self):
         tops = WS.load(check=True)
-        self.assertEqual(set(tops), {"hearing", "tool", "tool_end", "thinking", "thinking_1", "thinking_2"})
+        self.assertEqual(set(tops), {"hearing", "tool", "tool_end", "thinking", "thinking_1", "thinking_2",
+                                     "sent", "finished", "needs_you", "held", "error"})
         self.assertTrue(all(t < 0.5 for t in tops.values()), tops)
 
 
