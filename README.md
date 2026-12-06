@@ -6,7 +6,7 @@
 **Call your coding agents.** One voice, on your phone or in a browser, that knows and drives every Claude Code, Codex,
 OpenCode and Antigravity session on your machine, with speech handled entirely on your own CPU.
 
-<p align="center"><img src="docs/assets/demo.gif" alt="A call: the line starts, reads your sessions, and tells you what they did since your last call" width="320"></p>
+<p align="center"><img src="docs/assets/demo.gif" alt="A call: the line starts, reads your sessions, and tells you what they did since your last call" width="300"></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
