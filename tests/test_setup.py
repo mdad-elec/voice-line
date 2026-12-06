@@ -76,6 +76,15 @@ class Name_and_talker(Base):
         self.assertEqual(len(self.backups()), 1)
         self.assertIn("orchestra.on", self.out.getvalue())                # (what was missing is said)
 
+    def test_a_full_run_leaves_no_decisive_setting_missing(self):
+        # (doctor warns about each one a file lacks: right after a setup it has nothing to warn about)
+        from voice_line import settings_file as F
+        self.wizard(yes=True)
+        self.assertEqual(F.missing(self.values()), [])
+        before = self.cfg.read_text()
+        self.wizard(yes=True)
+        self.assertEqual(self.cfg.read_text(), before)
+
     def test_the_talker_and_its_model(self):
         self.wizard({"provider": "claude", "model": "haiku"}, steps=["talker"])
         v = self.values()

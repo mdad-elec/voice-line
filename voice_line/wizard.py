@@ -142,6 +142,10 @@ class Wizard:
             self.say(f"\n== {s}")
             getattr(self, f"step_{s}")()
             self.save()
+        rest = F.missing(self.file.values())          # (no step asked about these: written with their defaults, so the
+        for s, k in rest:                             #  file says how the line works and doctor has nothing to add)
+            self.set(s, k, config.SECTIONS[s][k].default)
+        self.save()
         self.say("\ndone. `voice-line doctor` checks it all again at any time.")
         return 0
 
