@@ -149,12 +149,23 @@ class Models_and_reach(Base):
         self.assertIn("http://127.0.0.1:8820/?k=", self.out.getvalue())
 
     def test_the_page_key_can_live_in_the_keychain(self):
-        self.wizard({"reach": "local", "keychain": True}, steps=["reach"])
+        m = self.machine(installed={"claude": "2.1.337", "security": "1"})          # (macOS's keychain tool)
+        self.wizard({"reach": "local", "keychain": True}, machine=m, steps=["reach"])
         v = self.values()
-        self.assertTrue(v["line"]["key_command"])
+        self.assertTrue(v["line"]["key_command"].startswith("security find-generic-password"))
         key = pathlib.Path(v["line"]["key_file"]).read_text().strip()
         self.assertTrue(any(key in i for i in self.m.inputs))              # (given on stdin ...)
         self.assertFalse(any(key in " ".join(map(str, r)) for r in self.m.ran if isinstance(r, list)))   # (... never argv)
+
+
+    def test_linux_keeps_it_with_secret_tool_and_with_no_keychain_the_key_stays_in_its_file(self):
+        m = self.machine(installed={"claude": "2.1.337", "secret-tool": "1"})
+        self.wizard({"reach": "local", "keychain": True}, machine=m, steps=["reach"])
+        self.assertTrue(self.values()["line"]["key_command"].startswith("secret-tool lookup"))
+        self.cfg.unlink()
+        self.wizard({"reach": "local", "keychain": True}, steps=["reach"])
+        self.assertNotIn("key_command", self.values()["line"])
+        self.assertIn("no system keychain found", self.out.getvalue())
 
 
 class Sounds_service_selftest(Base):

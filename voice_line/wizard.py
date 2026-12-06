@@ -281,7 +281,7 @@ class Wizard:
     def _keychain(self, key):
         """The key into the system keychain, given on stdin (never on a command line). -> the command that prints it."""
         s, a = KEYCHAIN["service"], KEYCHAIN["account"]
-        if sys.platform == "darwin" or self.m.which("security"):
+        if self.m.which("security"):                # (macOS: its keychain tool; asked of the machine, so tests need no Mac)
             rc, _ = self.m.run(["security", "-i"], input=f"add-generic-password -U -s {s} -a {a} -w {key}\n", timeout=20)
             cmd = f"security find-generic-password -s {s} -a {a} -w"
         elif self.m.which("secret-tool"):
