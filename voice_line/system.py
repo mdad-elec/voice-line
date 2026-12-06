@@ -18,6 +18,9 @@ OS. `current()` picks the implementation for this machine (sys.platform); tests 
     onnx_providers              the ONNX Runtime providers the second recogniser is given (None: onnx-asr's own choice)
     processes()                 -> [(pid, command line)] of the live processes (the orchestra's writer detection)
     open_files(pid), cwd(pid)   the files a process holds open, and its folder ([] and None where they cannot be read)
+    parents()                   -> {pid: parent pid} of the live processes ({} where they cannot be read)
+    listening_ports(pid)        -> the TCP ports process pid listens on, on loopback or all addresses ([] where it cannot be
+                                   told: then nothing is reached through them)
     service                     how the two processes run as a service: the kind, where its files go, where their logs go
                                    (service.py writes them: voice-line install-service)
 
@@ -158,6 +161,51 @@ class Linux(_Posix):
         except OSError:
             return None
 
+    def parents(self):
+        out = {}
+        try:
+            names = os.listdir(self.proc)
+        except OSError:
+            return out
+        for d in names:
+            if d.isdigit():
+                try:
+                    raw = (self.proc / d / "stat").read_text()
+                    out[int(d)] = int(raw[raw.rfind(")") + 2:].split()[1])
+                except (OSError, ValueError, IndexError):
+                    continue
+        return out
+
+    def listening_ports(self, pid):
+        inodes = {t[8:-1] for t in self.open_files(pid) if t.startswith("socket:[")}
+        ports = set()
+        for table in ("tcp", "tcp6"):
+            try:
+                rows = (self.proc / "net" / table).read_text().splitlines()[1:]
+            except OSError:
+                continue
+            for row in rows:
+                f = row.split()
+                if len(f) < 10 or f[3] != "0A" or f[9] not in inodes:      # (0A: LISTEN)
+                    continue
+                addr, _, port = f[1].partition(":")
+                if addr in _LOOPBACK_HEX:
+                    ports.add(int(port, 16))
+        return sorted(ports)
+
+
+_LOOPBACK_HEX = {"0100007F", "00000000", "00000000000000000000000001000000", "00000000000000000000000000000000"}
+
+
+def _lsof_ports(out):
+    """lsof -F n lines of listening sockets ("n127.0.0.1:4096", "n*:4096", "n[::1]:4096") -> loopback/any ports."""
+    ports = set()
+    for name in _lsof_names(out):
+        host, _, port = name.rpartition(":")
+        if port.isdigit() and host in ("127.0.0.1", "*", "[::1]", "localhost", "[::]", "0.0.0.0"):
+            ports.add(int(port))
+    return sorted(ports)
+
 
 def _die_with_parent():
     import ctypes
@@ -224,6 +272,17 @@ class MacOS(_Posix):
     def cwd(self, pid):
         names = _lsof_names(self.run(["lsof", "-a", "-n", "-P", "-w", "-d", "cwd", "-p", str(pid), "-Fn"]))
         return names[0] if names else None
+
+    def parents(self):
+        out = {}
+        for ln in self.run(["ps", "-axo", "pid=,ppid="]).splitlines():
+            f = ln.split()
+            if len(f) == 2 and f[0].isdigit() and f[1].isdigit():
+                out[int(f[0])] = int(f[1])
+        return out
+
+    def listening_ports(self, pid):
+        return _lsof_ports(self.run(["lsof", "-a", "-n", "-P", "-w", "-p", str(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"]))
 
 
 CREATE_NEW_PROCESS_GROUP = 0x00000200
@@ -342,6 +401,29 @@ class Windows:
     def cwd(self, pid):
         return None
 
+    def parents(self):
+        out = {}
+        text = self.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                         "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)\" }"], 20)
+        for ln in text.splitlines():
+            a, _, b = ln.strip().partition("\t")
+            if a.isdigit() and b.isdigit():
+                out[int(a)] = int(b)
+        return out
+
+    def listening_ports(self, pid):
+        if not isinstance(pid, int):
+            return []
+        text = self.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                         f"Get-NetTCPConnection -State Listen -OwningProcess {pid} -ErrorAction SilentlyContinue | "
+                         "ForEach-Object { \"$($_.LocalAddress)`t$($_.LocalPort)\" }"], 20)
+        ports = set()
+        for ln in text.splitlines():
+            addr, _, port = ln.strip().partition("\t")
+            if port.isdigit() and addr in ("127.0.0.1", "::1", "0.0.0.0", "::"):
+                ports.add(int(port))
+        return sorted(ports)
+
 
 class Unknown(_Posix):
     """A system nobody has run the line on: POSIX is assumed, and the door's process check finds nothing (never a false
@@ -365,6 +447,12 @@ class Unknown(_Posix):
 
     def cwd(self, pid):
         return None
+
+    def parents(self):
+        return {}
+
+    def listening_ports(self, pid):
+        return []
 
 
 def current(system=None):

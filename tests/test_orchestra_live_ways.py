@@ -23,6 +23,34 @@ from voice_line.orchestra import stores as S  # noqa: E402
 SID = "ses_fakeopencodesession01"
 
 
+class StandIn:
+    """The platform layer as the orchestra sees it (system.py), for one stand-in TUI: its listening port, no children."""
+
+    def __init__(self, pid, port):
+        self.pid, self.port = pid, port
+
+    def parents(self):
+        return {}
+
+    def listening_ports(self, pid):
+        return [self.port] if pid == self.pid else []
+
+    def processes(self):
+        return [(self.pid, f"opencode -s {SID}")]
+
+
+def on(platform):
+    """Use a stand-in platform in ocserver for a with-block."""
+    class _Ctx:
+        def __enter__(self):
+            self.old = ocserver._plat
+            ocserver._plat = lambda: platform
+
+        def __exit__(self, *a):
+            ocserver._plat = self.old
+    return _Ctx()
+
+
 def start_server(d, locked=False):
     log = pathlib.Path(d) / "oc.log"
     p = subprocess.Popen([sys.executable, str(HERE / "fake_ocserver.py"), str(log), SID]
@@ -36,8 +64,10 @@ class TheServer(unittest.TestCase):
     def test_its_port_is_found_from_the_process_and_it_takes_a_prompt(self):
         with tempfile.TemporaryDirectory() as d:
             p, port, log = start_server(d)
+            ctx = on(StandIn(p.pid, port))
+            ctx.__enter__()
             try:
-                self.assertIn(port, ocserver.ports(p.pid))
+                self.assertEqual(ocserver.ports(p.pid), [port])
                 srv = ocserver.find(p.pid, SID)
                 self.assertIsNotNone(srv)
                 self.assertIsNone(ocserver.find(p.pid, "ses_not_there"))
@@ -48,6 +78,7 @@ class TheServer(unittest.TestCase):
                                            "body": {"parts": [{"type": "text", "text": "run the tests"}]}})
                 self.assertEqual(rows[1]["path"], f"/session/{SID}/abort")
             finally:
+                ctx.__exit__()
                 p.kill()
                 p.wait()
 
@@ -55,7 +86,21 @@ class TheServer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p, port, log = start_server(d, locked=True)
             try:
-                self.assertIsNone(ocserver.find(p.pid, SID))
+                with on(StandIn(p.pid, port)):
+                    self.assertIsNone(ocserver.find(p.pid, SID))
+            finally:
+                p.kill()
+                p.wait()
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "the real platform layer, on Linux")
+class TheServerOnThisLinux(unittest.TestCase):
+    def test_the_real_platform_finds_its_port(self):
+        with tempfile.TemporaryDirectory() as d:
+            p, port, log = start_server(d)
+            try:
+                self.assertIn(port, ocserver.ports(p.pid))
+                self.assertIsNotNone(ocserver.find(p.pid, SID))
             finally:
                 p.kill()
                 p.wait()
@@ -93,6 +138,7 @@ class OpenCodeTerminal(Base):
         p, port, log = start_server(self.dir)
         self.oc_rows[:] = [{"id": SID, "title": "Port the plan", "updated": time.time() * 1000, "directory": str(self.dir)}]
         o = self.make()
+        o.oc_find = lambda pid, sid: ocserver.Server(port) if ocserver.Server(port).holds(sid) else None
         try:
             ans = o.call("send_message", {"session": f"opencode:{SID}", "text": "now add the tests"})
             self.assertIn("through its OpenCode server", ans)
