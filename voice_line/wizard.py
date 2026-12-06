@@ -52,7 +52,12 @@ SMALL_RAM = 8 * 1024 ** 3          # under this, the line hears with one recogni
 SOUND_STATES = {"hearing": ("hearing_sound", "file", "your words have ended and are being read"),
                 "tool": ("tool_sound", "file", "a tool call starts"),
                 "tool_end": ("tool_sound", "end_file", "long tool calls have all finished"),
-                "thinking": ("thinking_sound", "file", "the work goes on with no tool call running")}
+                "thinking": ("thinking_sound", "file", "the work goes on with no tool call running"),
+                "sent": ("event_sound", "sent", "a message of mine went into a session"),
+                "finished": ("event_sound", "finished", "a session finished its turn"),
+                "needs_you": ("event_sound", "needs_you", "a message has not gone in and waits for you"),
+                "held": ("event_sound", "held", "a session holds a message for approval"),
+                "error": ("event_sound", "error", "something did not go through")}
 HEALTH_S = 60.0                    # the line loads its models in 7 to 13 s; it is given this long to answer
 KEYCHAIN = {"service": "voice-line", "account": "page-key"}
 
@@ -343,15 +348,28 @@ class Wizard:
         self.say(qr.terminal(url))
 
     def step_sounds(self):
-        packaged = sorted(p.stem for p in (pathlib.Path(__file__).parent / "sounds").glob("*.ogg"))
-        options = [f"builtin:{n}" for n in packaged] + [""]
-        if self.a.yes("preview", "Hear each sound first?", False, outside=True):
-            for n in packaged:
-                self.say(f"  playing {n}")
-                self.m.play(pathlib.Path(__file__).parent / "sounds" / f"{n}.ogg")
+        from . import sound_sets as SS
+        from . import sounds_cmd
+        for n, about in SS.ABOUT.items():
+            self.say(f"  {n}: {about}")
+        name = self.a.choose("sound_set", "The sound set", list(SS.SETS), self.file.get("sounds", "set", SS.DEFAULT))
+        self.set("sounds", "set", name)
+        if self.a.yes("preview", "Hear the set's sounds first?", False, outside=True):
+            self.save()
+            sounds_cmd.preview(self.cfg(), name, None, self.m, out=self.say, sleep=self.sleep)
+        # a state is set by hand only when it differs from the set's sound (so a later change of set still reaches it)
+        options = [f"builtin:{n}" for n in SS.every()] + ["", "set"]
         for state, (section, key, when) in SOUND_STATES.items():
-            cur = self.file.get(section, key, config.SECTIONS[section][key].default)
-            v = self.a.choose(f"sound.{state}", f"The sound when {when} (empty: none)", options, cur)
+            ours = config.BUILTIN + SS.name(name, state)
+            cur = self.file.get(section, key, "set") if self.file.has(section, key) else "set"
+            v = self.a.choose(f"sound.{state}", f"The sound when {when} (set: the set's, {ours}; empty: none)",
+                              options, cur)
+            if v == "set" or (v == ours and not self.file.has(section, key)):
+                continue
+            if section == "event_sound" and v == "":
+                states = [x for x in self.file.get("event_sound", "states", list(SS.EVENTS)) if x != state]
+                self.set("event_sound", "states", states)
+                continue
             self.set(section, key, v)
 
     def step_service(self):
