@@ -43,18 +43,29 @@ mode). See [Platforms](#platforms).
 **1. Install**
 
 ```sh
-git clone https://github.com/mdad-elec/voice-line && cd voice-line
-pipx install . --pip-args="--extra-index-url https://download.pytorch.org/whl/cpu"   # macOS: pipx install .
+curl -fsSL https://raw.githubusercontent.com/mdad-elec/voice-line/main/install.sh | sh
 ```
 
-The extra index gives PyTorch's small CPU build. A virtual environment works too
-(`python3 -m venv .venv && .venv/bin/pip install .`), and so does `uv tool install .` (it takes PyTorch's default build,
-which is larger on Linux).
+That installs the `voice-line` command (with [uv](https://docs.astral.sh/uv/), or pipx when uv is missing) and starts
+`voice-line setup`. **Run the same line again to update**: it installs the latest `main` and restarts the line's services
+if they run; your configuration stays as it is. `VOICE_LINE_REF=v0.2.0` picks a branch, tag or commit,
+`VOICE_LINE_SETUP=no` skips the wizard. It reads the repository over HTTPS, or over SSH with your key when HTTPS is
+refused. While the repository is private, fetch the script itself with your GitHub sign-in:
+
+```sh
+gh api repos/mdad-elec/voice-line/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+```
+
+From a checkout instead: `pipx install .` (on Linux add
+`--pip-args="--extra-index-url https://download.pytorch.org/whl/cpu"` for PyTorch's small CPU build), `uv tool install .`,
+or a virtual environment (`python3 -m venv .venv && .venv/bin/pip install .`).
 
 **2. Configure**
 
+The installer starts the wizard; run it again at any time:
+
 ```sh
-voice-line setup            # asks step by step; safe to run again
+voice-line setup            # asks step by step; Enter takes the default; safe to run again
 voice-line doctor           # checks it all, says what to do
 ```
 
@@ -63,6 +74,19 @@ talker and its model, downloads the speech models for your machine's memory, mak
 and a QR code for your phone (Tailscale, the LAN or your own relay), picks the sounds, installs the service and runs a
 self-test against a throwaway session. It changes nothing outside its configuration file without a yes. `--answers FILE`
 or `--yes` runs it without questions. See [docs/setup.md](docs/setup.md).
+
+<details open>
+<summary>What the wizard looks like</summary>
+
+<img alt="voice-line setup: your name, the coding CLIs found and how each takes a message, the talker's CLI and model, and the speech models" src="docs/assets/setup-start.svg" width="800">
+
+<img alt="voice-line setup: how a phone reaches the line, the tailscale serve commands, the address and its QR code" src="docs/assets/setup-reach.svg" width="800">
+
+<img alt="voice-line setup: the sound set, the service files written and how to start them, the self-test" src="docs/assets/setup-finish.svg" width="800">
+
+The screens are drawn from a real run on a stand-in machine (`docs/assets/make_wizard_screens.py`); the address and key
+are made up.
+</details>
 
 Or by hand:
 

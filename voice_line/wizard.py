@@ -83,9 +83,10 @@ class Answers:
         v = self._get(key, question, default)
         return str(v).strip() if v is not None else ""
 
-    def choose(self, key, question, options, default):
+    def choose(self, key, question, options, default, hint=None):
+        """hint: shown in place of the options when they are too many to list in the question."""
         while True:
-            v = str(self._get(key, f"{question} ({'/'.join(options)})", default)).strip()
+            v = str(self._get(key, f"{question} ({hint or '/'.join(options)})", default)).strip()
             if v in options or not self.interactive:
                 return v if v in options else default
             self.out(f"  one of: {', '.join(options)}")
@@ -357,13 +358,19 @@ class Wizard:
         if self.a.yes("preview", "Hear the set's sounds first?", False, outside=True):
             self.save()
             sounds_cmd.preview(self.cfg(), name, None, self.m, out=self.say, sleep=self.sleep)
-        # a state is set by hand only when it differs from the set's sound (so a later change of set still reaches it)
+        # A sound per state is asked only on a yes (or when the answers name one): the set covers every state, so most
+        # people pick a set and are done. A state is set by hand only when it differs from the set's sound (so a later
+        # change of set still reaches it).
+        by_hand = any(self.file.has(section, key) for section, key, _ in SOUND_STATES.values())
+        named = any(str(k).startswith("sound.") for k in self.a.answers)
+        if not named and not self.a.yes("sound_states", "Pick a different sound for single states?", by_hand):
+            return
         options = [f"builtin:{n}" for n in SS.every()] + ["", "set"]
+        hint = "set, empty for none, or a builtin:<name> from `voice-line sounds`"
         for state, (section, key, when) in SOUND_STATES.items():
             ours = config.BUILTIN + SS.name(name, state)
             cur = self.file.get(section, key, "set") if self.file.has(section, key) else "set"
-            v = self.a.choose(f"sound.{state}", f"The sound when {when} (set: the set's, {ours}; empty: none)",
-                              options, cur)
+            v = self.a.choose(f"sound.{state}", f"The sound when {when} (the set's: {ours})", options, cur, hint=hint)
             if v == "set" or (v == ours and not self.file.has(section, key)):
                 continue
             if section == "event_sound" and v == "":

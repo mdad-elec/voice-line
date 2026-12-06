@@ -5,6 +5,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- One-line install and update: `curl -fsSL https://raw.githubusercontent.com/mdad-elec/voice-line/main/install.sh | sh`
+  installs the command with uv (or pipx) and starts `voice-line setup`; run again, it updates to the latest `main` and
+  restarts the line's services when they run this install (services running another copy are named and left alone).
+  macOS and Linux; HTTPS, else SSH for a private repository. The README shows the wizard's screens, drawn by
+  `docs/assets/make_wizard_screens.py` from a real run on a stand-in machine.
+- `voice-line setup`: the sounds step asks for a sound per state only on a yes (`sound_states`), and no longer lists all
+  35 packaged sounds in each question.
 - Sound sets: `sounds.set` picks `retro` (the default: the original six sounds and five new ones), `minimal` (pure sine
   tones) or `warm` (soft mallet tones) for every state. A state's own setting still wins. All are synthesised by
   `tools/sounds/make_state_sounds.py`, Apache-2.0 like the code, and each is checked against the voice detector.
