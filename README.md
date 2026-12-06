@@ -6,6 +6,8 @@
 **Call your coding agents.** One voice, on your phone or in a browser, that knows and drives every Claude Code, Codex,
 OpenCode and Antigravity session on your machine, with speech handled entirely on your own CPU.
 
+<p align="center"><img src="docs/assets/demo.gif" alt="A call: the line starts, reads your sessions, and tells you what they did since your last call" width="320"></p>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
   <img alt="A phone or browser calls voice-line over WebRTC. voice-line hears and speaks on the machine and passes text to the talker, which drives your CLI sessions." src="docs/assets/architecture.svg" width="800">
