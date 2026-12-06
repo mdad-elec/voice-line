@@ -114,7 +114,8 @@ most of the CPU. Do not run them while a real call is open on the same machine.
 - Lines up to 120 characters, four-space indents (`.editorconfig` has the rest).
 - Comments and docstrings state the rule the code keeps, in plain words.
 - Continuous integration runs the hermetic suite on Linux and macOS for every pull request
-  (`.github/workflows/tests.yml`); it must pass on both. `ffmpeg` on `PATH` is needed for the state-sound tests.
+  (`.github/workflows/tests.yml`); it must pass on both. `ffmpeg` on `PATH` is only needed to run the sound generator
+  (`tools/sounds/make_state_sounds.py`).
 
 ## Commits
 

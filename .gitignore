@@ -38,6 +38,8 @@ evidence/
 *.webm
 *.pcm
 *.npy
+# ... except the state sounds packaged with the line (docs/sounds.md): the one place a sound file is tracked
+!/voice_line/sounds/*.ogg
 
 # Models and fetched assets
 models/
