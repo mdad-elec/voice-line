@@ -5,6 +5,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- The talker (orchestra mode) hands long work to the session it belongs to, or starts one, instead of digging through
+  transcripts and files itself on the call; when it is not obvious which session should take it, it asks the caller.
 - One-line install and update: `curl -fsSL https://raw.githubusercontent.com/mdad-elec/voice-line/main/install.sh | sh`
   installs the command with uv (or pipx) and starts `voice-line setup`; run again, it updates to the latest `main` and
   restarts the line's services when they run this install (services running another copy are named and left alone).
