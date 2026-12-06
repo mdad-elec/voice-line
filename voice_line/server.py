@@ -24,6 +24,7 @@ from . import handoff as handoffs  # noqa: E402
 from . import system  # noqa: E402
 from . import key  # noqa: E402
 from . import line as runtime  # noqa: E402
+from . import caller  # noqa: E402
 from . import page_state  # noqa: E402
 from . import pick  # noqa: E402
 from . import working_sound  # noqa: E402
@@ -232,7 +233,7 @@ class Server:
                 on_tool=lambda name, inp: self.line.add_tool(name, inp))
         elif provider == "codex":
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
-            text = (prompt.read_text() if prompt.exists() else "") + codex.CODEX_NOTE
+            text = caller.with_name((prompt.read_text() if prompt.exists() else "") + codex.CODEX_NOTE, CFG.line.caller_name)
             parent, cwd = sid_now, CFG.session.working_dir or None
 
             def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag):
@@ -245,7 +246,8 @@ class Server:
             # session; the talker's flag posts a content-free marker through the door
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
             talker = claude.TalkerConfig(
-                command=lambda call: claude.fork_command(self.session_id, model, prompt_file=prompt if prompt.exists() else None),
+                command=lambda call: claude.fork_command(self.session_id, model, prompt_file=prompt if prompt.exists() else None,
+                                                         caller_name=CFG.line.caller_name),
                 calls_dir=STATE / "calls", wake=lambda: self.loop.call_soon_threadsafe(self.line.pump))
         self.handoff_session, handoff = self.make_handoff(stand_in, provider, sid_now)
         self.line = runtime.Line(runtime.Transcript(STATE / "thread.jsonl"), self.door, records.Follower(self.door.record, facts_fn), log=log,
@@ -698,5 +700,7 @@ async def main():
         print(e.code, file=sys.stderr, flush=True)
         raise SystemExit(EX_CONFIG) from None
     log(f"voice line pid {os.getpid()} on loopback:{PORT}; state {STATE}; talker {CFG.session.provider}")
+    if getattr(CFG, "lacking", None):
+        log(f"not in the configuration file (defaults used): {', '.join(CFG.lacking)}; `voice-line doctor --fix` adds them")
     await uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="warning", ws_max_size=8 * 1024 * 1024)).serve()
 

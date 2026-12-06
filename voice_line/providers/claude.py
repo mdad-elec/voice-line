@@ -18,6 +18,7 @@ import subprocess
 import threading
 import time
 
+from .. import caller
 from .. import system
 
 from .. import config
@@ -94,7 +95,7 @@ class Speech:
             self._say(rest)
 
 
-def fork_command(session, model, prompt_file=None, tools=READ_TOOLS, at=None):
+def fork_command(session, model, prompt_file=None, tools=READ_TOOLS, at=None, caller_name=""):
     """The measured command line (2026-11-28, voice-fork-talker-design §6): the read tools and no MCP server at all."""
     mcp = {"mcpServers": {}}
     cmd = [system.HERE.which("claude"), "-p", "--resume", session, "--fork-session", "--model", model,
@@ -106,7 +107,8 @@ def fork_command(session, model, prompt_file=None, tools=READ_TOOLS, at=None):
     if prompt_file:
         # (2026-11-30, measured on 2.1.326: with the default snapshot "on", a resumed fork sends the PARENT's recorded system
         # prompt and this appended text never reaches the model; "off" renders the prompt, this text included, every request)
-        cmd += ["--system-prompt-snapshot", "off", "--append-system-prompt", pathlib.Path(prompt_file).read_text()]
+        cmd += ["--system-prompt-snapshot", "off", "--append-system-prompt",
+                caller.with_name(pathlib.Path(prompt_file).read_text(), caller_name)]
     return cmd
 
 

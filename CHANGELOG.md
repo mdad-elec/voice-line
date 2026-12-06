@@ -5,6 +5,19 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- `voice-line setup`: the line set up step by step, interactive or from an answers file (`--answers`, `--yes`), and safe
+  to run again (an existing file is backed up once before the first change). Your name for the talker, the coding CLIs and
+  how each takes a message, the talker and its model, the speech models for this machine's memory, how a phone reaches the
+  line (Tailscale, LAN, relay) with the page key (optionally in the system keychain) and a QR code, the sounds, the service
+  with a health check, and a self-test against a throwaway Claude Code session. Nothing outside the configuration file is
+  changed or run without a yes. Claude Code's `crossSessionInbound` setting is explained and merged into its settings only
+  on an explicit yes, after a backup. `docs/setup.md`.
+- `voice-line doctor`: one line per check (configuration, orchestra mode, the session and whether it is stale, held
+  messages, CLIs, services, models, page key) with what to do; `--fix` adds the settings an older file lacks.
+- `line.caller_name`: how the talker addresses you. It is kept in your configuration only and goes into the talker's
+  instructions in orchestra and single-session mode. Empty (the default), the talker says "the caller" as before.
+- A configuration file that lacks a setting deciding how the line works (`orchestra.on`, `session.provider`, `copy.model`,
+  `line.caller_name`, `handoff.attest`) is still loaded with its default, and `check-config` and the line's log name it.
 - Claude Code inbox: the line's messages carry Claude Code's own attestation of a permission mode (its
   `<cross-session-message from-mode="…">` envelope, the class of the session's last recorded mode), so a session that
   bypasses permission prompts takes them instead of holding them for approval. When a session holds one anyway, the line

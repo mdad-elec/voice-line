@@ -60,6 +60,8 @@ SCHEMA = [
         "path": S("/voice/", "urlpath", "", "The line also answers under this path, and the call page opened from the "
                   "WebRTC leg reaches the line here. Your HTTPS front end forwards it to the line."),
         "label": S("Voice line W", "str", "", "The product label at the top of the call page."),
+        "caller_name": S("", "str", "", "Your name as the talker should address you on a call (`voice-line setup` asks "
+                         "for it). Empty: the talker says \"the caller\" and uses no name."),
         "title": S("", "str", "", "Shown at the top of the call page, beside the label, when the working session has no "
                    "name of its own. Empty: the CLI's name (Claude Code, Codex)."),
         "no_audio": S(False, "bool", "", "Protocol only: no speech model is loaded, so the line can neither hear nor "
@@ -336,6 +338,17 @@ SCHEMA = [
 del S
 SECTIONS = {name: keys for name, _, keys in SCHEMA}
 
+# Settings whose default decides how the line works: a file without them is told so when it is loaded (a line started on new
+# code with an old file once ran with orchestra mode silently off). settings_file.py adds them (setup, doctor --fix).
+DECISIVE = [("session", "provider"), ("copy", "model"), ("orchestra", "on"), ("line", "caller_name"),
+            ("handoff", "attest")]
+
+
+def lacking(values):
+    """-> ["section.key"]: the DECISIVE settings a file's values do not hold."""
+    return [f"{s}.{k}" for s, k in DECISIVE if k not in ((values or {}).get(s) or {})]
+
+
 class ConfigError(Exception):
     """A configuration that cannot be used: one message naming the file, section and key."""
 
@@ -482,7 +495,7 @@ def build(values=None, *, env=None, source=None):
                     continue
             sec[key] = _typed(at, setting, value, b)
         out[section] = types.SimpleNamespace(**sec)
-    return Config(**out, source=str(source) if source else None, deprecated=notes)
+    return Config(**out, source=str(source) if source else None, deprecated=notes, lacking=[])
 
 
 def user_file():
@@ -516,7 +529,9 @@ def read(path=None, env=None):
             raise ConfigError(f"cannot read the configuration file {f}: {e.strerror}") from None
         except tomllib.TOMLDecodeError as e:
             raise ConfigError(f"{f}: not valid TOML: {e}") from None
-    return build(values, env=env, source=f)
+    cfg = build(values, env=env, source=f)
+    cfg.lacking = lacking(values) if f is not None else []
+    return cfg
 
 
 _CURRENT = {"config": None}

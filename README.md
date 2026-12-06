@@ -54,6 +54,19 @@ which is larger on Linux).
 **2. Configure**
 
 ```sh
+voice-line setup            # asks step by step; safe to run again
+voice-line doctor           # checks it all, says what to do
+```
+
+`voice-line setup` asks your name (so the talker can address you), finds the coding CLIs and attaches them, picks the
+talker and its model, downloads the speech models for your machine's memory, makes the page key and prints the address
+and a QR code for your phone (Tailscale, the LAN or your own relay), picks the sounds, installs the service and runs a
+self-test against a throwaway session. It changes nothing outside its configuration file without a yes. `--answers FILE`
+or `--yes` runs it without questions. See [docs/setup.md](docs/setup.md).
+
+Or by hand:
+
+```sh
 voice-line fetch-models     # shows each model's licence, asks, downloads (about 1 GB)
 voice-line init-config      # writes ~/.config/voice-line/voice-line.toml, every setting annotated
 voice-line make-key         # the page key, in ~/.config/voice-line/key

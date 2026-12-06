@@ -7,6 +7,7 @@ import pathlib
 import sys
 import time
 
+from .. import caller
 from .. import door as doors
 from . import bridge as B
 from . import digest as DG
@@ -56,11 +57,12 @@ class NoDoor:
         return None
 
 
-def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000):
+def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, caller_name=""):
     """The talker's instructions, how the CLIs and tools work, the index (the last refresh; never built on the call path
     unless none was built yet), and the digests of the sessions active since `since` (the previous call's end)."""
     prompt = pathlib.Path(prompt_file) if prompt_file else PROMPT
-    parts = [prompt.read_text(), G.guide(orch.adapters), "## The sessions now\n" + orch.index_text()]
+    parts = [caller.with_name(prompt.read_text(), caller_name), G.guide(orch.adapters),
+             "## The sessions now\n" + orch.index_text()]
     if digester is not None and since is not None:
         if digester.warmed is not None:
             digester.refresh()          # (incremental: only what was appended since the last background look)
@@ -128,7 +130,7 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     def text(call):
         t0 = time.monotonic()
         since = max(last_call_end(calls, call, hours * 3600), orch.clock() - hours * 3600)
-        t = seed(orch, prompt_file, since, digester, cfg.orchestra.digest_tokens)
+        t = seed(orch, prompt_file, since, digester, cfg.orchestra.digest_tokens, caller_name=cfg.line.caller_name)
         log(f"orchestra seed: {ix.tokens(t)} tokens, built in {time.monotonic() - t0:.2f} s")
         return t
     if provider == "codex":
