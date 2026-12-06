@@ -5,6 +5,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Claude Code inbox: the line's messages carry Claude Code's own attestation of a permission mode (its
+  `<cross-session-message from-mode="…">` envelope, the class of the session's last recorded mode), so a session that
+  bypasses permission prompts takes them instead of holding them for approval. When a session holds one anyway, the line
+  reads the session's own held notice and the talker is told "<session> is holding my message for approval in its
+  terminal", through the hand-off and in orchestra mode alike; never silence. `handoff.attest` turns the attestation off.
+  The mechanism and its measurements: `docs/cli-commands.md`.
+- `session.pick`: the working session can be found instead of named (the latest session in a folder whose record holds a
+  given text), when the line starts and again at every call's start, so a wrapper that restarts its session under a new
+  id no longer leaves the line on a stale `session.id`. A fixed `session.id` still overrides it. `docs/handoff.md`.
 - Orchestra: the talker's messages go into a session at once, never held by the line and never answered with "busy".
   `send_message` takes `when = queue` (the default: the CLI's own queue) or `steer` (the CLI's own way to cut in:
   Claude Code's `priority: "now"`, OpenCode's abort, an interrupt and resume only where a CLI has no steer); `now` and

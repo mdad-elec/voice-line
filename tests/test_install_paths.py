@@ -59,6 +59,10 @@ class Install_paths(unittest.TestCase):
         cfg = config.build({"session": {"provider": "claude"}, "copy": {"model": "m"}}, env={})
         self.assertIn("session.id", cli.check(cfg))
 
+    def test_session_pick_stands_for_a_fixed_session_id(self):
+        cfg = config.build({"session": {"provider": "claude", "pick": "latest"}, "copy": {"model": "m"}}, env={})
+        self.assertIsNone(cli.check(cfg))
+
 
 if __name__ == "__main__":
     unittest.main()

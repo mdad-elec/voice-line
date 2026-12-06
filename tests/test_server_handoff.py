@@ -52,6 +52,13 @@ class Server_handoff(unittest.TestCase):
         self.assertEqual(h.drivers["headless"].session, SID)
         self.assertTrue(srv.line.handoff_markers)
 
+    def test_the_attestation_follows_its_setting(self):
+        srv, _ = self.server()
+        self.assertTrue(srv.door.attest)
+        srv, (_, h) = self.server(handoff={"attest": False})
+        self.assertFalse(srv.door.attest)
+        self.assertFalse(h.door.attest)
+
     def test_the_command_driver_with_its_watch(self):
         _, (_, h) = self.server(handoff={"driver": "command", "command": "wake-my-gateway --session main", "watch_s": 30.0})
         self.assertEqual((h.chosen(), h.watch_s), ("command", 30.0))
@@ -83,6 +90,100 @@ class Server_handoff(unittest.TestCase):
                                lambda self, text, priority=None: (False, f"inbox of {self.session_id} {priority}")):
             self.assertEqual(server.Server.orchestra_post(srv, "other", "hi"), (False, "inbox of other None"))
             self.assertEqual(server.Server.orchestra_post(srv, "other", "hi", "now"), (False, "inbox of other now"))
+
+
+class Session_pick(unittest.TestCase):
+    """session.pick: the working session found when the line starts and again at each call's start (voice_line/pick.py)."""
+    A = "00000000-0000-4000-8000-00000000000a"
+    B = "00000000-0000-4000-8000-00000000000b"
+
+    def setUp(self):
+        self.home = pathlib.Path(tempfile.mkdtemp(prefix="lhome"))
+        self.folder = "/srv/gw/workspace"
+        self.n = 0
+
+    def record(self, sid):
+        import os
+        from voice_line import pick
+        d = self.home / ".claude/projects" / pick.folder_slug(self.folder)
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"{sid}.jsonl"
+        f.write_text('{"type": "user", "cwd": "%s"}\n' % self.folder)
+        self.n += 1
+        os.utime(f, (1_000_000 + self.n * 10, 1_000_000 + self.n * 10))
+
+    def values(self, **handoff):
+        return {"session": {"provider": "claude", "id": "", "pick": "latest", "pick_folder": self.folder},
+                "copy": {"model": "a-model"}, "line": {"no_audio": True}, "handoff": handoff}
+
+    def patched(self, values, orchestra=False):
+        from voice_line import pick
+        cfg = config.build(values, env={})
+        d = tempfile.mkdtemp(prefix="lsrv")
+        return [mock.patch.object(server, "CFG", cfg), mock.patch.object(server, "STATE", pathlib.Path(d) / "state"),
+                mock.patch.object(server, "SESSION", ""), mock.patch.object(server, "NO_AUDIO", True),
+                mock.patch.object(server, "ORCHESTRA", orchestra), mock.patch.object(server, "log", lambda *a: None),
+                mock.patch.object(pick, "HOME", self.home)]
+
+    def test_the_line_starts_on_the_session_found_and_follows_a_new_one_at_the_next_call(self):
+        self.record(self.A)
+        ps = self.patched(self.values())
+        for p in ps:
+            p.start()
+        try:
+            srv = server.Server()
+            self.assertEqual((srv.session_id, srv.door.session_id, srv.handoff_session), (self.A, self.A, self.A))
+            self.assertFalse(srv.refresh_session())                 # (nothing new: nothing changes)
+            self.record(self.B)                                     # (the wrapper restarted its session)
+            self.assertTrue(srv.refresh_session())
+            self.assertEqual((srv.session_id, srv.door.session_id, srv.handoff_session), (self.B, self.B, self.B))
+            self.assertIs(srv.line.door, srv.door)
+            self.assertEqual(srv.line.handoff.drivers["headless"].session, self.B)
+        finally:
+            for p in ps:
+                p.stop()
+
+    def test_orchestra_mode_hands_off_to_the_session_found(self):
+        self.record(self.A)
+        ps = self.patched(self.values(driver="command", command="send-it"), orchestra=True)
+        for p in ps:
+            p.start()
+        try:
+            srv = types.SimpleNamespace(door=None)
+            sid, h = server.Server.make_handoff(srv, "", "claude")
+            self.assertEqual((sid, h.chosen()), (self.A, "command"))
+            self.assertEqual(h.drivers["command"].session, self.A)
+        finally:
+            for p in ps:
+                p.stop()
+
+    def test_a_fixed_id_is_never_looked_up_again(self):
+        self.record(self.A)
+        values = self.values()
+        values["session"]["id"] = SID
+        ps = self.patched(values)
+        for p in ps:
+            p.start()
+        try:
+            srv = server.Server()
+            self.record(self.B)
+            self.assertFalse(srv.refresh_session())
+            self.assertEqual(srv.session_id, SID)
+        finally:
+            for p in ps:
+                p.stop()
+
+    def test_nothing_found_refuses_the_start_with_what_was_looked_for(self):
+        ps = self.patched(self.values())
+        for p in ps:
+            p.start()
+        try:
+            with self.assertRaises(SystemExit) as e:
+                server.Server()
+            self.assertIn("session.pick found no Claude Code session", str(e.exception.code))
+        finally:
+            for p in ps:
+                p.stop()
 
 
 class Orchestra_on_windows(unittest.TestCase):

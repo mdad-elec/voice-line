@@ -37,8 +37,20 @@
 # Which CLI the working session runs in: claude (Claude Code) or codex (Codex CLI). Required. Variable:
 # VOICE_LINE_SESSION_PROVIDER.
 provider = ""
-# The working session's id. Required. Variable: VOICE_LINE_SESSION_ID.
+# The working session's id: a fixed id. Required unless session.pick finds it (when both are set, this fixed id is
+# used). Variable: VOICE_LINE_SESSION_ID.
 id = ""
+# Claude Code: find the working session instead of naming it, when session.id is empty. latest: the session whose
+# record was written to last, among those in session.pick_folder that hold session.pick_contains. Looked up when the
+# line starts and again at the start of every call, so a program that starts a new session under a new id (a gateway
+# restarting its own) is followed. Variable: VOICE_LINE_SESSION_PICK.
+#pick = ""
+# session.pick: the folder the session works in (its cwd). Empty: any folder. Variable:
+# VOICE_LINE_SESSION_PICK_FOLDER.
+#pick_folder = ""
+# session.pick: a text the session's record holds near its start (its first 512 KB), such as a marker its wrapper puts
+# in the session's first prompt. Empty: any record. Variable: VOICE_LINE_SESSION_PICK_CONTAINS.
+#pick_contains = ""
 # Codex only: the folder the copy runs in (the working session's folder). Empty: the line's own working folder.
 # Variable: VOICE_LINE_SESSION_WORKING_DIR.
 #working_dir = ""
@@ -116,6 +128,11 @@ model = ""
 # A hand-off with no turn started on it within this long, or whose turn had a tool call refused, is told in the call
 # as not gone through (0: no watch). Unit: s. Variable: VOICE_LINE_HANDOFF_WATCH_S.
 #watch_s = 0.0
+# Claude Code's inbox: the line's messages carry Claude Code's own attestation of a permission mode, the class of the
+# session's last recorded mode, so a session that bypasses permission prompts takes them instead of holding them for
+# approval in its terminal (docs/cli-commands.md). false: sent as they are; such a session holds them, and the line
+# tells the caller so. Variable: VOICE_LINE_HANDOFF_ATTEST.
+#attest = true
 # Headless: a session another process holds gets the hand-off through that process (Claude Code: its inbox) at once;
 # only when that process takes nothing from outside does the hand-off wait this long for it to let go (two writers
 # would split its record). Unit: s. Variable: VOICE_LINE_HANDOFF_HOLD_S.

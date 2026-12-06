@@ -106,7 +106,8 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     from ..providers import claude
     orch = O.Orchestrator(pathlib.Path(state) / "orchestra", clis=tuple(cfg.orchestra.clis), on_update=on_update,
                           on_busy=wake, read_turns=cfg.orchestra.read_turns, index_tokens=cfg.orchestra.index_tokens,
-                          recent_days=cfg.orchestra.recent_days, quiet_s=cfg.copy.silent_turn_s, inbox_post=inbox_post)
+                          recent_days=cfg.orchestra.recent_days, quiet_s=cfg.copy.silent_turn_s, inbox_post=inbox_post,
+                          attest=cfg.handoff.attest)
     sock = pathlib.Path(state) / "orchestra" / "tools.sock"
     br = B.Bridge(orch, sock).start()
     orch.start_refresh()

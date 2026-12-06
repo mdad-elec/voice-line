@@ -77,11 +77,81 @@ closes stdin only after 2 s with nothing new).
 An interactive session registers itself (`~/.claude/sessions/<pid>.json`, its `messagingSocketPath`); `door.py` writes a
 user message line to that socket. Measured on 2.1.337 with a throwaway interactive session: a message posted with
 `priority: "now"` while it streamed a long answer cut the answer mid-sentence, and the session answered the new message at
-once. The session shows it framed as "Another Claude session sent a message". A session running with permission prompts
-bypassed **holds** such a message for approval ("Held peer message … the sender did not attest its permission mode")
-unless its `crossSessionInbound` setting is `accept`. A slash command posted this way arrives as a message, not typed
-input, so the line types commands into the terminal (tmux) instead and does not send them through the inbox (not tested
-further).
+once. The session shows it framed as "Another Claude session sent a message". A slash command posted this way arrives as
+a message, not typed input, so the line types commands into the terminal (tmux) instead and does not send them through
+the inbox (not tested further).
+
+### Held messages and the sender's permission mode
+
+A session that runs with permission prompts bypassed **holds** a message from another process for its user's approval in
+its terminal, unless the sender attests a matching permission mode. What the line does about it (`door.py`, `handoff.py`,
+`orchestrator.py`): it attests the way Claude Code itself does, and when a session holds a message anyway, the talker is
+told so as a fact ("… is holding my message for approval in its terminal"), so the caller hears it.
+
+**How Claude Code identifies a sender and its mode (2.1.337).** Read from the installed binary
+(`strings "$(readlink -f "$(which claude)")"`), then measured on a throwaway interactive session (empty temporary folder,
+cheapest model, `--dangerously-skip-permissions`):
+
+- The inbox socket takes JSON lines: an optional `{"type":"auth","token":…}` line, then `{"type":"user","message":
+  {"role":"user","content":…}}` with optional `priority`, `from`, `msg_id`. Auth is not required by default (the line has
+  never sent one; the `.key` file beside a registry file holds that token and the line still never opens it).
+- **Who sent it:** the receiving session reads the connecting process id from the kernel (`SO_PEERCRED` /
+  `LOCAL_PEERPID`, shown as "[verified pid …]"); a `from` address (`uds:<socket path>`) and a display name are claims the
+  sender makes. With no `from`, the notice says "from an unidentified session".
+- **Its permission mode:** the inbox handler parses Claude Code's own envelope out of the message content,
+  `<cross-session-message from="…" from-session="…" hop-chain="…" from-name="…" from-mode="bypass|prompting"
+  from-plugin="…">\n<body>\n</cross-session-message>` (every attribute optional, in that order), rebuilds the envelope
+  from what it parsed and keeps the attestation only when the rebuild equals the text exactly. Its own sessions add
+  `from-mode` to every message they send (behind a feature gate, `tengu_harbor_kite_mode_emit`, on by default).
+- **The policy** (function names are the bundle's own minified ones): the session's class is `bypass` for
+  `bypassPermissions` (and for `plan` entered from bypass), else `prompting`. With `crossSessionInbound` unset: an
+  attested class equal to the session's own is delivered; a different one is held (`mode-mismatch`); no attestation is
+  held only by a bypass session (`no-mode-asserted`). `crossSessionInbound` = `accept` | `hold` | `refuse` in a user,
+  repository or managed settings file overrides it (a repository or managed `hold` cannot be loosened by the user's own
+  `accept`). The causes in the binary: `explicit-setting, managed-setting, repo-setting, invalid-setting, bypass-default,
+  mode-unknown, mode-mismatch, no-mode-asserted`.
+- **The held notice:** the session writes a row to its own record, `{"type":"system","subtype":"informational",
+  "level":"warning","content":"Held peer message — from <address>[ (peer claims name: …)]; preview: «<start of the
+  body>» — not delivered to Claude (<n> held). <reason>"}`, and asks its user in the terminal (Deny / Deliver / always
+  deliver). An approved message then arrives as usual.
+
+Measured on 2.1.337 (one throwaway session, its mode switched with Shift+Tab between sends):
+
+| The session's mode | What was sent | What happened |
+|---|---|---|
+| bypassPermissions | the bare text (what the door sent before) | held: "The sender did not attest its permission mode and this session bypasses prompts." |
+| bypassPermissions | the envelope with `from-name="voice line" from-mode="bypass"` | delivered at once, shown as "Message from @voice-line"; the record's peer row carries `origin.fromMode: "bypass"` |
+| bypassPermissions | the envelope with `from-mode="prompting"` | held: "The sending session's permission mode class doesn't match this session's." |
+| acceptEdits | the bare text | delivered |
+| acceptEdits | the envelope with `from-mode="bypass"` | held (mode mismatch) |
+| auto | the bare text | delivered (auto mode is the prompting class) |
+| bypassPermissions | the envelope, `priority: "now"`, while a `sleep 25` tool ran | taken in the moment the tool returned, as without the envelope |
+
+**What the line does.** `door.ClaudeCodeDoor.post` reads the session's last recorded `permissionMode` (a
+`permission-mode` row or a user row's own field, from the end of its record) and sends the text in the envelope with
+that mode's class and `from-name="voice line"`. `plan` (its class depends on how it was entered), an unknown mode, no
+record, or a text the envelope could not carry intact (one holding `<` or a lookalike, which Claude Code would escape so
+the rebuild no longer matches) go as they are, as before. `handoff.attest = false` turns the attestation off.
+
+So the attestation is a claim, as every sender's is: the line asserts the class of the session it is writing to. That is
+the parity rule Claude Code applies between its own sessions; the line is the user's own voice into their own session,
+and the setting exists for anyone who wants their bypass sessions to ask first.
+
+**Limits.** Claude Code writes a mode change to the record only with its next rows, so a mode switched in the terminal
+since the session's last turn is not seen: the class sent can be stale, and the message is then held. A
+`crossSessionInbound = "hold"` setting holds it whatever is attested. Either way the door then reads the session's held
+notice for what it sent (`door.held`, matched by the preview to the text, for 5 minutes after the send), and:
+
+- through the hand-off (`handoff.py`, any driver that went through the door): an event `held` with the session's name
+  and its own reason; the line tells the talker "what I passed on to my work at the computer has not gone in: <session>
+  is holding my message for approval in its terminal; its own words: «…». Nothing of it is done until someone approves
+  it there." An approval later is told as taken in after all.
+- in orchestra mode, a message to any other Claude Code session through its inbox: the orchestrator reads that session's
+  record for a while after the send and gives the talker the same fact as an update.
+
+If attestation stopped working (a future version that ignores the envelope from a process with no socket of its own), the
+fallback is the session's own setting, `"crossSessionInbound": "accept"` in `~/.claude/settings.json`, which only its
+user should choose to set.
 
 ## Codex (`codex@4a7cc49`)
 
@@ -161,7 +231,7 @@ Nothing is held by the line except where the table says "the next turn".
 | a Codex turn the line runs | `codex queue` (if it refuses: the next turn) | interrupt, then resume with it |
 | an OpenCode turn the line runs | its server's prompt if found, else the next turn | abort + prompt if found, else interrupt and resume |
 | an Antigravity turn the line runs | the next turn | interrupt, then resume with it |
-| Claude Code open elsewhere | typed (tmux), else its inbox | its inbox with `priority: "now"`, else typed |
+| Claude Code open elsewhere | typed (tmux), else its inbox (attested, see above) | its inbox with `priority: "now"`, else typed |
 | Codex open elsewhere | `codex queue`, else typed | typed (Enter steers in its TUI), else `codex queue` |
 | OpenCode open elsewhere | its server, else typed | abort + prompt through its server, else typed |
 | Antigravity open elsewhere | typed | typed |

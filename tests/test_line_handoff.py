@@ -171,5 +171,29 @@ class Orchestra(Base):
         self.assertEqual(target.posted(), ["stop the build"])
 
 
+class HeldDoor(l_door.FileDoor):
+    """A session that bypasses prompts and holds what the line sends for its user's approval: nothing is read."""
+
+    def post(self, text, priority=None):
+        self.holding = getattr(self, "holding", []) + [(text, "The sender did not attest its permission mode.")]
+        return True, ""
+
+    def held(self):
+        out, self.holding = getattr(self, "holding", []), []
+        return out
+
+
+class Held_by_the_session(Base):
+    def test_a_held_hand_off_is_told_to_the_talker_as_a_fact_never_silence(self):
+        door = HeldDoor(self.d / "door")
+        h = H.Handoffs({"inbox": H.InboxDriver(door)}, mode="inbox", door=door)
+        ln, m = self.line(door, h)
+        self.start(ln, m)
+        self.flag(ln, m)
+        self.assertTrue(wait(lambda: (self.look(ln), any("holding my message for approval in its terminal" in t
+                                                          for k, t in self.sent if k == "update"))[1]), self.sent)
+        self.assertIn("hand-off: held:", self.record())
+
+
 if __name__ == "__main__":
     unittest.main()

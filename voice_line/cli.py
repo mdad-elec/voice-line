@@ -54,7 +54,7 @@ def check(cfg):
         return None
     if cfg.session.provider not in PROVIDERS or not cfg.copy.model.strip():
         return NO_TALKER
-    if not cfg.session.id.strip() and not cfg.orchestra.on:     # (orchestra mode runs every session: none is named)
+    if not cfg.session.id.strip() and not cfg.session.pick and not cfg.orchestra.on:   # (orchestra: none is named)
         return NO_SESSION.format(cli="Codex" if cfg.session.provider == "codex" else "Claude Code")
     return None
 
@@ -69,7 +69,7 @@ def init_config(path=None, force=False):
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)     # (it may come to hold secret commands)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(config.example())
-    print(f"wrote {target}: fill in session.provider and copy.model (and session.id, or set orchestra.on = true)")
+    print(f"wrote {target}: fill in session.provider and copy.model (and session.id or session.pick, or set orchestra.on = true)")
     return 0
 
 

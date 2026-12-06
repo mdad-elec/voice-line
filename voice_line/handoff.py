@@ -46,6 +46,7 @@ from . import system
 
 DRIVERS = ("auto", "inbox", "headless", "command")
 REFUSE_WINDOW_S = 900.0     # a refused tool this long after the start, with no turn end seen, still counts against it
+HELD_KEEP = 64              # the last hand-offs remembered for the session's held notices (door.ClaudeCodeDoor.held)
 DONE_GRACE_S = 5.0          # after the CLI says its turn is done, the record (read behind it) may still show a refusal
 SESSION_VARIABLE = "HANDOFF_SESSION_ID"     # (the command driver's child: the session id)
 _FORBIDDEN = ("--fork-session", "--continue", "-c", "--session-id", "--resume", "-r", "--resume-session-at")
@@ -365,6 +366,7 @@ class Handoffs:
         self.has_record = has_record or (lambda: door is not None and door.record() is not None)
         self.log = log or (lambda *a: None)
         self.open, self.seq = {}, 0
+        self.sent = []                  # [(hid, text, driver)]: lately sent, for the session's held notices (door.held)
         self._lock = threading.RLock()  # (orchestra mode: the talker's tool calls send from the bridge's thread)
         self.inbox_when_live = inbox_when_live  # (False for Codex: its door is there when the thread is saved, not live)
 
@@ -406,6 +408,7 @@ class Handoffs:
         ok, why = d.submit(hid, text, priority) if priority else d.submit(hid, text)
         if not ok:
             return False, why, hid
+        self.sent = self.sent[-(HELD_KEEP - 1):] + [(hid, text, d.name)]
         now = self.clock()
         watch = self.watch_s > 0
         if d.name == "inbox" and not watch:
@@ -421,9 +424,40 @@ class Handoffs:
 
     def _start(self, hid, out, now):
         h = self.open[hid]
-        if h["state"] in ("queued", "sent", "timed_out"):
-            out.append(self._ev("started", hid) if h["state"] != "timed_out" else self._ev("late", hid, "a turn started on it after all"))
+        if h["state"] in ("queued", "sent", "timed_out", "held"):
+            out.append(self._ev("started", hid) if h["state"] in ("queued", "sent") else
+                       self._ev("late", hid, "it was approved in the session's terminal and a turn started on it"
+                                if h["state"] == "held" else "a turn started on it after all"))
             h["state"], h["started_at"], h["refuse_until"] = "started", now, now + REFUSE_WINDOW_S
+
+    def _held(self, out):
+        """The session holds a message the line sent for its user's approval (Claude Code's "Held peer message": the
+        session bypasses permission prompts and the message's attestation was missing or did not match): told at once,
+        with the session's name and its own reason, so the caller hears it; never a silence or a timeout."""
+        held = getattr(self.door, "held", None)
+        if held is None:
+            return
+        try:
+            notices = held()
+        except Exception as x:  # noqa: BLE001        (a record that cannot be read never breaks the watch)
+            self.log(f"hand-off: held notices unreadable: {type(x).__name__}")
+            return
+        if not notices:
+            return
+        try:
+            name = self.door.session_name() if hasattr(self.door, "session_name") else None
+        except Exception:  # noqa: BLE001
+            name = None
+        label = f"the session «{name}»" if name and not name.startswith("the ") else (name or "the working session")
+        for text, cause in notices:
+            hit = next(((hid, drv) for hid, t, drv in reversed(self.sent) if t == text), None)
+            if hit is None:
+                continue
+            hid, drv = hit
+            if hid in self.open:
+                self.open[hid]["state"] = "held"
+            why = f"{label} is holding my message for approval in its terminal" + (f"; its own words: «{cause}»" if cause else "")
+            out.append(Event("held", hid, why, drv))
 
     def poll(self, facts=()):
         with self._lock:
@@ -431,6 +465,7 @@ class Handoffs:
 
     def _poll(self, facts):
         now, out = self.clock(), []
+        self._held(out)
         for d in self.drivers.values():
             for e in d.events():
                 h = self.open.get(e.hid)
@@ -458,7 +493,7 @@ class Handoffs:
             kind = f[0]
             if kind in ("read", "prompt", "typed"):
                 for hid, h in self.open.items():
-                    if h["state"] in ("queued", "sent", "timed_out") and h["text"] in str(f[1]):
+                    if h["state"] in ("queued", "sent", "timed_out", "held") and h["text"] in str(f[1]):
                         self._start(hid, out, now)
             elif kind in ("said", "step"):
                 for hid, h in self.open.items():

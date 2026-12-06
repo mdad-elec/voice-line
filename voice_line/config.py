@@ -69,7 +69,15 @@ SCHEMA = [
     ("session", "The working session: the coding-agent session the line copies on each call", {
         "provider": S("", "claude|codex", "", "Which CLI the working session runs in: claude (Claude Code) or codex "
                       "(Codex CLI). Required.", required=True),
-        "id": S("", "str", "", "The working session's id. Required.", True, True),
+        "id": S("", "str", "", "The working session's id: a fixed id. Required unless session.pick finds it (when both are "
+                "set, this fixed id is used).", True, True),
+        "pick": S("", "|latest", "", "Claude Code: find the working session instead of naming it, when session.id is "
+                  "empty. latest: the session whose record was written to last, among those in session.pick_folder that "
+                  "hold session.pick_contains. Looked up when the line starts and again at the start of every call, so a "
+                  "program that starts a new session under a new id (a gateway restarting its own) is followed."),
+        "pick_folder": S("", "path", "", "session.pick: the folder the session works in (its cwd). Empty: any folder."),
+        "pick_contains": S("", "str", "", "session.pick: a text the session's record holds near its start (its first "
+                           "512 KB), such as a marker its wrapper puts in the session's first prompt. Empty: any record."),
         "working_dir": S("", "path", "", "Codex only: the folder the copy runs in (the working session's folder). "
                          "Empty: the line's own working folder."),
         "poll_s": S(0.2, "float", "s", "How often the working session's presence and record are read."),
@@ -124,6 +132,10 @@ SCHEMA = [
                   "would resume another session or a copy are refused."),
         "watch_s": S(0.0, "float", "s", "A hand-off with no turn started on it within this long, or whose turn had a tool call "
                      "refused, is told in the call as not gone through (0: no watch)."),
+        "attest": S(True, "bool", "", "Claude Code's inbox: the line's messages carry Claude Code's own attestation of a "
+                    "permission mode, the class of the session's last recorded mode, so a session that bypasses permission "
+                    "prompts takes them instead of holding them for approval in its terminal (docs/cli-commands.md). "
+                    "false: sent as they are; such a session holds them, and the line tells the caller so."),
         "hold_s": S(600.0, "float", "s", "Headless: a session another process holds gets the hand-off through that process "
                     "(Claude Code: its inbox) at once; only when that process takes nothing from outside does the hand-off "
                     "wait this long for it to let go (two writers would split its record)."),

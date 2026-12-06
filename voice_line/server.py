@@ -25,6 +25,7 @@ from . import system  # noqa: E402
 from . import key  # noqa: E402
 from . import line as runtime  # noqa: E402
 from . import page_state  # noqa: E402
+from . import pick  # noqa: E402
 from . import working_sound  # noqa: E402
 from .cue import RTC_CUE_OUT as rtc_cue_out  # noqa: E402
 from . import record as records  # noqa: E402
@@ -161,8 +162,8 @@ PROVIDERS = ("claude", "codex")
 EX_CONFIG = config.EX_CONFIG        # the exit status of a start refused for a missing setting (the unit does not restart on it)
 NO_TALKER = ("The line cannot start without its talker: set session.provider (claude or codex) and copy.model (the model "
              "the copy of the working session answers the caller on). See voice-line.example.toml.")
-NO_SESSION = ("The line cannot start without its working session: set session.id (the id of the {cli} working session). "
-              "See voice-line.example.toml.")
+NO_SESSION = ("The line cannot start without its working session: set session.id (the id of the {cli} working session), "
+              "or session.pick to find it. See voice-line.example.toml.")
 
 
 class Refused(SystemExit):
@@ -193,6 +194,13 @@ class Server:
             raise Refused(str(e)) from None
         STATE.mkdir(parents=True, exist_ok=True)
         os.chmod(STATE, 0o700)
+        self.stand_in, self.provider = stand_in, provider
+        self.session_id, why = (SESSION, "") if SESSION.strip() else pick.resolve(CFG.session)
+        if why and CFG.session.pick:
+            log(f"session.pick: {why}")
+        elif CFG.session.pick and not SESSION.strip():
+            log(f"session.pick: the working session is {self.session_id}")
+        sid_now = self.session_id
         facts_fn = None
         self.orch = self.bridge = None
         if ORCHESTRA and not stand_in:  # (no working session: the talker runs the sessions itself)
@@ -203,15 +211,16 @@ class Server:
             self.door = orchestra.NoDoor()
         elif CFG.session.provider.strip() == "codex":    # (the door into a Codex CLI working session)
             from .providers import codex
-            if not SESSION.strip():
+            if not sid_now.strip():
                 raise Refused(NO_SESSION.format(cli="Codex"))
-            self.door, facts_fn = codex.CodexDoor(SESSION), codex.facts
+            self.door, facts_fn = codex.CodexDoor(sid_now), codex.facts
         elif CFG.test.door_dir:        # (tests only: a folder; posts go to a session-shaped file, no session)
             self.door = doors.FileDoor(CFG.test.door_dir)
-        elif not SESSION.strip():
-            raise Refused(NO_SESSION.format(cli="Claude Code"))
+        elif not sid_now.strip():
+            raise Refused(f"{why}. " + NO_SESSION.format(cli="Claude Code") if why and CFG.session.pick else
+                          NO_SESSION.format(cli="Claude Code"))
         else:
-            self.door = doors.ClaudeCodeDoor(SESSION)
+            self.door = doors.ClaudeCodeDoor(sid_now, attest=CFG.handoff.attest)
         if stand_in:
             talker = claude.TalkerConfig(command=lambda call: shlex.split(stand_in), calls_dir=STATE / "calls",
                                            wake=lambda: self.loop.call_soon_threadsafe(self.line.pump))
@@ -224,7 +233,7 @@ class Server:
         elif provider == "codex":
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
             text = (prompt.read_text() if prompt.exists() else "") + codex.CODEX_NOTE
-            parent, cwd = SESSION, CFG.session.working_dir or None
+            parent, cwd = sid_now, CFG.session.working_dir or None
 
             def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag):
                 return codex.CodexForkTalker(parent, model, text, on_sentence, on_end, log=lg, on_tool=on_tool,
@@ -236,9 +245,9 @@ class Server:
             # session; the talker's flag posts a content-free marker through the door
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
             talker = claude.TalkerConfig(
-                command=lambda call: claude.fork_command(SESSION, model, prompt_file=prompt if prompt.exists() else None),
+                command=lambda call: claude.fork_command(self.session_id, model, prompt_file=prompt if prompt.exists() else None),
                 calls_dir=STATE / "calls", wake=lambda: self.loop.call_soon_threadsafe(self.line.pump))
-        self.handoff_session, handoff = self.make_handoff(stand_in, provider)
+        self.handoff_session, handoff = self.make_handoff(stand_in, provider, sid_now)
         self.line = runtime.Line(runtime.Transcript(STATE / "thread.jsonl"), self.door, records.Follower(self.door.record, facts_fn), log=log,
                                 talker=talker, handoff=handoff, handoff_markers=not (ORCHESTRA and not stand_in))
         self.line.on_view = self.changed
@@ -249,11 +258,11 @@ class Server:
         self.readiness_sent, self.ready_call, self.tools_sent = None, None, 0
         self.sound_on, self.sound = False, None
 
-    def make_handoff(self, stand_in, provider):
+    def make_handoff(self, stand_in, provider, sid=None):
         """-> (the session the hand-off carries to, handoff.Handoffs or None: the door itself). docs/handoff.md. With the
         test door: the door itself unless a driver is named. In orchestra mode: only for session.id, when it is set (the
         talker's messages to that session while it is open in a terminal); never the line's own markers."""
-        sid = CFG.session.id.strip()
+        sid = (pick.resolve(CFG.session)[0] if sid is None else sid).strip()
         if CFG.test.door_dir and not CFG.handoff.driver:
             return None, None
         orch = ORCHESTRA and not stand_in
@@ -264,7 +273,7 @@ class Server:
                 from .providers import codex
                 door = codex.CodexDoor(sid)
             else:
-                door = doors.ClaudeCodeDoor(sid)
+                door = doors.ClaudeCodeDoor(sid, attest=CFG.handoff.attest)
         else:
             door = self.door
         try:
@@ -281,7 +290,32 @@ class Server:
         steers: docs/cli-commands.md)."""
         if sid == self.handoff_session and self.handoff_session:
             return self.line.send_to_session(text, priority)
-        return doors.ClaudeCodeDoor(sid).post(text, priority)
+        orch = getattr(self, "orch", None)
+        door = orch.inbox_door(sid) if orch is not None else doors.ClaudeCodeDoor(sid, attest=CFG.handoff.attest)
+        return door.post(text, priority)
+
+    def refresh_session(self):
+        """At the start of a call: session.pick looked up again (pick.py). A program that wraps the session may have started
+        a new one under a new id since the line started; the line follows it: its door, the record it follows, the copy
+        it forks and the hand-off (in orchestra mode, the hand-off only). A fixed session.id is never looked up again.
+        -> True when the session changed."""
+        if SESSION.strip() or not CFG.session.pick or CFG.test.door_dir:
+            return False
+        sid, why = pick.resolve(CFG.session)
+        if not sid:
+            log(f"session.pick: {why}; the line keeps {self.session_id}")
+            return False
+        if sid == self.session_id:
+            return False
+        log(f"session.pick: the working session is now {sid} (it was {self.session_id})")
+        self.session_id = sid
+        door = follower = None
+        if not (ORCHESTRA and not self.stand_in) and self.provider == "claude":
+            self.door = door = doors.ClaudeCodeDoor(sid, attest=CFG.handoff.attest)
+            follower = records.Follower(door.record)
+        self.handoff_session, handoff = self.make_handoff(self.stand_in, self.provider, sid)
+        self.line.retarget(door, follower, handoff)
+        return True
 
     def wake(self):
         """(any thread) Something arrived for the line: it pumps on its loop (before the loop runs: nothing to do)."""
@@ -421,6 +455,10 @@ class Server:
         plan = working_sound.plan()
         self.sound = working_sound.Conductor.of(plan, plan.lengths()) if plan.sounds else None
         log(f"call {call} started: {json.dumps(info)[:300]}")
+        try:
+            self.refresh_session()
+        except Exception as e:  # noqa: BLE001      (a lookup that fails never stops the call: the line keeps its session)
+            log(f"session.pick: {type(e).__name__}: {e}")
         self.line.feed(C.CallStart(call), media_pending=info.get("media") == "pending")
         asyncio.ensure_future(self.post_title())        # (beside the call's start, never in its way)
         return call
