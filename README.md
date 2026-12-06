@@ -132,7 +132,7 @@ units; the ones you are likely to touch:
 | `orchestra.clis` | which CLIs the talker sees (default: all four) |
 | `orchestra.digest_hours` | how far back the pick-up digest reaches (default 24 h) |
 | `speech.voice` | the Pocket TTS voice (default `alba`; check its licence in [THIRD_PARTY.md](THIRD_PARTY.md)) |
-| `tool_sound`, `thinking_sound`, `hearing_sound` | short state sounds while it works, from your own files |
+| `tool_sound`, `thinking_sound`, `hearing_sound` | the short state sounds while it works: six packaged ones by default, or your own files ([docs/sounds.md](docs/sounds.md)) |
 | `rtc.mode`, `rtc.turn_urls` | real calls over the network, and your own TURN server |
 
 An unknown key or a wrong type stops the start with one message naming it (exit 78).

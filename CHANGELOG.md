@@ -5,6 +5,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Default state sounds: six sounds made for the line (synthesised from scratch, Apache-2.0 like the code) are packaged and
+  used when no sound file is set, so the line has its sounds out of the box. The hearing sound is now on by default; the
+  tool sound ends with a chirp after calls that ran 4 s or more; the thinking sound repeats every 5 s and changes at 8 s and
+  20 s; the levels are -17 dBFS (hearing, tool) and -20 dBFS (the rest). A sound file you set still replaces them, and
+  `builtin:<name>` names a packaged one. Sound files are now read with PyAV, so no ffmpeg program is needed to start the
+  line. `tools/sounds/make_state_sounds.py` regenerates them; `docs/sounds.md` describes them.
 - Windows 11 verified: install, models and a call through the WebRTC leg (`deploy/windows/README.md`). The start
   script reports a stopped process's exit code.
 - Continuous integration on Linux and macOS for every pull request; the full suite passes on macOS.

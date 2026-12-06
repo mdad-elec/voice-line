@@ -68,8 +68,9 @@ Issues = "https://github.com/mdad-elec/voice-line/issues"
 Changelog = "https://github.com/mdad-elec/voice-line/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-# the hermetic tests need no extra; pytest is only for tools/mutate.py
-test = ["pytest>=8"]
+# the hermetic tests need no extra (the one that checks the packaged sounds against their generator skips without scipy);
+# pytest is only for tools/mutate.py
+test = ["pytest>=8", "scipy>=1.11"]
 # the page check drives Chromium through Node's playwright-core (installed with npm, see CONTRIBUTING.md); nothing in Python
 # the Whisper engine (hearing.engine = "whisper"): off by default, not needed for the line
 whisper = ["faster-whisper>=1.2.1,<2"]
@@ -84,4 +85,4 @@ packages = ["voice_line", "voice_line.providers", "voice_line.orchestra"]
 version = {attr = "voice_line.__version__"}
 
 [tool.setuptools.package-data]
-voice_line = ["web/*.html", "web/*.js", "prompts/*.md"]
+voice_line = ["web/*.html", "web/*.js", "prompts/*.md", "sounds/*.ogg"]

@@ -3,7 +3,7 @@ Design rule: silence when nothing is happening; the sounds as behaviour, one per
 a long think, and one sound per tool call.
 
 Three states, each with its own sounds:
-  hearing   ([hearing_sound], off by default) the caller's voice has ended and the caller's words are being read: one short sound, once
+  hearing   ([hearing_sound]) the caller's voice has ended and the caller's words are being read: one short sound, once
             per turn of the caller's;
   tool      ([tool_sound]) one sound for each tool call the working session starts (it does not repeat while the call
             runs); optionally one more (`end_file`) when the tool calls have all finished after running a while;
@@ -11,10 +11,12 @@ Three states, each with its own sounds:
             every `every_s`; over a long piece of work it changes (`steps`: from `after_s` after the work began, a
             further sound).
 
-Each sound has its file (decoded once at start by ffmpeg on this machine to mono 48 kHz, else the generated default: a
-soft tick of noise between 3 and 7 kHz, no pitch, no tone), its pitch (`pitch_semitones`: played slower or faster, as a
-tape is, so a lower pitch is also longer and slower) and its peak level (`level_db`). A file that is missing or cannot be
-decoded stops the start (exit 78) with one message naming it, as any bad setting does; so does a sound the line's own
+Each sound has its file (decoded once at start on this machine to mono 48 kHz, by the ffmpeg decoders inside PyAV, so no
+ffmpeg program is needed; empty: the generated tick, a soft tick of noise between 3 and 7 kHz, no pitch, no tone), its
+pitch (`pitch_semitones`: played slower or faster, as a tape is, so a lower pitch is also longer and slower) and its peak
+level (`level_db`). The defaults are the six sounds packaged with the line (voice_line/sounds/, named `builtin:<name>` in
+settings; docs/sounds.md); a file of the user's replaces one. A file that is missing or cannot be decoded stops the start
+(exit 78) with one message naming it, as any bad setting does; so does a sound the line's own
 voice detector would take for speech at its level: every sound is checked.
 
 When (`Conductor`, pure, one per call; the line decides, the WebRTC leg or the page only plays and stops):
@@ -44,7 +46,7 @@ from __future__ import annotations
 
 import dataclasses
 import pathlib
-import subprocess
+import re
 from functools import lru_cache
 
 import numpy as np
@@ -95,7 +97,27 @@ class Plan:
         return {n: length_s(n) for n in self.sounds}
 
 
+SOUNDS = config.PACKAGE / "sounds"      # the sounds packaged with the line: <name>.ogg, named by their state
+
+
+def packaged(name, key="tool_sound.file"):
+    """-> the path of a packaged sound (`builtin:<name>` in a setting is `name` here). Raises SoundError on an unknown
+    name."""
+    path = SOUNDS / f"{name}.ogg"
+    if not re.fullmatch(r"[a-z0-9-]+", name) or not path.is_file():
+        have = ", ".join(sorted(p.stem for p in SOUNDS.glob("*.ogg")))
+        raise SoundError(f"{key}: no packaged sound named {name!r} (there are: {have})")
+    return path
+
+
+def resolve(value, key):
+    """A file setting -> a path: `builtin:<name>` is the packaged sound, anything else is the user's file as it is."""
+    return str(packaged(value[len(config.BUILTIN):], key)) if value.startswith(config.BUILTIN) else value
+
+
 def _step_path(value, cfg):
+    if value.startswith(config.BUILTIN):
+        return value
     p = pathlib.Path(value).expanduser()
     if not p.is_absolute():
         p = (pathlib.Path(cfg.source).resolve().parent if cfg.source else pathlib.Path.cwd()) / p
@@ -107,17 +129,20 @@ def plan_of(cfg):
     h, t, k = cfg.hearing_sound, cfg.tool_sound, cfg.thinking_sound
     sounds = {}
     if h.on:
-        sounds["hearing"] = Sound("hearing", "hearing_sound", h.file, h.pitch_semitones, h.level_db)
+        sounds["hearing"] = Sound("hearing", "hearing_sound", resolve(h.file, "hearing_sound.file"), h.pitch_semitones,
+                                  h.level_db)
     if t.on:
-        sounds["tool"] = Sound("tool", "tool_sound", t.file, t.pitch_semitones, t.level_db)
+        sounds["tool"] = Sound("tool", "tool_sound", resolve(t.file, "tool_sound.file"), t.pitch_semitones,
+                               t.level_db)
         if t.end_file:
-            sounds["tool_end"] = Sound("tool_end", "tool_sound", t.end_file, 0.0, t.end_level_db, "tool_sound.end_file",
-                                       "tool_sound.end_level_db")
+            sounds["tool_end"] = Sound("tool_end", "tool_sound", resolve(t.end_file, "tool_sound.end_file"), 0.0,
+                                       t.end_level_db, "tool_sound.end_file", "tool_sound.end_level_db")
     if t.max_queued < 0:
         raise SoundError(f"tool_sound.max_queued: expected 0 or more, got {t.max_queued}")
     steps = []
     if k.on:
-        sounds["thinking"] = Sound("thinking", "thinking_sound", k.file, k.pitch_semitones, k.level_db)
+        sounds["thinking"] = Sound("thinking", "thinking_sound", resolve(k.file, "thinking_sound.file"), k.pitch_semitones,
+                                 k.level_db)
         steps.append((0.0, "thinking"))
         if len(k.steps) > MAX_STEPS:
             raise SoundError(f"thinking_sound.steps: at most {MAX_STEPS} steps, got {len(k.steps)}")
@@ -140,7 +165,8 @@ def plan_of(cfg):
                     raise SoundError(f"{key}: {n} must be a number, got {v!r}")
                 num[n] = float(v)
             name = f"thinking_{i}"
-            sounds[name] = Sound(name, key, _step_path(f, cfg), num["pitch_semitones"], num["level_db"])
+            sounds[name] = Sound(name, key, resolve(_step_path(f, cfg), f"{key}.file"), num["pitch_semitones"],
+                                 num["level_db"])
             steps.append((float(after), name))
     return Plan(sounds, tuple(steps), k.every_s, t.max_queued, t.end_after_s)
 
@@ -186,25 +212,35 @@ def pitched(x, semitones):
 
 
 def decode(path, rate=RATE, key="tool_sound.file"):
-    """A sound file -> float32 mono at `rate`, by ffmpeg on this machine. Raises SoundError with a plain reason."""
+    """A sound file -> float32 mono at `rate`, by PyAV (ffmpeg's decoders, bundled) on this machine. Raises SoundError with
+    a plain reason."""
+    import av
     p = pathlib.Path(path)
     if not p.is_file():
         raise SoundError(f"{key}: no such file: {p}")
+    parts, total = [], 0
     try:
-        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(p), "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
-                           capture_output=True, timeout=30)
-    except FileNotFoundError:
-        raise SoundError(f"{key}: ffmpeg is needed to read it and is not installed") from None
-    except subprocess.TimeoutExpired:
-        raise SoundError(f"{key}: reading {p} took longer than 30 s") from None
-    x = np.frombuffer(r.stdout, dtype="<f4")
-    if r.returncode != 0 or len(x) < rate // 100:
+        with av.open(str(p)) as container:
+            if not container.streams.audio:
+                raise ValueError("no audio stream")
+            resampler = av.AudioResampler(format="flt", layout="mono", rate=rate)
+            for frame in container.decode(container.streams.audio[0]):
+                for out in resampler.resample(frame):
+                    parts.append(out.to_ndarray().reshape(-1))
+                    total += len(parts[-1])
+                if total > rate * 30:
+                    raise SoundError(f"{key}: {p} is longer than 30 s")
+            parts += [f.to_ndarray().reshape(-1) for f in resampler.resample(None)]
+    except (av.error.FFmpegError, ValueError, OSError):
+        raise SoundError(f"{key}: {p} is not a sound ffmpeg can read") from None
+    x = np.concatenate(parts).astype(np.float32) if parts else np.zeros(0, np.float32)
+    if len(x) < rate // 100:
         raise SoundError(f"{key}: {p} is not a sound ffmpeg can read")
     if not np.any(np.abs(x) > 1e-4):
         raise SoundError(f"{key}: {p} is silent")
     if len(x) > rate * 30:
         raise SoundError(f"{key}: {p} is longer than 30 s")
-    return x.astype(np.float32)
+    return x
 
 
 def render(sound, rate=RATE):

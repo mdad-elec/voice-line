@@ -6,7 +6,6 @@ Run: python3 -m unittest tests.test_working_sound"""
 import os
 import pathlib
 import random
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -209,21 +208,26 @@ def neutral_wav(path, secs=0.3, rate=44100):
 
 class Settings(unittest.TestCase):
     def test_the_defaults(self):
+        """The defaults are the packaged sounds (tests/test_default_sounds.py has the files): all three states on."""
         p = WS.plan_of(config.build({}, env={}))
-        self.assertEqual(list(p.sounds), ["tool", "thinking"])          # (hearing is off unless asked for; no end sound)
-        self.assertEqual((p.sounds["tool"].pitch, p.sounds["thinking"].pitch), (0.0, -5.0))
-        self.assertEqual((p.sounds["tool"].file, p.sounds["thinking"].file), ("", ""))   # no file: the generated tick
-        self.assertEqual((p.think_steps, p.think_every_s, p.max_queued), (((0.0, "thinking"),), 16.0, 3))
+        self.assertEqual(list(p.sounds), ["hearing", "tool", "tool_end", "thinking", "thinking_1", "thinking_2"])
+        self.assertEqual({n: s.pitch for n, s in p.sounds.items()}, dict.fromkeys(p.sounds, 0.0))
+        self.assertEqual({n: s.level_db for n, s in p.sounds.items()},
+                         {"hearing": -17.0, "tool": -17.0, "tool_end": -20.0, "thinking": -20.0, "thinking_1": -20.0,
+                          "thinking_2": -20.0})
+        self.assertEqual(p.think_steps, ((0.0, "thinking"), (8.0, "thinking_1"), (20.0, "thinking_2")))
+        self.assertEqual((p.think_every_s, p.max_queued, p.end_after_s), (5.0, 3, 4.0))
 
     def test_the_two_sections_alone_load(self):
-        """The tool and thinking sections alone, with no state settings, load with the states' defaults."""
+        """An older configuration that sets only the tool and thinking sections still loads: its files and levels are used,
+        the states it does not mention keep their defaults."""
         with tempfile.TemporaryDirectory() as d:
             f = pathlib.Path(d) / "voice-line.toml"
             f.write_text('[tool_sound]\nfile = "a.ogg"\nlevel_db = -14.0\n\n'
                          '[thinking_sound]\nfile = "a.ogg"\npitch_semitones = 0.0\nlevel_db = -14.0\nevery_s = 16.0\n')
             p = WS.plan_of(config.read(f, env={}))
-        self.assertEqual(list(p.sounds), ["tool", "thinking"])
-        self.assertEqual(p.sounds["tool"].file, str(pathlib.Path(d).resolve() / "a.ogg"))
+        self.assertEqual(p.sounds["tool"].file, str(pathlib.Path(d).resolve() / "a.ogg"))       # (the user's file wins)
+        self.assertEqual(p.sounds["thinking"].file, str(pathlib.Path(d).resolve() / "a.ogg"))
         self.assertEqual((p.sounds["tool"].level_db, p.sounds["thinking"].pitch, p.think_every_s), (-14.0, 0.0, 16.0))
 
     def test_all_three_states_and_the_steps(self):
@@ -320,15 +324,11 @@ class NotHeardAsSpeech(unittest.TestCase):
 
     def test_the_start_check(self):
         tops = WS.load(check=True)
-        self.assertEqual(set(tops), {"tool", "thinking"})
+        self.assertEqual(set(tops), {"hearing", "tool", "tool_end", "thinking", "thinking_1", "thinking_2"})
         self.assertTrue(all(t < 0.5 for t in tops.values()), tops)
 
 
-NO_FFMPEG = "ffmpeg reads the sound files and is not installed here"
-
-
 class SoundFiles(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("ffmpeg"), NO_FFMPEG)
     def test_a_file_is_read_locally_to_mono_48k(self):
         with tempfile.TemporaryDirectory() as d:
             p = pathlib.Path(d) / "tick.wav"
@@ -337,7 +337,6 @@ class SoundFiles(unittest.TestCase):
             self.assertAlmostEqual(len(x) / 48000, 0.3, delta=0.01)
             self.assertGreater(np.abs(x).max(), 0.1)
 
-    @unittest.skipUnless(shutil.which("ffmpeg"), NO_FFMPEG)
     def test_a_missing_unreadable_or_silent_file_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             d = pathlib.Path(d)

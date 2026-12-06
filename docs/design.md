@@ -380,6 +380,8 @@ checks at every input, at every voiced window of the caller's and every poll, an
 "stop", "slot": <name>, "pid"}`. On a WebRTC call the leg plays it in frames with no voice; on a socket call the line
 sends the page each sound once (`PID0` + its index) and the page plays it into the voice's output. Neither is placed in
 the echo reference: every sound must be one the voice detector does not take for speech, checked at the line's start.
+The defaults are six packaged sounds (`voice_line/sounds/`, named `builtin:<name>` in settings; `docs/sounds.md`), the
+live mapping: hearing tick, tool blip, tool end chirp, thinking boop, and the bubble and the arpeggio as the thinking steps.
 
 **Pausing in place on the page.** On a socket call the page itself does what the leg does on `pause_voice`: the voice
 fades out in 15 ms, the chunks not yet sounded (and those still arriving) are kept, `cut_at` tells the line from when
