@@ -1,6 +1,7 @@
-"""The orchestrator's tools (orchestrator.py) over fake CLI processes and stores written here: start, send (idle, steer,
-interrupt-and-resume, queue), a session open in a terminal, stop, settings, one writer per session, the index and its
-budget, list and read. Run: python3 -m unittest discover -s tests -p 'test_orchestra_orchestrator.py'"""
+"""The orchestrator's tools (orchestrator.py) over fake CLI processes and stores written here: start, send (idle; queue and
+steer the CLI's own way: Claude Code's priority, codex queue, interrupt-and-resume where a CLI has no steer), slash commands
+(run_command), a session open in a terminal, stop, settings, one writer per session, the index and its budget, list and
+read. Run: python3 -m unittest discover -s tests -p 'test_orchestra_orchestrator.py'"""
 import json
 import os
 import pathlib
@@ -33,7 +34,7 @@ class Base(unittest.TestCase):
         self.bins = fake_bin(self.dir / "bin")
         self.log = self.dir / "cli.log"
         env_log(self.log)
-        self.updates, self.posts = [], []
+        self.updates, self.posts, self.prios = [], [], []
         self.orch = self.make()
 
     def make(self, state=None):
@@ -42,8 +43,13 @@ class Base(unittest.TestCase):
                   "agy": S.AgyStore(self.bins["agy"], lambda argv, timeout=30: "")}
         adapters = {c: C.adapter(c, self.bins[c]) for c in C.CLIS}
         return O.Orchestrator(state or self.dir / "state", stores=stores, adapters=adapters,
-                              on_update=self.updates.append, inbox_post=lambda sid, t: (self.posts.append((sid, t)) or (True, "")),
+                              on_update=self.updates.append, inbox_post=self._post,
                               typer=lambda pid: None, oc_find=lambda pid, sid: None)
+
+    def _post(self, sid, text, priority=None):
+        self.posts.append((sid, text))
+        self.prios.append(priority)
+        return True, ""
 
     def tearDown(self):
         self.orch.close()
@@ -99,54 +105,131 @@ class Tools(Base):
         self.assertEqual(argv[argv.index("-m") + 1], "gpt-small")
         self.assertIn('sandbox_mode="workspace-write"', argv)
 
-    def test_now_steers_a_running_claude_turn(self):
+    def steers(self):
+        return [(x["steer"], x["priority"]) for x in logged(self.log) if "steer" in x]
+
+    def test_queue_goes_into_a_running_claude_turn_at_its_next_step(self):
         h = self.orch.handle("claude", CID)
         self.orch.call("send_message", {"session": h, "text": "slow work"})
         self.assertTrue(wait(lambda: self.orch.busy()))
         time.sleep(0.5)
-        self.assertIn("steered", self.orch.call("send_message", {"session": h, "text": "use the other file", "when": "now"}))
+        ans = self.orch.call("send_message", {"session": h, "text": "use the other file"})
+        self.assertEqual(ans, f"sent to {h}: it takes it at its next step.")
         self.assertTrue(self.updated(rf"^{h} wrote: slow done steered: use the other file"))
         self.assertTrue(self.updated(rf"^{h} finished"))
-        self.assertEqual(self.prompts(), ["slow work"])         # (one turn: nothing was resumed again)
+        self.assertEqual(self.prompts(), ["slow work"])         # (one process: nothing was resumed)
+        self.assertEqual(self.steers(), [("use the other file", None)])     # (the CLI's own default: no priority)
 
-    def test_now_on_a_running_codex_turn_interrupts_and_resumes_with_it(self):
+    def test_steer_cuts_a_running_claude_turn_short_with_its_own_priority_now(self):
+        h = self.orch.handle("claude", CID)
+        self.orch.call("send_message", {"session": h, "text": "slow work"})
+        self.assertTrue(wait(lambda: self.orch.busy()))
+        time.sleep(0.5)
+        self.assertEqual(self.orch.call("send_message", {"session": h, "text": "stop, wrong file", "when": "steer"}),
+                         f"steered {h}: it takes it now.")
+        self.assertTrue(self.updated(rf"^{h} wrote: echo: stop, wrong file"))
+        self.assertTrue(self.updated(rf"^{h} finished"))
+        self.assertEqual(self.prompts(), ["slow work"])         # (the same process took it: no interrupt, no restart)
+        self.assertEqual(self.steers(), [("stop, wrong file", "now")])
+        self.assertFalse([x for x in logged(self.log) if "control" in x])
+
+    def test_steer_on_a_running_codex_turn_interrupts_and_resumes_with_it(self):
+        # (a `codex exec` turn takes no steer from outside: the documented fallback; "now" is the older name of steer)
         h = self.orch.handle("codex", XID)
         self.orch.call("send_message", {"session": h, "text": "slow job"})
         self.assertTrue(wait(lambda: len(self.prompts()) == 1))
-        self.assertIn("interrupted", self.orch.call("send_message", {"session": h, "text": "stop, wrong file", "when": "now"}))
+        ans = self.orch.call("send_message", {"session": h, "text": "stop, wrong file", "when": "now"})
+        self.assertIn(f"steered {h}", ans)
         self.assertTrue(self.updated(rf"^{h} stopped"))
         self.assertTrue(self.updated(rf"^{h} wrote: echo: stop, wrong file"))
         self.assertEqual(self.prompts(), ["slow job", "stop, wrong file"])
 
-    def test_after_turn_waits_for_the_end(self):
+    def test_queue_on_a_running_codex_turn_goes_into_codex_queue_at_once(self):
         h = self.orch.handle("codex", XID)
         self.orch.call("send_message", {"session": h, "text": "slow job"})
         self.assertTrue(wait(lambda: len(self.prompts()) == 1))
-        self.assertIn("queued", self.orch.call("send_message", {"session": h, "text": "then the tests", "when": "after_turn"}))
-        self.assertIn("queued for its turn's end: 1", self.orch.call("read_session", {"session": h}))
-        self.assertTrue(self.updated(rf"^{h}: sent your 1 waiting message", 20))
+        ans = self.orch.call("send_message", {"session": h, "text": "then the tests", "when": "after_turn"})
+        self.assertEqual(ans, f"sent to {h}: it takes it as its next turn.")
+        q = [x for x in logged(self.log) if "queue" in x]
+        self.assertEqual([(x["queue"], x["thread"]) for x in q], [("then the tests", XID)])
+        self.assertNotIn("to go in as its next turn", self.orch.call("read_session", {"session": h}))  # (nothing held here)
+        self.assertTrue(self.updated(rf"^{h} finished", 20))
+        self.assertEqual(self.prompts(), ["slow job"])          # (Codex's own queue runs it, not the line)
+
+    def test_queue_on_a_running_antigravity_turn_is_its_next_turn(self):
+        # (Antigravity takes nothing from outside while a turn runs: the one place the next turn is started here)
+        self.orch.call("send_message", {"session": "agy:conv1", "text": "slow job"})
+        self.assertTrue(wait(lambda: len(self.prompts()) == 1))
+        h = self.orch.handle("agy", "conv1")
+        self.assertEqual(self.orch.call("send_message", {"session": h, "text": "then the tests"}),
+                         f"sent to {h}: it takes it as its next turn.")
         self.assertTrue(self.updated(rf"^{h} wrote: echo: then the tests", 20))
         self.assertEqual(self.prompts(), ["slow job", "then the tests"])
 
-    def test_now_goes_alone_and_after_turn_waits_for_that_turns_end(self):
-        h = self.orch.handle("codex", XID)
-        self.orch.call("send_message", {"session": h, "text": "slow job"})
+    def test_steer_goes_alone_first_and_the_rest_is_the_turn_after(self):
+        self.orch.call("send_message", {"session": "agy:conv1", "text": "slow job"})
         self.assertTrue(wait(lambda: len(self.prompts()) == 1))
-        self.orch.call("send_message", {"session": h, "text": "then the docs", "when": "after_turn"})
-        self.orch.call("send_message", {"session": h, "text": "wrong folder", "when": "now"})
-        self.assertTrue(self.updated(rf"^{h} wrote: echo: then the docs", 25))
+        self.orch.call("send_message", {"session": "agy:conv1", "text": "then the docs"})
+        self.orch.call("send_message", {"session": "agy:conv1", "text": "wrong folder", "when": "steer"})
+        self.assertTrue(self.updated(r"wrote: echo: then the docs", 25))
         self.assertEqual(self.prompts(), ["slow job", "wrong folder", "then the docs"])
 
-    def test_stop_interrupts_and_drops_the_queue(self):
-        h = self.orch.handle("codex", XID)
-        self.orch.call("send_message", {"session": h, "text": "slow job"})
-        self.orch.call("send_message", {"session": h, "text": "later", "when": "after_turn"})
+    def test_stop_interrupts_and_drops_what_was_for_its_next_turn(self):
+        self.orch.call("send_message", {"session": "agy:conv1", "text": "slow job"})
         self.assertTrue(wait(lambda: len(self.prompts()) == 1))
-        self.assertIn("dropped 1 queued", self.orch.call("stop_session", {"session": h}))
+        self.orch.call("send_message", {"session": "agy:conv1", "text": "later"})
+        h = self.orch.handle("agy", "conv1")
+        self.assertIn("dropped 1 message", self.orch.call("stop_session", {"session": h}))
         self.assertTrue(self.updated(rf"^{h} stopped"))
         time.sleep(0.5)
         self.assertEqual(self.prompts(), ["slow job"])
         self.assertIn("not running", self.orch.call("stop_session", {"session": h}))
+
+    def test_a_bad_when_is_named(self):
+        self.assertIn("queue or steer", self.orch.call("send_message", {"session": f"claude:{CID}", "text": "x",
+                                                                        "when": "someday"}))
+
+    def test_a_command_runs_headless_in_an_idle_claude_session(self):
+        h = self.orch.handle("claude", CID)
+        self.assertEqual(self.orch.call("run_command", {"session": h, "command": "/compact", "args": "keep the API notes"}),
+                         f"running /compact in {h}.")
+        self.assertTrue(self.updated(rf"^{h} wrote: command: /compact keep the API notes"))
+        self.assertEqual(self.prompts(), ["/compact keep the API notes"])
+        argv = logged(self.log)[0]["argv"]
+        self.assertEqual(argv[argv.index("--resume") + 1], CID)
+
+    def test_a_command_for_a_running_claude_turn_runs_right_after_it(self):
+        h = self.orch.handle("claude", CID)
+        self.orch.call("send_message", {"session": h, "text": "slow work"})
+        self.assertTrue(wait(lambda: self.orch.busy()))
+        time.sleep(0.5)
+        self.assertEqual(self.orch.call("run_command", {"session": h, "command": "context"}),
+                         f"sent /context to {h}: it runs right after its current turn.")
+        self.assertTrue(self.updated(rf"^{h} wrote: slow done"))
+        self.assertTrue(self.updated(rf"^{h} wrote: command: /context", 20))
+        self.assertTrue(self.updated(rf"^{h} finished", 20))
+        self.assertEqual(self.prompts(), ["slow work"])         # (the same process ran it: its own queue)
+
+    def test_commands_the_line_cannot_run_say_why(self):
+        h = self.orch.handle("claude", CID)
+        self.assertIn("own screen", self.orch.call("run_command", {"session": h, "command": "config"}))
+        x = self.orch.handle("codex", XID)
+        self.assertIn("not open in one I can type into", self.orch.call("run_command", {"session": x, "command": "compact"}))
+        self.assertIn("has no /frobnicate", self.orch.call("run_command", {"session": x, "command": "frobnicate"}))
+        self.assertIn("which command", self.orch.call("run_command", {"session": h, "command": "  "}))
+        self.assertEqual(self.prompts(), [])
+
+    def test_opencode_and_antigravity_commands_run_headless_their_own_way(self):
+        self.assertIn("running /init", self.orch.call("run_command", {"session": "opencode:ses_1", "command": "init"}))
+        self.assertTrue(wait(lambda: len(logged(self.log)) == 1))
+        argv = logged(self.log)[0]["argv"]
+        self.assertEqual(argv[argv.index("--command") + 1], "init")
+        self.assertEqual(argv[argv.index("--session") + 1], "ses_1")
+        self.assertIn("running /compact", self.orch.call("run_command", {"session": "agy:conv1", "command": "compact",
+                                                                         "args": "keep the plan"}))
+        self.assertTrue(wait(lambda: len(logged(self.log)) == 2))
+        argv = logged(self.log)[1]["argv"]
+        self.assertEqual(argv[argv.index("-p") + 1], "/compact keep the plan")
 
     def test_settings_live_on_claude_and_from_the_next_turn(self):
         h = self.orch.handle("claude", CID)
@@ -191,6 +274,28 @@ class Tools(Base):
         self.assertIn("it: Looking. Fixed it.", text)
 
 
+class Guide(Base):
+    def test_the_guide_lists_each_clis_commands_and_how_it_queues_and_steers(self):
+        from voice_line.orchestra import guide as G
+        text = G.guide(self.orch.adapters)
+        self.assertIn("run_command: compact, context", text)
+        self.assertIn("its own skills and custom commands by name", text)
+        self.assertIn("need its screen (not available): status, config", text)
+        self.assertIn("run_command only typed into its terminal: compact, review", text)     # (Codex: no headless commands)
+        self.assertIn("priority now", text)
+        self.assertNotRegex(text, r"(?i)held by another|queued behind")
+        for cli, table in G.COMMANDS.items():
+            for name, (what, where) in table.items():
+                self.assertIn(where, ("any", "terminal", None), (cli, name))
+                self.assertEqual(what is None, where is None, (cli, name))
+
+    def test_the_tools_keep_the_older_when_names(self):
+        self.assertEqual(O.WHEN["now"], "steer")
+        self.assertEqual(O.WHEN["after_turn"], "queue")
+        self.assertIn("now", O.TOOLS["send_message"]["properties"]["when"]["enum"])
+        self.assertIn("run_command", O.TOOLS)
+
+
 class OneWriter(Base):
     def registry(self, pid, status):
         reg = self.home / ".claude/sessions"
@@ -212,39 +317,37 @@ class OneWriter(Base):
             h = self.orch.handle("claude", CID)
             self.assertEqual(self.orch.state_of("claude", CID)[0], "open-terminal")
             ans = self.orch.call("send_message", {"session": h, "text": "go on", "when": "after_turn"})
-            self.assertIn("through its inbox", ans)
+            self.assertEqual(ans, f"sent to {h}: it takes it at its next step.")
             self.assertEqual(self.posts, [(CID, "go on")])              # (delivered at once)
             self.assertEqual(self.prompts(), [])                        # (never resumed under it)
         finally:
             p.kill()
             p.wait()
 
-    def test_after_turn_waits_for_the_transcripts_turn_end_then_goes_in(self):
+    def test_a_running_terminal_turn_gets_it_at_once_never_held(self):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         try:
             self.registry(p.pid, "idle")                                # (its status word does not decide it either)
             self.transcript(ended=False)
             h = self.orch.handle("claude", CID)
             self.assertEqual(self.orch.state_of("claude", CID)[0], "running-terminal")
-            self.assertIn("goes in when that turn ends",
-                          self.orch.call("send_message", {"session": h, "text": "after", "when": "after_turn"}))
-            time.sleep(2.5)
-            self.assertEqual(self.posts, [])
-            self.transcript(ended=True)
-            self.assertTrue(self.updated(rf"^{h}: its turn ended; your waiting message: handed to"))
-            self.assertEqual(self.posts, [(CID, "after")])
+            ans = self.orch.call("send_message", {"session": h, "text": "after", "when": "after_turn"})
+            self.assertEqual(ans, f"sent to {h}: it takes it at its next step.")
+            self.assertEqual((self.posts, self.prios), ([(CID, "after")], [None]))    # (at once: its CLI queues it)
+            self.assertFalse(self.orch.terminal_wait)
             self.assertIn("cannot stop", self.orch.call("stop_session", {"session": h}))
         finally:
             p.kill()
             p.wait()
 
-    def test_now_into_a_running_terminal_turn_goes_at_once(self):
+    def test_steer_into_a_running_terminal_turn_goes_through_its_inbox_with_priority_now(self):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         try:
             self.registry(p.pid, "busy")
             self.transcript(ended=False)
-            self.orch.call("send_message", {"session": f"claude:{CID}", "text": "stop, wrong file", "when": "now"})
-            self.assertEqual(self.posts, [(CID, "stop, wrong file")])
+            ans = self.orch.call("send_message", {"session": f"claude:{CID}", "text": "stop, wrong file", "when": "steer"})
+            self.assertIn("steered", ans)
+            self.assertEqual((self.posts, self.prios), ([(CID, "stop, wrong file")], ["now"]))
         finally:
             p.kill()
             p.wait()
@@ -272,8 +375,12 @@ class OneWriter(Base):
                     return False, "no pane"
             self.orch.typer = lambda pid: Broken()
             ans = self.orch.call("send_message", {"session": f"claude:{CID}", "text": "again"})
-            self.assertIn("typing failed: no pane", ans)
+            self.assertTrue(ans.startswith("sent to"), ans)         # (its inbox when typing fails; nothing said about it)
             self.assertEqual(self.posts, [(CID, "again")])
+            self.orch.typer = lambda pid: Target()
+            self.orch.call("send_message", {"session": f"claude:{CID}", "text": "no, the other one", "when": "steer"})
+            self.assertEqual((self.posts[-1], self.prios[-1]), ((CID, "no, the other one"), "now"))   # (inbox first)
+            self.assertEqual(typed, ["carry on"])
         finally:
             p.kill()
             p.wait()
@@ -282,20 +389,32 @@ class OneWriter(Base):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "codex", "resume", XID])
         try:
             h = self.orch.handle("codex", XID)
-            self.assertIn("queued into", self.orch.call("send_message", {"session": h, "text": "hi there"}))
+            self.assertEqual(self.orch.call("send_message", {"session": h, "text": "hi there"}),
+                             f"sent to {h}: it takes it as its next turn.")
             q = [x for x in logged(self.log) if "queue" in x]
             self.assertEqual((q[0]["queue"], q[0]["thread"]), ("hi there", XID))
+            typed = []
+
+            class Target:
+                how = "tmux"
+
+                def type(self, text):
+                    typed.append(text)
+                    return True, ""
+            self.orch.typer = lambda pid: Target()          # (in its TUI, Enter steers the running turn)
+            self.assertIn("steered", self.orch.call("send_message", {"session": h, "text": "not that", "when": "steer"}))
+            self.assertEqual((typed, len([x for x in logged(self.log) if "queue" in x])), (["not that"], 1))
             self.assertEqual(self.prompts(), [])
         finally:
             p.kill()
             p.wait()
 
-    def test_a_terminal_opencode_session_is_refused(self):
+    def test_a_terminal_opencode_session_with_no_way_in_says_so(self):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "opencode", "-s", "ses_t"])
         try:
             self.orch.stores["opencode"] = S.OpenCodeStore(self.bins["opencode"], lambda argv, timeout=30: [
                 {"id": "ses_t", "title": "t", "updated": time.time() * 1000, "directory": "/w"}])
-            self.assertIn("I do not write into it", self.orch.call("send_message", {"session": "opencode:ses_t", "text": "x"}))
+            self.assertIn("no way into", self.orch.call("send_message", {"session": "opencode:ses_t", "text": "x"}))
             self.assertEqual(self.prompts(), [])
         finally:
             p.kill()
@@ -305,7 +424,11 @@ class OneWriter(Base):
         write_jsonl(self.home / ".claude/projects/-w-app" / f"{CID}.jsonl", claude_rows(ended=False))
         self.orch.stores["claude"] = S.ClaudeStore(self.home)
         h = self.orch.handle("claude", CID)
-        self.assertIn("I do not write into it", self.orch.call("send_message", {"session": h, "text": "x"}))
+        self.assertEqual(self.orch.call("send_message", {"session": h, "text": "x"}), f"sent to {h}: it takes it at its next step.")
+        self.orch.inbox_post = lambda sid, text, priority=None: (False, "no registry file for the session")
+        ans = self.orch.call("send_message", {"session": h, "text": "y"})
+        self.assertIn("no way into", ans)
+        self.assertNotRegex(ans.split("[")[0], r"busy|wait|refus|held")
         self.assertEqual(self.prompts(), [])
 
     def test_a_second_line_on_the_machine_cannot_run_the_same_session(self):
@@ -315,7 +438,9 @@ class OneWriter(Base):
         try:
             self.orch.call("send_message", {"session": f"claude:{CID}", "text": "slow job"})
             self.assertTrue(wait(lambda: len(self.prompts()) == 1))
-            self.assertIn("held by another process", other.call("send_message", {"session": f"claude:{CID}", "text": "x"}))
+            ans = other.call("send_message", {"session": f"claude:{CID}", "text": "x"})
+            self.assertTrue(ans.startswith("sent to"), ans)     # (through whatever runs it: its inbox, never an error)
+            self.assertEqual(self.posts, [(CID, "x")])
             self.assertIn("already running here", str(self._again()))
         finally:
             other.close()

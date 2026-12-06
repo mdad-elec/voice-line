@@ -159,11 +159,16 @@ class ClaudeCodeDoor:
         self._socket = None
         return Presence(False, why)
 
-    def post(self, text):
+    def post(self, text, priority=None):
+        """priority: Claude Code's own field on an inbox message (None: the session's own default; "now": it interrupts
+        the running turn and takes the message at once, measured on 2.1.337: docs/cli-commands.md)."""
         p = self.present()
         if not p.there:
             return False, p.why
-        line = json.dumps({"type": "user", "message": {"role": "user", "content": text}}, ensure_ascii=False) + "\n"
+        msg = {"type": "user", "message": {"role": "user", "content": text}}
+        if priority:
+            msg["priority"] = priority
+        line = json.dumps(msg, ensure_ascii=False) + "\n"
         s = self.platform.inbox_socket()
         s.settimeout(self.connect_timeout)
         try:
@@ -201,7 +206,7 @@ class FileDoor:
     def present(self):
         return Presence(True, "", os.getpid())
 
-    def post(self, text):
+    def post(self, text, priority=None):         # (priority: a real inbox's; this test door has none)
         import datetime
         def at():
             return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"

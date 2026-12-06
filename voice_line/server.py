@@ -275,12 +275,13 @@ class Server:
             (f"; watch {h.watch_s:g} s" if h.watch_s > 0 else "; no watch") + ("; for session.id only (orchestra)" if orch else ""))
         return sid, h
 
-    def orchestra_post(self, sid, text):
+    def orchestra_post(self, sid, text, priority=None):
         """(orchestra mode, the bridge's thread) A message for a Claude Code session open in a terminal: through the hand-off
-        when it is session.id's, else its inbox (orchestrator.Orchestrator's default)."""
+        when it is session.id's, else its inbox (orchestrator.Orchestrator's default). priority: Claude Code's own ("now"
+        steers: docs/cli-commands.md)."""
         if sid == self.handoff_session and self.handoff_session:
-            return self.line.send_to_session(text)
-        return doors.ClaudeCodeDoor(sid).post(text)
+            return self.line.send_to_session(text, priority)
+        return doors.ClaudeCodeDoor(sid).post(text, priority)
 
     def wake(self):
         """(any thread) Something arrived for the line: it pumps on its loop (before the loop runs: nothing to do)."""

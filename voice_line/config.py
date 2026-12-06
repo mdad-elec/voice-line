@@ -123,8 +123,9 @@ SCHEMA = [
                   "would resume another session or a copy are refused."),
         "watch_s": S(0.0, "float", "s", "A hand-off with no turn started on it within this long, or whose turn had a tool call "
                      "refused, is told in the call as not gone through (0: no watch)."),
-        "hold_s": S(600.0, "float", "s", "Headless: how long a hand-off waits for another process to let go of the session "
-                    "before it fails (two writers would split its record)."),
+        "hold_s": S(600.0, "float", "s", "Headless: a session another process holds gets the hand-off through that process "
+                    "(Claude Code: its inbox) at once; only when that process takes nothing from outside does the hand-off "
+                    "wait this long for it to let go (two writers would split its record)."),
     }),
     ("models", "Speech models: where `voice-line fetch-models` puts them and the line loads them", {
         "hf_home": S("~/.local/share/voice-line/models/hf", "path", "", "The Hugging Face home holding Moonshine and "

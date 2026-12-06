@@ -1,26 +1,122 @@
-"""The seed's first part: how each CLI and each tool works, for the talker (the index follows it)."""
+"""The seed's first part: how each CLI and each tool works, for the talker (the index follows it).
+
+COMMANDS: each CLI's own slash commands, as run_command takes them (docs/cli-commands.md has the sources):
+    name -> (what it does, where it runs)
+        "any"        headless (an idle session runs it as a turn) and in a terminal the line can type into
+        "terminal"   only typed into the CLI's own screen (a tmux pane): its headless mode does not run it
+        None         needs the CLI's screen (a picker, a dialog, an editor): not available from the line"""
 from __future__ import annotations
 
 
-NOTES = {
-    "claude": ("Claude Code: a running turn takes a message at its next step (send_message now steers it, nothing is "
-               "interrupted); model and permission mode change at once on a running turn; effort from its next turn. "
-               "Open in a terminal: typed into its tmux pane when it runs in tmux, else handed to its own inbox; an "
-               "idle one starts on it at once, a running one takes it at its next step. Busy only means a turn is "
-               "running (its transcript): background shells or subagents still going do not make it busy. A background "
-               "one can be stopped, an interactive one cannot. Title can be given at start."),
-    "codex": ("Codex: one process per turn; send_message now on a running turn interrupts it and resumes it with the "
-              "message. Permission is the sandbox. Open in a terminal: a message is queued into it with Codex's own queue "
-              "(it takes it at its next turn); it cannot be stopped from here."),
-    "opencode": ("OpenCode: one process per turn when I run it; now on a running turn interrupts and resumes. A "
-                 "session open in the caller's OpenCode TUI that serves on a port gets the message through that server, live, "
-                 "and can be stopped there. Model is "
-                 "provider/model (list_models); effort is the model's variant (for example minimal, high, max). A TUI with "
-                 "no port: nothing can be handed to it from here."),
-    "agy": ("Antigravity: one process per turn; now on a running turn interrupts and resumes. No fork. Its saved "
-            "conversations have no folder and no export: read_session shows only turns run from this call. Open in a "
-            "terminal: nothing can be handed to it from here."),
+COMMANDS = {
+    # Claude Code 2.1.337: the built-ins its headless init lists (`slash_commands`), measured; a session also runs its
+    # skills and custom commands by name (/name), which run_command passes on as they are.
+    "claude": {
+        "compact": ("summarize the conversation so far to free context (args: what to keep)", "any"),
+        "context": ("show what fills the context", "any"),
+        "init": ("write a CLAUDE.md for the project", "any"),
+        "recap": ("a one-line recap of the session", "any"),
+        "goal": ("set a goal it checks before stopping (args: the goal)", "any"),
+        "code-review": ("review the current diff for bugs", "any"),
+        "security-review": ("security review of the branch's pending changes", "any"),
+        "simplify": ("review the changed code for simplifications and apply them", "any"),
+        "rename": ("rename the session (args: the new title)", "any"),
+        "usage": ("show plan usage and limits", "any"),
+        "mcp": ("show its MCP servers", "any"),
+        "reload-skills": ("pick up skills changed on disk", "any"),
+        "reload-plugins": ("activate pending plugin changes", "any"),
+        "autocompact": ("set when it auto-compacts (args: auto or a token count)", "any"),
+        "insights": ("a report on its sessions", "any"),
+        "clear": ("start a new empty session (the old one stays resumable)", "terminal"),
+        "status": (None, None), "config": (None, None), "resume": (None, None), "export": (None, None),
+        "plan": (None, None), "btw": (None, None), "permissions": (None, None), "memory": (None, None),
+        "hooks": (None, None), "agents": (None, None), "theme": (None, None), "help": (None, None),
+    },
+    # Codex: `codex exec` reads no slash commands (its prompt is plain text); only its TUI does.
+    "codex": {
+        "compact": ("summarize the conversation to free context", "terminal"),
+        "review": ("review the current changes", "terminal"),
+        "init": ("write an AGENTS.md for the project", "terminal"),
+        "diff": ("show the git diff", "terminal"),
+        "status": ("show the session's settings and token use", "terminal"),
+        "plan": ("plan mode", "terminal"),
+        "goal": ("set a goal (args: the goal)", "terminal"),
+        "rename": ("rename the thread (args: the new title)", "terminal"),
+        "mcp": ("list its MCP tools", "terminal"),
+        "stop": ("stop its background terminals", "terminal"),
+        "new": ("start a new chat", "terminal"),
+        "model": (None, None), "permissions": (None, None), "resume": (None, None), "approvals": (None, None),
+        "theme": (None, None), "copy": (None, None), "mention": (None, None), "agents": (None, None),
+    },
+    # OpenCode: its server and `opencode run --command` run server-side commands (init, review, the project's own
+    # commands); compact, undo, redo and share are TUI actions.
+    "opencode": {
+        "init": ("write an AGENTS.md for the project", "any"),
+        "review": ("review the current changes", "any"),
+        "compact": ("summarize the session", "terminal"),
+        "undo": ("undo the last message and its changes", "terminal"),
+        "redo": ("redo what undo took back", "terminal"),
+        "share": ("share the session (v1)", "terminal"),
+        "new": ("start a new session", "terminal"),
+        "models": (None, None), "sessions": (None, None), "themes": (None, None), "help": (None, None),
+        "editor": (None, None), "export": (None, None), "agents": (None, None),
+    },
+    # Antigravity: `agy -p` expands slash commands (documented for these); the panels need its screen.
+    "agy": {
+        "compact": ("summarize the conversation (args: what to keep)", "any"),
+        "changelog": ("what changed in the CLI", "any"),
+        "usage": ("show quota use", "any"),
+        "plan": ("plan first", "terminal"),
+        "goal": ("work until a goal is verified done (args: the goal)", "terminal"),
+        "rewind": ("undo the last turn", "terminal"),
+        "rename": ("rename the conversation", "terminal"),
+        "btw": (None, None), "model": (None, None), "config": (None, None), "permissions": (None, None),
+        "agents": (None, None), "context": (None, None), "diff": (None, None), "help": (None, None),
+    },
 }
+
+OPEN_ENDED = {"claude", "opencode", "agy"}     # (a name not listed may still be the session's own: passed on as it is)
+
+NOTES = {
+    "claude": ("Claude Code: a message goes into a running turn at once (send_message, queue: it takes it at its next "
+               "step; steer: its own priority now, which cuts the running step short and takes the message at once). "
+               "A slash command sent while a turn runs runs right after it. Model and permission mode change at once "
+               "on a running turn; effort from its next turn. Open in a terminal: typed into its tmux pane when it "
+               "runs in tmux, else through its own inbox (steer: priority now there too). Busy only means a turn is "
+               "running (its transcript): background shells or subagents still going do not make it busy. A "
+               "background one can be stopped, an interactive one cannot. Title can be given at start."),
+    "codex": ("Codex: one process per turn when I run it. queue: Codex's own queue (codex queue), taken as its next "
+              "turn; steer: a turn I run has no steer from outside, so it is interrupted and resumed with the message. "
+              "Open in its terminal (tmux): typed in, and Enter there steers the running turn; else codex queue. "
+              "Permission is the sandbox. A terminal one cannot be stopped from here."),
+    "opencode": ("OpenCode: one process per turn when I run it. A session its TUI serves on a port gets the message "
+                 "through that server, live (queue: it joins the running loop; steer: its abort, then the message), "
+                 "and can be stopped there; else queue goes in as its next turn and steer interrupts and resumes. "
+                 "Model is provider/model (list_models); effort is the model's variant (for example minimal, high, "
+                 "max). A TUI with no port and no tmux: nothing can be handed to it from here."),
+    "agy": ("Antigravity: one process per turn; it has no steer and no queue from outside: queue goes in as its next "
+            "turn, steer interrupts and resumes. No fork. Its saved conversations have no folder and no export: "
+            "read_session shows only turns run from this call. Open in a terminal: typed in when it runs in tmux, "
+            "else nothing can be handed to it from here."),
+}
+
+
+def commands_line(cli):
+    """One line for the guide: what run_command runs for this CLI, where."""
+    table = COMMANDS.get(cli) or {}
+    anywhere = [n for n, (_, w) in table.items() if w == "any"]
+    typed = [n for n, (_, w) in table.items() if w == "terminal"]
+    screen = [n for n, (_, w) in table.items() if w is None]
+    out = []
+    if anywhere:
+        out.append("run_command: " + ", ".join(anywhere) + ("; its own skills and custom commands by name"
+                                                             if cli in OPEN_ENDED else ""))
+    if typed:
+        out.append(("only typed into its terminal: " if anywhere else "run_command only typed into its terminal: ")
+                   + ", ".join(typed))
+    if screen:
+        out.append("need its screen (not available): " + ", ".join(screen))
+    return "Commands: " + "; ".join(out) + "." if out else ""
 
 
 def guide(adapters):
@@ -31,9 +127,10 @@ def guide(adapters):
              "and one I started are the same to me: listed, digested and read alike. During the call every active "
              "session's replies, edits, commits, failures, background results and turn ends come to me as updates "
              "(the line reads their transcripts; they never know about the call).",
-             "One writer per session: I never resume a session that something else is running."]
+             "One writer per session: I never resume a session that something else is running; a message for it goes "
+             "through whatever runs it."]
     for name, a in adapters.items():
         eff = ", ".join(a.efforts) if a.efforts else "the model's variant name"
-        lines.append(f"- {NOTES[name]} Effort: {eff}. Permission modes: {', '.join(a.permissions)}."
+        lines.append(f"- {NOTES[name]} Effort: {eff}. Permission modes: {', '.join(a.permissions)}. {commands_line(name)}"
                      + ("" if a.installed() else " Not installed on this machine."))
     return "\n".join(lines)

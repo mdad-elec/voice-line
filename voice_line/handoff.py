@@ -16,7 +16,8 @@ Drivers (handoff.driver; empty: the platform's own, inbox on Linux and macOS, he
             --fork-session: the turn belongs in the session's own record), run in the session's own folder, the text on
             stdin; `codex exec resume <id> --json <text>`. One turn at a time: what comes while one runs waits, then goes in
             with the others waiting, in order. A session held by another live process is never resumed beside it (two writers
-            split one record): it waits up to handoff.hold_s, then fails saying so.
+            split one record): the text goes in through that process (Claude Code: its inbox) at once; only when that
+            process takes nothing from outside does it wait up to handoff.hold_s for the process to let go.
   command   any command (handoff.command), the text on its stdin and the session id in $HANDOFF_SESSION_ID, one at a time:
             the plug for a program that wraps the session (a gateway, say). Its exit status is its word.
   auto      handoff.command set: command; a live process holds the session: inbox (Claude Code only); else headless when the
@@ -102,9 +103,9 @@ class Direct:
     def chosen(self):
         return "inbox"
 
-    def send(self, text):
+    def send(self, text, priority=None):
         self.seq += 1
-        ok, why = self.door.post(text)
+        ok, why = self.door.post(text, priority) if priority else self.door.post(text)
         return ok, why, self.seq
 
     def presence(self, p):
@@ -121,8 +122,9 @@ class InboxDriver:
     def __init__(self, door):
         self.door = door
 
-    def submit(self, hid, text):
-        return self.door.post(text)
+    def submit(self, hid, text, priority=None):
+        # (priority: Claude Code's own field on an inbox message; "now" cuts the running step short: docs/cli-commands.md)
+        return self.door.post(text, priority) if priority else self.door.post(text)
 
     def events(self):
         return []
@@ -143,7 +145,8 @@ class _Runner:
     def busy(self):
         return self.current is not None or bool(self.waiting)
 
-    def submit(self, hid, text):
+    def submit(self, hid, text, priority=None):
+        # (priority: an inbox's own; a turn this runner starts has none, so it is the next turn either way)
         with self.cv:
             ahead = self.busy
             self.waiting.append((hid, text))
@@ -152,8 +155,8 @@ class _Runner:
                 self.thread.start()
             self.cv.notify()
         if ahead:
-            self._emit("waiting", [hid], "it is queued behind the hand-off before it, whose turn is still running; it goes in "
-                                         "when that turn ends")
+            self._emit("waiting", [hid], "it goes in as the session's next turn, right after the one the line started "
+                                         "there before it")
         return True, ""
 
     def events(self):
@@ -206,7 +209,7 @@ class HeadlessDriver(_Runner):
     name = "headless"
 
     def __init__(self, harness, session, record, bin=None, extra=(), holder=None, hold_s=600.0, poll_s=1.0, cwd=None,
-                 platform=None, env=None, log=None):
+                 platform=None, env=None, log=None, via_holder=None):
         super().__init__(platform, env, log)
         if harness not in ("claude", "codex"):
             raise ValueError(f"no headless hand-off for {harness!r} (claude or codex)")
@@ -216,6 +219,7 @@ class HeadlessDriver(_Runner):
         self.harness, self.session, self.record, self.extra = harness, session, record, list(extra)
         self.bin = list(bin) if bin else [self.platform.which(harness)]
         self.holder, self.hold_s, self.poll_s, self.cwd = holder, hold_s, poll_s, cwd
+        self.via_holder = via_holder        # (text -> (ok, why): into the process holding the session, its own way in)
 
     def why_unavailable(self):
         if self.record() is None:
@@ -238,18 +242,25 @@ class HeadlessDriver(_Runner):
             self._emit("failed", hids, why)
             return
         if self.holder is not None:
-            since, told = time.monotonic(), False
+            since, told, why_not = time.monotonic(), False, ""
+            if self.holder() and self.via_holder is not None:
+                ok, why_not = self.via_holder(text)
+                if ok:                      # (the process holding it took it: the watch confirms it from the record)
+                    self._emit("launched", hids)
+                    return
             while True:
                 who = self.holder()
                 if not who:
                     break
                 if not told:
                     told = True
-                    self._emit("waiting", hids, f"the session is open in another process ({who}); it goes in when that "
+                    self._emit("waiting", hids, f"the session is open in another process ({who}) that took no message from "
+                                                f"outside{f' ({why_not})' if why_not else ''}; it goes in as soon as that "
                                                 f"process lets go of it")
                 if time.monotonic() - since >= self.hold_s:
-                    self._emit("failed", hids, f"the session stayed open in another process ({who}) for {self.hold_s:.0f} s; "
-                                               f"a second writer would split its record, so nothing was sent")
+                    self._emit("failed", hids, f"the process that has the session open ({who}) took no message from outside"
+                                               f"{f' ({why_not})' if why_not else ''} and kept it for {self.hold_s:.0f} s, so "
+                                               f"nothing went in")
                     return
                 time.sleep(self.poll_s)
         cwd = self.cwd
@@ -383,15 +394,16 @@ class Handoffs:
             return doors.Presence(not why, why, p.pid)
         return doors.Presence(True, "", p.pid)
 
-    def send(self, text):
+    def send(self, text, priority=None):
+        """priority (the inbox driver: Claude Code's own field; "now" steers): ignored by the other drivers."""
         with self._lock:
-            return self._send(text)
+            return self._send(text, priority)
 
-    def _send(self, text):
+    def _send(self, text, priority=None):
         d = self._pick()
         self.seq += 1
         hid = self.seq
-        ok, why = d.submit(hid, text)
+        ok, why = d.submit(hid, text, priority) if priority else d.submit(hid, text)
         if not ok:
             return False, why, hid
         now = self.clock()
@@ -493,7 +505,8 @@ def build(cfg, door, session, record, harness="claude", platform=None, log=None,
     drivers = {"inbox": InboxDriver(door),
                "headless": HeadlessDriver(harness, session, record, bin=bin_, extra=extra, holder=holder, hold_s=h.hold_s,
                                           cwd=(cfg.session.working_dir or None) if harness == "codex" else None,
-                                          platform=platform, log=log)}
+                                          platform=platform, log=log,
+                                          via_holder=door.post if harness == "claude" else None)}
     cmd = h.command.strip()
     if cmd:
         drivers["command"] = CommandDriver(cmd, session=session, platform=platform, log=log)

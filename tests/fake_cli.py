@@ -3,7 +3,8 @@
     fake_cli.py <claude|codex|opencode|agy> <the CLI's own arguments ...>
 
 The prompt chooses the turn:
-  "slow"   the turn runs ~8 s (Claude Code: messages written meanwhile are answered as steered; an interrupt ends it)
+  "slow"   the turn runs ~8 s (Claude Code: messages written meanwhile are taken in by the CLI's own priority rules,
+           see claude(); an interrupt ends it)
   "fail"   the process exits 3 with an error on stderr, no end event
   "hang"   no output at all for 30 s
   else     one message "echo: <prompt>", one tool call, then the turn's end
@@ -50,6 +51,9 @@ def turn_wait(secs=8.0):
 
 
 def claude():
+    """As Claude Code 2.1.337 measured (docs/cli-commands.md): stdin stays open across turns; a user message written while
+    a turn runs is taken in at its next step (no priority, "next"), cuts the turn short and runs next ("now"), or runs
+    after it ("later", and any slash command); one written after a turn's result starts the next turn."""
     sid = opt("--session-id") or opt("--resume") or str(uuid.uuid4())
     if "--fork-session" in ARGS:
         sid = str(uuid.uuid4())
@@ -57,47 +61,80 @@ def claude():
     first = json.loads(next(lines))
     prompt = first["message"]["content"]
     log(prompt=prompt)
-    out({"type": "system", "subtype": "init", "session_id": sid, "model": opt("--model") or "fake"})
-    if "fail" in prompt:
-        sys.stderr.write("boom: the fake failed\n")
-        sys.exit(3)
-    if "hang" in prompt:
-        time.sleep(30)
-    if "slow" in prompt:
-        out({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {}}]}})
-        steered, cut = [], threading.Event()
+    st = {"in_turn": False, "steered": [], "pending": [], "eof": False}
+    cv, cut, cut_now = threading.Condition(), threading.Event(), threading.Event()
 
-        def take():
-            for raw in lines:
-                msg = json.loads(raw)
-                if msg.get("type") == "user":
-                    steered.append(msg["message"]["content"])
-                    log(steer=msg["message"]["content"])
-                elif msg.get("type") == "control_request":
-                    req = msg["request"]
-                    log(control=req)
-                    if req["subtype"] == "interrupt":
-                        cut.set()
-                    out({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"]}})
-        taker = threading.Thread(target=take, daemon=True)
-        taker.start()
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < 8 and not cut.is_set() and not STOP.is_set():
-            time.sleep(0.05)
-        if cut.is_set() or STOP.is_set():
-            out({"type": "result", "subtype": "error_during_execution", "is_error": True})
-        else:
-            text = "slow done" + "".join(f" steered: {s}" for s in steered)
-            out({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
-            out({"type": "result", "subtype": "success", "is_error": False, "result": text})
-        taker.join()            # (until stdin is closed)
-        return
-    else:
-        out({"type": "assistant", "message": {"content": [{"type": "text", "text": f"echo: {prompt}"},
+    def take():
+        for raw in lines:
+            msg = json.loads(raw)
+            if msg.get("type") == "user":
+                text, prio = msg["message"]["content"], msg.get("priority")
+                log(steer=text, priority=prio)
+                with cv:
+                    if st["in_turn"] and prio in (None, "next") and not text.startswith("/"):
+                        st["steered"].append(text)
+                    elif st["in_turn"] and prio == "now":
+                        st["pending"].insert(0, text)
+                        cut_now.set()
+                    else:
+                        st["pending"].append(text)
+                    cv.notify_all()
+            elif msg.get("type") == "control_request":
+                req = msg["request"]
+                log(control=req)
+                if req["subtype"] == "interrupt":
+                    cut.set()
+                out({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"]}})
+        with cv:
+            st["eof"] = True
+            cv.notify_all()
+
+    def turn(text):
+        out({"type": "system", "subtype": "init", "session_id": sid, "model": opt("--model") or "fake"})
+        if "fail" in text:
+            sys.stderr.write("boom: the fake failed\n")
+            sys.exit(3)
+        if "hang" in text:
+            time.sleep(30)
+        if text.startswith("/"):
+            said = f"command: {text}"
+            out({"type": "assistant", "message": {"content": [{"type": "text", "text": said}]}})
+            out({"type": "result", "subtype": "success", "is_error": False, "result": said})
+            return
+        if "slow" in text:
+            with cv:
+                st["in_turn"], st["steered"] = True, []
+            out({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {}}]}})
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 8 and not (cut.is_set() or cut_now.is_set() or STOP.is_set()):
+                time.sleep(0.05)
+            with cv:
+                st["in_turn"] = False
+                steered = st["steered"]
+            if cut.is_set() or STOP.is_set():
+                out({"type": "result", "subtype": "error_during_execution", "is_error": True})
+            elif cut_now.is_set():
+                cut_now.clear()
+                out({"type": "result", "subtype": "success", "is_error": False, "result": ""})
+            else:
+                said = "slow done" + "".join(f" steered: {x}" for x in steered)
+                out({"type": "assistant", "message": {"content": [{"type": "text", "text": said}]}})
+                out({"type": "result", "subtype": "success", "is_error": False, "result": said})
+            return
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": f"echo: {text}"},
                                                           {"type": "tool_use", "name": "Read", "input": {}}]}})
-        out({"type": "result", "subtype": "success", "is_error": False, "result": f"echo: {prompt}"})
-    for _ in lines:             # (stdin open: wait until it is closed)
-        pass
+        out({"type": "result", "subtype": "success", "is_error": False, "result": f"echo: {text}"})
+
+    threading.Thread(target=take, daemon=True).start()
+    turn(prompt)
+    while not (cut.is_set() or STOP.is_set()):
+        with cv:
+            while not st["pending"] and not st["eof"]:
+                cv.wait()
+            if not st["pending"]:
+                return
+            text = st["pending"].pop(0)
+        turn(text)
 
 
 def codex():
@@ -134,7 +171,10 @@ def opencode():
     if ARGS[:1] == ["models"]:
         print("prov/small\nprov/big")
         return
-    prompt = ARGS[ARGS.index("--") + 1]
+    if "--command" in ARGS:             # (opencode run --command <name> [-- args]: one of its commands)
+        prompt = "/" + opt("--command") + ("".join(" " + a for a in ARGS[ARGS.index("--") + 1:]) if "--" in ARGS else "")
+    else:
+        prompt = ARGS[ARGS.index("--") + 1]
     log(prompt=prompt)
     sid = opt("--session") or f"ses_{uuid.uuid4().hex[:20]}"
     if "--fork" in ARGS:

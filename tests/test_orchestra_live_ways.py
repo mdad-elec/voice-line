@@ -1,5 +1,5 @@
 """The live way into a session an OpenCode TUI runs (ocserver.py: its local server found from its process), and the
-pending-send list kept on disk across a restart (orchestrator.py). With stand-ins: tests/fake_ocserver.py for the TUI's
+messages kept on disk across a restart (orchestrator.py). With stand-ins: tests/fake_ocserver.py for the TUI's
 server, the fake CLIs, stores written here. Run: python3 -m unittest discover -s tests -p 'test_orchestra_live_ways.py'"""
 import json
 import pathlib
@@ -127,7 +127,8 @@ class Base(unittest.TestCase):
                   "agy": S.AgyStore(self.bins["agy"], lambda a, timeout=30: "")}
         return O.Orchestrator(self.dir / "state", stores=stores, adapters={c: C.adapter(c, self.bins[c]) for c in C.CLIS},
                               on_update=self.updates.append,
-                              inbox_post=lambda sid, t: (self.posts.append((sid, t)) or (True, "")), typer=lambda pid: None)
+                              inbox_post=lambda sid, t, priority=None: (self.posts.append((sid, t)) or (True, "")),
+                              typer=lambda pid: None)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -151,6 +152,26 @@ class OpenCodeTerminal(Base):
             p.kill()
             p.wait()
 
+    def test_steer_and_commands_go_through_the_tuis_own_server(self):
+        p, port, log = start_server(self.dir)
+        self.oc_rows[:] = [{"id": SID, "title": "Port the plan", "updated": time.time() * 1000, "directory": str(self.dir)}]
+        o = self.make()
+        o.oc_find = lambda pid, sid: ocserver.Server(port) if ocserver.Server(port).holds(sid) else None
+        try:
+            self.assertIn("steered", o.call("send_message", {"session": f"opencode:{SID}", "text": "no, the other file",
+                                                             "when": "steer"}))
+            self.assertIn("through its OpenCode server", o.call("run_command", {"session": f"opencode:{SID}",
+                                                                               "command": "init"}))
+            rows = [json.loads(x) for x in log.read_text().splitlines()]
+            self.assertEqual([r["path"] for r in rows], [f"/session/{SID}/abort", f"/session/{SID}/prompt_async",
+                                                         f"/session/{SID}/command"])
+            self.assertEqual(rows[2]["body"], {"command": "init", "arguments": ""})
+            self.assertEqual([x for x in logged(self.log) if "prompt" in x], [])
+        finally:
+            o.close()
+            p.kill()
+            p.wait()
+
 
 class PendingAcrossARestart(Base):
     def registry(self, pid):
@@ -162,27 +183,24 @@ class PendingAcrossARestart(Base):
     def transcript(self, ended):
         write_jsonl(self.home / ".claude/projects/-w-app" / f"{CID}.jsonl", claude_rows(ended=ended))
 
-    def test_waiting_messages_survive_a_restart_and_go_in_when_the_turn_ends(self):
+    def test_messages_kept_from_before_a_restart_go_in_at_once_through_what_holds_the_session(self):
         holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         try:
             self.registry(holder.pid)
-            self.transcript(ended=False)
-            o = self.make()
-            self.assertIn("goes in when that turn ends",
-                          o.call("send_message", {"session": f"claude:{CID}", "text": "then the docs", "when": "after_turn"}))
-            pending = self.dir / "state" / "pending.json"
-            self.assertEqual(json.loads(pending.read_text())["waiting"], {f"claude:{CID}": ["then the docs"]})
-            self.assertEqual(oct(pending.stat().st_mode & 0o777), "0o600")
-            o.close()                                           # (the line stops: nothing was sent)
-            self.assertEqual(self.posts, [])
+            self.transcript(ended=False)                        # (its turn runs: its CLI queues what comes)
+            state = self.dir / "state"
+            state.mkdir(parents=True)
+            pending = state / "pending.json"
+            pending.write_text(json.dumps({"waiting": {f"claude:{CID}": ["then the docs"]}}))
             o = self.make()                                     # (the line starts again)
             try:
-                time.sleep(2.5)
-                self.assertEqual(self.posts, [])                # (its turn still runs)
-                self.transcript(ended=True)
                 self.assertTrue(wait(lambda: self.posts, 10))
                 self.assertEqual(self.posts, [(CID, "then the docs")])
                 self.assertTrue(wait(lambda: not pending.exists(), 5))
+                self.assertEqual([x for x in logged(self.log) if "prompt" in x], [])     # (never resumed beside it)
+                o.call("send_message", {"session": f"claude:{CID}", "text": "and the tests", "when": "after_turn"})
+                self.assertEqual(self.posts[-1], (CID, "and the tests"))     # (at once; nothing kept on disk)
+                self.assertFalse(pending.exists())
             finally:
                 o.close()
         finally:

@@ -64,7 +64,7 @@ INLINE_CHARS = 600          # a result or tool input longer than this is given b
 # What the hand-off's watch saw (handoff.py), told to me as an update. Never silent: a hand-off that started
 # no turn, or whose turn could not use its tools, is told with its real reason, so I can say so to the caller at once.
 HANDOFF_FAILED = "what I passed on to my work at the computer did not go through: {why}. Nothing of it is being done there."
-HANDOFF_WAITING = "what I passed on to my work at the computer is waiting: {why}."
+HANDOFF_WAITING = "what I passed on to my work at the computer has not gone in yet: {why}."
 HANDOFF_LATE = "what I passed on to my work at the computer, which I had found not taken in, was taken in after all."
 HANDOFF_UNTOLD = "(a fact from before this call: {text})"
 BUSY_STALE_S = 900.0        # a tool call counts as running at most this long after the last line of the session's record
@@ -427,10 +427,10 @@ class Line:
         ok, why, _ = self.handoff.send(text)
         return ok, why
 
-    def send_to_session(self, text):
+    def send_to_session(self, text, priority=None):
         """(orchestra mode, any thread) The talker's message to session.id, while that session is open elsewhere: through the
-        hand-off (orchestrator.inbox_post). -> (ok, why)"""
-        ok, why, _ = self.handoff.send(text)
+        hand-off (orchestrator.inbox_post; priority "now" steers where the hand-off is the inbox). -> (ok, why)"""
+        ok, why, _ = self.handoff.send(text, priority) if priority else self.handoff.send(text)
         if self.talker.wake:
             self.talker.wake()
         return ok, why

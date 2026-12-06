@@ -5,6 +5,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Orchestra: the talker's messages go into a session at once, never held by the line and never answered with "busy".
+  `send_message` takes `when = queue` (the default: the CLI's own queue) or `steer` (the CLI's own way to cut in:
+  Claude Code's `priority: "now"`, OpenCode's abort, an interrupt and resume only where a CLI has no steer); `now` and
+  `after_turn` still work. A session another process holds gets the message through that process. A new `run_command`
+  tool runs a session's own slash commands the way its CLI takes them; the guide lists them per CLI. Sources and
+  measurements: `docs/cli-commands.md`.
+- Hand-off: a session another process holds gets the hand-off through that process's inbox at once instead of failing
+  after `handoff.hold_s`.
 - Windows 11 verified: install, models and a call through the WebRTC leg (`deploy/windows/README.md`). The start
   script reports a stopped process's exit code.
 - Continuous integration on Linux and macOS for every pull request; the full suite passes on macOS.

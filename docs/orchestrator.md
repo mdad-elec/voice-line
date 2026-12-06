@@ -30,8 +30,9 @@ floor rules every update follows (design.md, section 4).
 | `list_sessions` | `cli`, `query`, `folder`, `limit`, `older` | Sessions from the CLIs' own stores, newest first; `older` reaches past the index. |
 | `read_session` | `session`, `turns`, `since`, `before`, `full`, `at` | A page of its full transcript (section 5), its state, model, effort, permission mode, folder, running turn. |
 | `start_session` | `cli`, `folder`, `prompt`, `model`, `effort`, `permission`, `title` | A new session, headless; its first turn runs. |
-| `send_message` | `session`, `text`, `when` = `now` or `after_turn` | Idle: resumed headless with the message. Running here: `now` steers it (see the table), `after_turn` queues it until the turn ends. Open in a terminal: see section 4. |
-| `stop_session` | `session` | Interrupts the running turn (and clears its queue). |
+| `send_message` | `session`, `text`, `when` = `queue` (default) or `steer` (older names: `after_turn`, `now`) | Goes in at once, never held by the line: idle, resumed headless with the message; running, `queue` through the CLI's own queue and `steer` through its own steer (see the table and docs/cli-commands.md). Open in a terminal: see section 4. |
+| `run_command` | `session`, `command`, `args` | One of the session's CLI slash commands (`guide.COMMANDS`), the way that CLI takes it: headless for an idle session, after the running turn for a Claude Code run here, through OpenCode's server, typed into a terminal. Ones that need the CLI's screen are refused with that reason. |
+| `stop_session` | `session` | Interrupts the running turn (and drops what was kept for its next turn). |
 | `set_model`, `set_effort`, `set_permission` | `session`, value | Applied at once where the CLI allows it on a running turn (Claude Code: model, permission mode), else from the session's next turn. |
 | `fork_session` | `session`, `prompt` | A new session from an existing one, with the CLI's own fork. |
 | `list_models` | `cli` | The models the CLI accepts. |
@@ -48,8 +49,9 @@ line's life), or by `cli:id`.
 | Start | `claude -p --session-id <new> --input-format stream-json --output-format stream-json`, prompt on stdin, cwd = folder | `codex exec --json -C <folder> <prompt>` | `opencode run --format json --dir <folder> <prompt>` | `agy -p <prompt> --output-format stream-json`, cwd = folder |
 | Resume (send to idle) | `claude -p --resume <id> …stream-json` | `codex exec resume <id> --json <text>` | `opencode run --session <id> --format json <text>` | `agy -p <text> --conversation <id> --output-format stream-json` |
 | Fork | `--resume <id> --fork-session` | `codex exec fork <id> --json <prompt>` | `--session <id> --fork` | none headless |
-| Steer a running turn (`now`) | a user message written into the run's stdin: taken in at the next step of the same turn (measured) | interrupt, then resume with the text | interrupt, then resume with the text | interrupt, then resume with the text |
-| Queue (`after_turn`) | held by the line, sent when the turn ends (after any `now` message, which goes alone first) | same | same | same |
+| Queue a message (`queue`) | a user message written into the run's stdin, no priority: taken in at the turn's next step (measured) | `codex queue --thread <id>`: Codex takes it as its next turn (if it refuses: the next turn) | its server's prompt when found, else the next turn | the next turn (no queue from outside) |
+| Steer (`steer`) | the same with `priority: "now"`: the running step is cut short and it is taken at once, same process (measured) | interrupt, then resume with the text (a `codex exec` turn takes no steer from outside) | its server's abort + prompt when found, else interrupt and resume | interrupt, then resume with the text |
+| Slash commands | `/name` on stdin (headless runs it; after a running turn) | none headless (`codex exec` reads plain text) | `opencode run --command`, server `/command` | `agy -p "/name"` |
 | Resume settings | what was set here, else the session's own last model, effort and permission mode from its record (a headless resume would take the CLI's defaults) | same (model, effort, sandbox) | the CLI's own | the CLI's own |
 | Interrupt | stream-json `control_request` `interrupt` | SIGINT to the run's process group | SIGINT | SIGINT (`INTERRUPTED` status) |
 | Model | `--model`; on a running turn `control_request` `set_model` | `-m` | `-m provider/model` | `--model` |
@@ -57,11 +59,11 @@ line's life), or by `cli:id`.
 | Permission | `--permission-mode` (`acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`); on a running turn `control_request` `set_permission_mode`; `--permission-prompts none` always (nothing can wait for a click) | `-c sandbox_mode=` `read-only`, `workspace-write`, `danger-full-access` | `--agent plan` or `build`; `--auto` for `auto` | `--mode accept-edits`, `auto`, `plan`; `--dangerously-skip-permissions` for `bypass` |
 | Title | `-n` | none | `--title` | none |
 | Writer detection | `~/.claude/sessions/<pid>.json` naming the id, pid alive with the same start time (the door's rule) | a live process holding the rollout file open, or naming the id on its command line | a live process naming the id on its command line, or an `opencode` process in the session's folder while its last reply is unfinished | the list's `STATUS active` |
-| Message into a terminal session | the session's own inbox socket (the door's post): the session's own process writes it | `codex queue --thread <id> --message …`: the session's own process takes it at its next turn | refused | refused |
+| Message into a terminal session | typed (tmux), else its inbox socket (the door's post; steer: `priority: "now"`) | `codex queue --thread <id> --message …` (steer: typed, Enter steers in its TUI) | its server, else typed | typed (tmux) |
 | Stop a terminal session | `claude stop <id>` for a background session; refused for an interactive one | refused | refused | refused |
 
-Not exposed: interactive-only commands (slash commands, rewind, compact) and anything that needs a person at the
-terminal (sign-in, permission prompts).
+Slash commands: `run_command`, those that run without a screen (docs/cli-commands.md); pickers and dialogs are marked
+as needing the CLI's screen. Not exposed: anything that needs a person at the terminal (sign-in, permission prompts).
 
 ## 4. One writer per session
 
@@ -76,8 +78,8 @@ terminal (sign-in, permission prompts).
   end yet (Claude Code `turn_duration`, Codex `task_complete`, OpenCode a completed reply). It never comes from a
   process being alive or from the CLI's own status word: a terminal session whose turn has ended stays "busy" there
   while background shells and subagents run, and takes a message at once (it can act on it: run, start subagents).
-  Process liveness only says WHO holds the session. `after_turn` to a session whose turn runs waits for that turn's
-  end in its transcript (kept on disk: a restart loses nothing, below).
+  Process liveness only says WHO holds the session. A message for a session whose turn runs goes in at once all the
+  same: the CLI's own queue takes it (or its steer, for `steer`).
 
 ### Passing the caller's words into a session the caller already runs
 
@@ -100,12 +102,13 @@ programs; else, for an idle session, nothing (a session held by a process is nev
 | TIOCSTI on the caller's terminal | yes, as typed | root: `sysctl dev.tty.legacy_tiocsti=1` (off by default since Linux 6.2) AND CAP_SYS_ADMIN for a terminal not the line's own | weakens the whole system's terminal security: not used |
 | OS keystroke injection (xdotool, SendInput, AppleScript keystroke) | only into the focused window | — | steals focus, mixes with the caller's own typing: not used |
 
-Built now: the transcript busy rule; OpenCode's own server first for an OpenCode session; tmux typing where the session
-is in a tmux pane; then Claude Code's inbox and `codex queue`; else the tool says why it does not write.
+Built now: the transcript busy rule; per CLI and per `queue` / `steer`, the order in docs/cli-commands.md ("What the
+line does"): OpenCode's own server, tmux typing, Claude Code's inbox (with `priority: "now"` to steer), `codex queue`;
+else the tool says it found no way in. A session whose lock another line holds goes the same way, through whatever runs it.
 
-What waits (`after_turn` while a turn runs, a queue behind a run here) is kept on disk (`orchestra/pending.json`, 0600
-in the line's state folder) as well as in memory. After a restart it waits again and goes in once the session's turn
-has ended: into the process holding it, or, with none, as a headless resume.
+What is kept for a run's next turn (where its CLI takes nothing from outside mid-turn) is kept on disk
+(`orchestra/pending.json`, 0600 in the line's state folder) as well as in memory. After a restart it goes in at once:
+into the process holding the session, or, with none, as a headless resume.
 
 ## 5. Seeding and the index
 

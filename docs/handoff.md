@@ -42,9 +42,10 @@ Codex the inbox rule is skipped: a Codex door says only that the thread is saved
   session to the folder it was started in. No known folder: it fails and says so.
 - Codex: `codex exec resume <session> --json [handoff.args] <text>`, in `session.working_dir` when set.
 - **One writer.** Two processes resuming one session both write to one transcript. So one hand-off turn runs at a time; one
-  that comes while a turn runs is queued (the call is told it waits) and everything queued goes in as one turn, in order. A
-  session held by another live process is never resumed beside it: the hand-off waits up to `handoff.hold_s` (600 s), then
-  fails without running.
+  that comes while a turn the line started runs goes in as the next turn, and everything that came meanwhile goes in as
+  one turn, in order. A session held by another live process is never resumed beside it: the hand-off goes in through
+  that process at once (Claude Code: its inbox). Only when that process takes nothing from outside does the hand-off wait
+  up to `handoff.hold_s` (600 s) for it to let go, then it is told as not gone in, with the process's own reason.
 - The CLI's own messages are the confirmation: `system/init` under the same session id = started; another id = a copy
   (failure); `result` with `is_error` or a subtype other than `success` = failure with its text; an exit without a result =
   failure with the CLI's last words.
@@ -69,7 +70,7 @@ any turn in the record after it ran (its exit 0 when there is no record to follo
   words; under the inbox it also says what would work;
 - the driver's own errors (exit status, the CLI's words, a copy, a session held elsewhere) → **failed**, with or without the
   watch;
-- queued behind a running turn or a holding process → **waiting**.
+- to go in as the next turn after one the line started, or held by a process that takes nothing from outside → **waiting**.
 
 The line writes each into the call record (`hand-off: taken in (headless)`, `hand-off: failed: …`) and gives failed, waiting
 and late to the copy as an update, at its next free moment, as its own memory: "what I passed on to my work at the computer did
