@@ -23,6 +23,9 @@
 #path = "/voice/"
 # The product label at the top of the call page. Variable: VOICE_LINE_LINE_LABEL.
 #label = "Voice line W"
+# Your name as the talker should address you on a call (`voice-line setup` asks for it). Empty: the talker says "the
+# caller" and uses no name. Variable: VOICE_LINE_LINE_CALLER_NAME.
+#caller_name = ""
 # Shown at the top of the call page, beside the label, when the working session has no name of its own. Empty: the
 # CLI's name (Claude Code, Codex). Variable: VOICE_LINE_LINE_TITLE.
 #title = ""

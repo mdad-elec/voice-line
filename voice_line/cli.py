@@ -9,6 +9,8 @@
     voice-line [--config PATH] capture render|serve   the one-off echo recording tool
     voice-line [--config PATH] install-service [--print]   write this system's service files (systemd, launchd, Task
                                                             Scheduler) for this install; starts nothing
+    voice-line [--config PATH] setup [--answers FILE] [--yes] [--steps a,b]   set the line up step by step (docs/setup.md)
+    voice-line [--config PATH] doctor [--fix]   what is wrong and what to do; --fix adds settings an older file lacks
 
 The configuration is read once, here, before any module that uses it is imported (config.py)."""
 from __future__ import annotations
@@ -44,6 +46,15 @@ def _parser():
     s = sub.add_parser("install-service", help="write this system's service files for the line and the leg (starts nothing)")
     s.add_argument("--print", dest="show", action="store_true", help="print the files instead of writing them")
     s.add_argument("--folder", metavar="DIR", help="write them here instead of the system's place")
+    w = sub.add_parser("setup", help="set the line up step by step: your name, the CLIs, the talker, the models, how a "
+                                     "phone reaches it, sounds, the service, a self-test (docs/setup.md)")
+    w.add_argument("--answers", metavar="FILE", help="answers file (TOML or JSON): no questions asked")
+    w.add_argument("--yes", action="store_true", help="take every default without asking (never installs, downloads, "
+                                                      "starts or changes anything outside the configuration file)")
+    w.add_argument("--steps", metavar="LIST", help="only these steps, comma-separated: name, clis, talker, models, "
+                                                   "reach, sounds, service, selftest")
+    d = sub.add_parser("doctor", help="check the line: configuration, sessions, held messages, CLIs, services, models, key")
+    d.add_argument("--fix", action="store_true", help="add the settings an older configuration file lacks (backed up first)")
     return p
 
 
@@ -80,6 +91,12 @@ def main(argv=None):
         return 2
     if a.command == "init-config":
         return init_config(a.config, force=a.force)
+    if a.command == "setup":            # (reads the file itself: an older or broken one is what it is there to mend)
+        from . import wizard
+        return wizard.main(a.config, answers_file=a.answers, yes=a.yes, steps=a.steps)
+    if a.command == "doctor":
+        from . import doctor
+        return doctor.run(a.config, fix=a.fix)
     cfg = config.load(a.config)
     if a.command == "serve":
         config.apply_model_environment(cfg)
@@ -97,6 +114,9 @@ def main(argv=None):
         print(config.render(cfg))
         for note in getattr(cfg, "deprecated", []):
             print(f"deprecated: {note}", file=sys.stderr)
+        for name in getattr(cfg, "lacking", []):
+            print(f"not in your file: {name} (its default is used; `voice-line doctor --fix` or `voice-line setup` adds "
+                  "it)", file=sys.stderr)
         why = check(cfg)
         if why:
             print(why, file=sys.stderr)
