@@ -11,6 +11,7 @@
                                                             Scheduler) for this install; starts nothing
     voice-line [--config PATH] setup [--answers FILE] [--yes] [--steps a,b]   set the line up step by step (docs/setup.md)
     voice-line [--config PATH] doctor [--fix]   what is wrong and what to do; --fix adds settings an older file lacks
+    voice-line [--config PATH] sounds [--play] [--set NAME] [--state a,b]   the sound sets, listed or played (docs/sounds.md)
 
 The configuration is read once, here, before any module that uses it is imported (config.py)."""
 from __future__ import annotations
@@ -53,6 +54,10 @@ def _parser():
                                                       "starts or changes anything outside the configuration file)")
     w.add_argument("--steps", metavar="LIST", help="only these steps, comma-separated: name, clis, talker, models, "
                                                    "reach, sounds, service, selftest")
+    so = sub.add_parser("sounds", help="the sound sets and the sound of each state; --play plays them (docs/sounds.md)")
+    so.add_argument("--play", action="store_true", help="play them on this machine, at the line's levels")
+    so.add_argument("--set", dest="set_name", metavar="NAME", help="this set instead of sounds.set")
+    so.add_argument("--state", metavar="LIST", help="only these states, comma-separated")
     d = sub.add_parser("doctor", help="check the line: configuration, sessions, held messages, CLIs, services, models, key")
     d.add_argument("--fix", action="store_true", help="add the settings an older configuration file lacks (backed up first)")
     return p
@@ -98,6 +103,9 @@ def main(argv=None):
         from . import doctor
         return doctor.run(a.config, fix=a.fix)
     cfg = config.load(a.config)
+    if a.command == "sounds":
+        from . import sounds_cmd
+        return sounds_cmd.main(cfg, play=a.play, set_name=a.set_name, states=a.state)
     if a.command == "serve":
         config.apply_model_environment(cfg)
         import asyncio
