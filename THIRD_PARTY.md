@@ -4,7 +4,8 @@ The line's own code is licensed under the Apache License, Version 2.0 (see `LICE
 mdad-elec). It uses the components below. The licences are as found in each component's own package metadata, licence file
 or model card; nothing here has been reviewed by a lawyer. Models are not part of this repository: `voice-line
 fetch-models` downloads them from their publishers and prints their licences first. No third-party code, model or audio is
-vendored in this repository.
+vendored in this repository. The six state sounds packaged with the line are its own work, synthesised from scratch
+(`docs/sounds.md`), under the same licence as the code.
 
 ## Attribution notices (required by the licences)
 

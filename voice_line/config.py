@@ -32,6 +32,7 @@ ROOT = PACKAGE.parent
 ROOT_FILE = ROOT / "voice-line.toml"
 ENV_FILE = "VOICE_LINE_CONFIG"
 ENV_PREFIX = "VOICE_LINE_"
+BUILTIN = "builtin:"                # the start of a value naming a sound packaged with the line, e.g. builtin:tool-blip
 EX_CONFIG = 78                      # the exit status of a start refused for its configuration (the units do not restart on it)
 
 
@@ -147,14 +148,14 @@ SCHEMA = [
                      "negative values lower it)."),
     }),
     ("hearing_sound", "The hearing sound: one short sound when the caller's words have ended and are being read", {
-        "on": S(False, "bool", "", "Play it: once per turn of the caller's, when the caller's voice has ended and the caller's words are being read "
-                "(before the line has them), if the line is quiet by then. Never over the line's voice or the caller's. Off by "
-                "default."),
-        "file": S("", "path", "", "The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on "
-                  "this machine. Empty: a generated soft tick. A missing or unreadable file stops the start."),
+        "on": S(True, "bool", "", "Play it: once per turn of the caller's, when the caller's voice has ended and the caller's words are being read "
+                "(before the line has them), if the line is quiet by then. Never over the line's voice or the caller's."),
+        "file": S("builtin:hearing-tick", "path", "", "The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at "
+                  "start on this machine. builtin:<name> is a sound packaged with the line (docs/sounds.md). "
+                  "Empty: a generated soft tick. A missing or unreadable file stops the start."),
         "pitch_semitones": S(0.0, "float", "semitones", "Played this much higher (lower when negative), as a tape "
                              "played faster (slower): pitch and speed change together, so lower is also longer."),
-        "level_db": S(-30.0, "float", "dBFS", "Its loudness: the sound's peak is set to this (0 is full scale). A level "
+        "level_db": S(-17.0, "float", "dBFS", "Its loudness: the sound's peak is set to this (0 is full scale). A level "
                       "at which the line's voice detector would take it for speech stops the start."),
     }),
     ("tool_sound", "The tool-call sound: one sound for each tool call the working session starts", {
@@ -162,17 +163,18 @@ SCHEMA = [
                 "repeat while the call runs). Calls that start together never stack: their sounds play one after another, "
                 "at most max_queued waiting, the rest skipped. Never over the line's voice or the caller's. On every call: the "
                 "WebRTC leg or the page plays it."),
-        "file": S("", "path", "", "The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on "
-                  "this machine. Empty: a generated soft tick. A missing or unreadable file stops the start."),
+        "file": S("builtin:tool-blip", "path", "", "The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at "
+                  "start on this machine. builtin:<name> is a sound packaged with the line (docs/sounds.md). "
+                  "Empty: a generated soft tick. A missing or unreadable file stops the start."),
         "pitch_semitones": S(0.0, "float", "semitones", "Played this much higher (lower when negative), as a tape "
                              "played faster (slower): pitch and speed change together, so lower is also longer."),
-        "level_db": S(-30.0, "float", "dBFS", "Its loudness: the sound's peak is set to this (0 is full scale). A level "
+        "level_db": S(-17.0, "float", "dBFS", "Its loudness: the sound's peak is set to this (0 is full scale). A level "
                       "at which the line's voice detector would take it for speech stops the start."),
         "max_queued": S(3, "int", "sounds", "Tool calls that start while a sound is playing wait for it, at most this many; "
                         "further ones are skipped. A waiting sound not played within 2 s is dropped."),
-        "end_file": S("", "path", "", "A second sound, played once when the tool calls have all finished after running at "
-                      "least end_after_s. Empty: none."),
-        "end_level_db": S(-30.0, "float", "dBFS", "The peak of the end_file sound."),
+        "end_file": S("builtin:tool-end-chirp", "path", "", "A second sound, played once when the tool calls have all finished "
+                      "after running at least end_after_s (builtin:<name> as for file). Empty: none."),
+        "end_level_db": S(-20.0, "float", "dBFS", "The peak of the end_file sound."),
         "end_after_s": S(4.0, "float", "s", "The end_file sound plays only when the tool calls ran at least this long "
                          "(short calls give their start sound only)."),
     }),
@@ -180,18 +182,21 @@ SCHEMA = [
         "on": S(True, "bool", "", "Play it: once when the copy or the working session starts working with no tool call "
                 "running (or when no working sound has started for every_s), and again every every_s while that goes on. "
                 "Never over the line's voice or the caller's; never together with another working sound."),
-        "file": S("", "path", "", "The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at start on "
-                  "this machine. Empty: a generated soft tick. A missing or unreadable file stops the start."),
-        "pitch_semitones": S(-5.0, "float", "semitones", "Played this much higher (lower when negative), as a tape "
+        "file": S("builtin:thinking-boop", "path", "", "The sound: a sound file (any format ffmpeg reads, up to 30 s), decoded at "
+                  "start on this machine. builtin:<name> is a sound packaged with the line (docs/sounds.md). "
+                  "Empty: a generated soft tick. A missing or unreadable file stops the start."),
+        "pitch_semitones": S(0.0, "float", "semitones", "Played this much higher (lower when negative), as a tape "
                              "played faster (slower): pitch and speed change together, so lower is also longer."),
-        "level_db": S(-30.0, "float", "dBFS", "Its loudness: the sound's peak is set to this (0 is full scale). A level "
+        "level_db": S(-20.0, "float", "dBFS", "Its loudness: the sound's peak is set to this (0 is full scale). A level "
                       "at which the line's voice detector would take it for speech stops the start."),
-        "every_s": S(16.0, "float", "s", "While the thinking goes on, the sound starts again this long after the last "
+        "every_s": S(5.0, "float", "s", "While the thinking goes on, the sound starts again this long after the last "
                      "tool-call or thinking sound began."),
-        "steps": S([], "json", "", "The sound evolving over a long piece of work: further sounds, each from a time after the "
+        "steps": S([{"after_s": 8.0, "file": "builtin:thinking-bubble"}, {"after_s": 20.0, "file": "builtin:thinking-arpeggio"}],
+                   "json", "", "The sound evolving over a long piece of work: further sounds, each from a time after the "
                    "work began, for example [{after_s = 8.0, file = \"b.ogg\"}, {after_s = 20.0, file = \"c.ogg\", "
-                   "level_db = -20.0}]. Each step has after_s and file, and may have level_db (default: this section's) "
-                   "and pitch_semitones (default 0). Before the first step: file. At most 8 steps."),
+                   "level_db = -20.0}]. Each step has after_s and file (builtin:<name> as for file), and may have level_db "
+                   "(default: this section's) and pitch_semitones (default 0). Before the first step: file. At most 8 steps; "
+                   "[] for none."),
     }),
     ("hearing", "Hearing the caller: recognisers, and when the caller's turn starts and ends", {
         "engine": S("moonshine", "moonshine|whisper", "", "The first recogniser. whisper needs the whisper extra "
@@ -392,6 +397,8 @@ def _typed(where, setting, value, base):
 def _path(value, base):
     if not value:
         return ""
+    if value.startswith(BUILTIN):       # a sound packaged with the line, not a place on disk (working_sound.packaged)
+        return value
     p = pathlib.Path(value).expanduser()
     return str(p if p.is_absolute() else (base / p))
 
