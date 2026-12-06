@@ -52,6 +52,7 @@ from functools import lru_cache
 import numpy as np
 
 from . import config
+from . import sound_sets as SS
 
 STATES = ("hearing", "tool", "thinking")
 QUIET_AFTER_CALLER_S = config.settings().floor.quiet_after_caller_s
@@ -62,6 +63,8 @@ MAX_STEPS = 8
 FADE_S = 0.015              # a play stopped by a voice fades out over this
 GAP_S = 0.2                 # silence between two working sounds
 STALE_S = 2.0               # a due hearing, tool or tool-end sound not played within this is dropped
+EVENT_STALE_S = 10.0        # an event sound not played within this is dropped (it waits for a voice to end)
+MAX_EVENTS = 3              # event sounds waiting at most; further ones are skipped
 TICK_S, TICK_LO, TICK_HI, TICK_DECAY_S = 0.05, 3000.0, 7000.0, 0.006   # the generated default
 _SEED = 11
 
@@ -92,6 +95,7 @@ class Plan:
     think_every_s: float = 16.0
     max_queued: int = 3
     end_after_s: float = 4.0
+    events: tuple = ()          # the event sounds configured (sound_sets.EVENTS, in that order)
 
     def lengths(self):
         return {n: length_s(n) for n in self.sounds}
@@ -124,29 +128,41 @@ def _step_path(value, cfg):
     return str(p)
 
 
+def _of_set(cfg, section, key, state):
+    """A working sound's file setting: the user's when given (in the file or a variable), else the set's (sounds.set)."""
+    if (section, key) in getattr(cfg, "given", ()):
+        return getattr(getattr(cfg, section), key)
+    return config.BUILTIN + SS.name(cfg.sounds.set, state)
+
+
 def plan_of(cfg):
     """-> Plan from a configuration. Raises SoundError on a step that is not one."""
     h, t, k = cfg.hearing_sound, cfg.tool_sound, cfg.thinking_sound
     sounds = {}
     if h.on:
-        sounds["hearing"] = Sound("hearing", "hearing_sound", resolve(h.file, "hearing_sound.file"), h.pitch_semitones,
-                                  h.level_db)
+        sounds["hearing"] = Sound("hearing", "hearing_sound", resolve(_of_set(cfg, "hearing_sound", "file", "hearing"),
+                                                                      "hearing_sound.file"), h.pitch_semitones, h.level_db)
     if t.on:
-        sounds["tool"] = Sound("tool", "tool_sound", resolve(t.file, "tool_sound.file"), t.pitch_semitones,
-                               t.level_db)
-        if t.end_file:
-            sounds["tool_end"] = Sound("tool_end", "tool_sound", resolve(t.end_file, "tool_sound.end_file"), 0.0,
+        sounds["tool"] = Sound("tool", "tool_sound", resolve(_of_set(cfg, "tool_sound", "file", "tool"), "tool_sound.file"),
+                               t.pitch_semitones, t.level_db)
+        end = _of_set(cfg, "tool_sound", "end_file", "tool_end")
+        if end:
+            sounds["tool_end"] = Sound("tool_end", "tool_sound", resolve(end, "tool_sound.end_file"), 0.0,
                                        t.end_level_db, "tool_sound.end_file", "tool_sound.end_level_db")
     if t.max_queued < 0:
         raise SoundError(f"tool_sound.max_queued: expected 0 or more, got {t.max_queued}")
     steps = []
     if k.on:
-        sounds["thinking"] = Sound("thinking", "thinking_sound", resolve(k.file, "thinking_sound.file"), k.pitch_semitones,
-                                 k.level_db)
+        sounds["thinking"] = Sound("thinking", "thinking_sound", resolve(_of_set(cfg, "thinking_sound", "file", "thinking"),
+                                                                         "thinking_sound.file"), k.pitch_semitones, k.level_db)
         steps.append((0.0, "thinking"))
         if len(k.steps) > MAX_STEPS:
             raise SoundError(f"thinking_sound.steps: at most {MAX_STEPS} steps, got {len(k.steps)}")
-        for i, st in enumerate(k.steps, 1):
+        given = k.steps
+        if ("thinking_sound", "steps") not in getattr(cfg, "given", ()):     # (the default steps: the set's sounds)
+            given = [dict(st, file=config.BUILTIN + SS.name(cfg.sounds.set, f"thinking_{i}"))
+                     for i, st in enumerate(given, 1)]
+        for i, st in enumerate(given, 1):
             key = f"thinking_sound.steps[{i}]"
             extra = set(st) - {"after_s", "file", "level_db", "pitch_semitones"}
             if extra:
@@ -168,7 +184,16 @@ def plan_of(cfg):
             sounds[name] = Sound(name, key, resolve(_step_path(f, cfg), f"{key}.file"), num["pitch_semitones"],
                                  num["level_db"])
             steps.append((float(after), name))
-    return Plan(sounds, tuple(steps), k.every_s, t.max_queued, t.end_after_s)
+    e = cfg.event_sound
+    bad = [x for x in e.states if x not in SS.EVENTS]
+    if bad:
+        raise SoundError(f"event_sound.states: no event {bad[0]!r} (there are: {', '.join(SS.EVENTS)})")
+    events = tuple(x for x in SS.EVENTS if x in e.states) if e.on else ()
+    for x in events:
+        f = getattr(e, x) or config.BUILTIN + SS.name(cfg.sounds.set, x)
+        sounds[x] = Sound(x, "event_sound", resolve(f, f"event_sound.{x}"), 0.0, getattr(e, f"{x}_level_db"),
+                          f"event_sound.{x}", f"event_sound.{x}_level_db")
+    return Plan(sounds, tuple(steps), k.every_s, t.max_queued, t.end_after_s, events)
 
 
 @lru_cache(maxsize=1)
@@ -300,7 +325,8 @@ def allowed(*, floor_open, speaking, caller_open, caller_quiet_s, caller_hold_s=
 
 class Conductor:
     """Pure: which working sound plays when, and when one is stopped (the rules in the module's docstring).
-    step(now, quiet=, hearing=, tool_starts=, tools_running=, thinking=) -> ("play" | "stop", name) or None."""
+    step(now, quiet=, hearing=, tool_starts=, tools_running=, thinking=, events=) -> ("play" | "stop", name) or None.
+    events: {event: how many so far} (cumulative, like tool_starts): each new one is one play of its sound."""
 
     def __init__(self, lengths, *, think_steps=((0.0, "thinking"),), think_every_s=16.0, max_queued=3,
                  end_after_s=4.0, gap_s=GAP_S, stale_s=STALE_S):
@@ -321,6 +347,8 @@ class Conductor:
         self.work_since = None          # when the work (thinking or tool calls, without a break) began
         self.think_due = None
         self.plays = []                 # [(started, name)]
+        self.event_seen = None          # {event: count} as last seen (None: not yet: the call's start is the base)
+        self.event_q = []               # [(due, event)] waiting, oldest first
 
     @classmethod
     def of(cls, p, lengths):
@@ -344,8 +372,16 @@ class Conductor:
         self.plays.append((now, name))
         return ("play", name)
 
-    def step(self, now, *, quiet, hearing=False, tool_starts=0, tools_running=False, thinking=False):
+    def step(self, now, *, quiet, hearing=False, tool_starts=0, tools_running=False, thinking=False, events=None):
         # what became due
+        events = dict(events or {})
+        if self.event_seen is None:
+            self.event_seen = events
+        for ev, n in events.items():
+            for _ in range(max(0, n - self.event_seen.get(ev, 0))):
+                if ev in self.lengths and len(self.event_q) < MAX_EVENTS:
+                    self.event_q.append((now, ev))
+        self.event_seen = events
         if hearing and not self.was_hearing and "hearing" in self.lengths:
             self.hear_due = now
         self.was_hearing = hearing
@@ -377,6 +413,7 @@ class Conductor:
             self.think_due = None
         # what is stale
         self.tool_q = [t for t in self.tool_q if now - t <= self.stale_s]
+        self.event_q = [(t, ev) for t, ev in self.event_q if now - t <= EVENT_STALE_S]
         if self.hear_due is not None and now - self.hear_due > self.stale_s:
             self.hear_due = None
         if self.end_due is not None and now - self.end_due > self.stale_s:
@@ -397,6 +434,8 @@ class Conductor:
             return self._play(now, "hearing")
         if hearing:
             return None             # (the caller's words are being read: the hearing sound only)
+        if self.event_q:
+            return self._play(now, self.event_q.pop(0)[1])
         if self.tool_q:
             self.tool_q.pop(0)
             self.last_work = now

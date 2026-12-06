@@ -84,6 +84,17 @@ class Tools(Base):
         self.assertIn("takes effort", self.orch.call("start_session", {"cli": "codex", "folder": str(self.dir),
                                                                        "prompt": "p", "effort": "max"}))
 
+    def test_a_message_sent_and_a_turn_finished_are_events_with_a_sound(self):
+        events = []
+        self.orch._on_event = events.append
+        h = self.orch.handle("claude", CID)
+        self.orch.call("send_message", {"session": h, "text": "carry on"})
+        self.assertTrue(self.updated(rf"^{h} finished"))
+        self.assertTrue(wait(lambda: "finished" in events))
+        self.assertEqual(events[0], "sent")
+        self.orch.call("send_message", {"session": "z99", "text": "nobody"})          # (refused: no sound)
+        self.assertEqual(events.count("sent"), 1)
+
     def test_send_to_an_idle_session_resumes_it(self):
         h = self.orch.handle("claude", CID)
         self.assertIn("sent to", self.orch.call("send_message", {"session": h, "text": "carry on"}))

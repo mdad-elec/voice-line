@@ -175,6 +175,18 @@ class Sounds_service_selftest(Base):
         self.assertEqual(len(self.m.played), len(set(self.m.played)))      # (each sound once)
         self.assertTrue(self.m.played)
 
+    def test_a_set_is_chosen_and_only_a_state_that_differs_from_it_is_written(self):
+        self.wizard({"sound_set": "warm", "sound.held": "builtin:retro-none-such", "sound.error": "builtin:error-drop",
+                     "sound.tool": "builtin:warm-tool"}, steps=["sounds"])
+        v = self.values()
+        self.assertEqual(v["sounds"]["set"], "warm")
+        self.assertEqual(v["event_sound"]["error"], "builtin:error-drop")         # (differs from warm's: written)
+        self.assertNotIn("file", v.get("tool_sound", {}))                         # (warm's own: left to the set)
+        self.assertNotIn("held", v.get("event_sound", {}))                        # (not a packaged sound: the default)
+        before = self.cfg.read_text()
+        self.wizard({"sound_set": "warm", "sound.error": "builtin:error-drop"}, steps=["sounds"])
+        self.assertEqual(self.cfg.read_text(), before)
+
     def test_the_service_is_written_and_started_only_on_yes_then_its_health_is_checked(self):
         self.wizard({}, steps=["reach", "service"])
         self.assertTrue((self.d / "agents").exists())

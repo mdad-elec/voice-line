@@ -212,6 +212,30 @@ SCHEMA = [
                    "(default: this section's) and pitch_semitones (default 0). Before the first step: file. At most 8 steps; "
                    "[] for none."),
     }),
+    ("sounds", "The sound set: one look for every sound the line makes (docs/sounds.md)", {
+        "set": S("retro", "retro|minimal|warm", "", "The packaged set every state's sound comes from: retro (8-bit, the "
+                 "original sounds), minimal (pure sine tones, short and quiet) or warm (soft mallet tones). A state's own "
+                 "setting (hearing_sound.file, tool_sound.file, ..., event_sound.sent, ...) overrides the set. "
+                 "`voice-line sounds` lists and plays them."),
+    }),
+    ("event_sound", "The event sounds: one short sound when something happens to the work, played once, never over a voice", {
+        "on": S(True, "bool", "", "Play them (on a call only; what happens between calls is told at the next pick-up, "
+                "without a sound)."),
+        "states": S(["sent", "finished", "needs_you", "held", "error"], "list", "", "The events that have a sound: sent "
+                    "(a message of mine went into a session), finished (a session finished its turn), needs_you (a "
+                    "message has not gone in and waits for you), held (a session holds a message for approval), error "
+                    "(a message did not go through, or a session's turn failed)."),
+        "sent": S("", "path", "", "The sent sound: a sound file or builtin:<name>. Empty: the set's (sounds.set)."),
+        "sent_level_db": S(-22.0, "float", "dBFS", "Its peak."),
+        "finished": S("", "path", "", "The finished sound (empty: the set's)."),
+        "finished_level_db": S(-20.0, "float", "dBFS", "Its peak."),
+        "needs_you": S("", "path", "", "The needs-you sound (empty: the set's)."),
+        "needs_you_level_db": S(-18.0, "float", "dBFS", "Its peak."),
+        "held": S("", "path", "", "The held sound (empty: the set's)."),
+        "held_level_db": S(-19.0, "float", "dBFS", "Its peak."),
+        "error": S("", "path", "", "The error sound (empty: the set's)."),
+        "error_level_db": S(-18.0, "float", "dBFS", "Its peak."),
+    }),
     ("hearing", "Hearing the caller: recognisers, and when the caller's turn starts and ends", {
         "engine": S("moonshine", "moonshine|whisper", "", "The first recogniser. whisper needs the whisper extra "
                     "(faster-whisper), which the default install leaves out."),
@@ -479,14 +503,16 @@ def build(values=None, *, env=None, source=None):
         if name.startswith(ENV_PREFIX) and name != ENV_FILE and name not in known:
             raise ConfigError(f"unknown environment variable {name} (the settings and their variables are listed in "
                               "voice-line.example.toml)")
-    out = {}
+    out, given = {}, set()
     for section, keys in SECTIONS.items():
         sec = {}
         for key, setting in keys.items():
             if env_name(section, key) in env:
                 value, at, b = env[env_name(section, key)], env_name(section, key), pathlib.Path.cwd()
+                given.add((section, key))
             elif key in values.get(section, {}):
                 value, at, b = values[section][key], f"{where}: {section}.{key}", base
+                given.add((section, key))
             else:
                 value, at, b = setting.default, f"default {section}.{key}", PACKAGE
                 if setting.kind == "path":
@@ -495,7 +521,8 @@ def build(values=None, *, env=None, source=None):
                     continue
             sec[key] = _typed(at, setting, value, b)
         out[section] = types.SimpleNamespace(**sec)
-    return Config(**out, source=str(source) if source else None, deprecated=notes, lacking=[])
+    # given: the (section, key) set in the file or a variable (a sound set fills only the sounds not given)
+    return Config(**out, source=str(source) if source else None, deprecated=notes, lacking=[], given=given)
 
 
 def user_file():

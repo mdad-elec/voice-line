@@ -1,4 +1,4 @@
-"""The default state sounds: with no sound file set, the line uses the six sounds packaged with it, at the levels of the
+"""The default state sounds: with no sound file set, the line uses the sounds packaged with it (the retro set), at the levels of the
 line it was tuned on; a file of the user's still replaces any of them; the wheel carries them; the generator in
 tools/sounds regenerates them; and nothing personal is in them.
 Run: python3 -m unittest tests.test_default_sounds"""
@@ -19,6 +19,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from voice_line import config  # noqa: E402
 from voice_line import working_sound as WS  # noqa: E402
+from voice_line import sound_sets as SS  # noqa: E402
 
 SOUNDS = ROOT / "voice_line" / "sounds"
 # the mapping: sound name in the plan -> (packaged file, level_db)
@@ -34,7 +35,7 @@ def plan(values=None, env=None):
 class Defaults(unittest.TestCase):
     def test_no_file_set_means_the_packaged_files_at_the_tuned_levels(self):
         p = plan()
-        self.assertEqual(list(p.sounds), list(DEFAULTS))
+        self.assertEqual([n for n in p.sounds if n in SS.WORKING], list(DEFAULTS))     # (then the event sounds)
         for name, (stem, level) in DEFAULTS.items():
             with self.subTest(name):
                 self.assertEqual(p.sounds[name].file, str(SOUNDS / f"{stem}.ogg"))
@@ -53,8 +54,9 @@ class Defaults(unittest.TestCase):
             self.skipTest("not a git checkout")
         self.assertEqual(sorted(r.stdout.split()), ["recording.ogg", "voice_line/sounds/extra.wav", "voice_line/x.ogg"])
 
-    def test_the_packaged_sounds_are_exactly_the_six_the_defaults_use(self):
-        self.assertEqual(sorted(p.name for p in SOUNDS.iterdir()), sorted(f"{s}.ogg" for s, _ in DEFAULTS.values()))
+    def test_the_packaged_sounds_are_exactly_the_sets_sounds_and_the_defaults_are_retro(self):
+        self.assertEqual(sorted(p.name for p in SOUNDS.iterdir()), sorted(f"{s}.ogg" for s in SS.every()))
+        self.assertEqual({n: s for n, (s, _) in DEFAULTS.items()}, {n: SS.SETS["retro"][n] for n in DEFAULTS})
 
     def test_they_decode_and_none_is_taken_for_speech(self):
         """The line's own check at start (working_sound.check_not_speech), for each default at its default level."""
@@ -99,7 +101,7 @@ class UserFilesOverride(unittest.TestCase):
 
     def test_empty_and_steps_turn_the_extras_off_and_an_empty_file_is_the_generated_tick(self):
         p = plan({"tool_sound": {"end_file": ""}, "thinking_sound": {"steps": []}, "hearing_sound": {"file": ""}})
-        self.assertEqual(list(p.sounds), ["hearing", "tool", "thinking"])
+        self.assertEqual([n for n in p.sounds if n in SS.WORKING], ["hearing", "tool", "thinking"])
         self.assertEqual(p.sounds["hearing"].file, "")
         self.assertEqual(p.think_steps, ((0.0, "thinking"),))
 
@@ -130,7 +132,7 @@ class Wheel(unittest.TestCase):
     def test_package_data_names_the_sounds(self):
         data = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]["voice_line"]
         self.assertIn("sounds/*.ogg", data)
-        self.assertEqual(len(list((ROOT / "voice_line").glob("sounds/*.ogg"))), len(DEFAULTS))
+        self.assertEqual(len(list((ROOT / "voice_line").glob("sounds/*.ogg"))), len(SS.every()))
 
     @unittest.skipUnless(importlib.util.find_spec("setuptools"), "setuptools is not installed here")
     def test_a_wheel_build_includes_the_sound_files(self):
@@ -162,7 +164,7 @@ class Generator(unittest.TestCase):
         gen = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(gen)
         first, second = gen.synthesise(), gen.synthesise()
-        self.assertEqual({n for n in first}, {s for s, _ in DEFAULTS.values()})
+        self.assertEqual(sorted(first), SS.every())
         for name, x in first.items():
             with self.subTest(name):
                 np.testing.assert_array_equal(x, second[name])                      # (seeded: the same every time)

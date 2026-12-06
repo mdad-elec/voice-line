@@ -241,6 +241,44 @@ model = ""
 # Before the first step: file. At most 8 steps; [] for none. Variable: VOICE_LINE_THINKING_SOUND_STEPS.
 #steps = [{after_s = 8.0, file = "builtin:thinking-bubble"}, {after_s = 20.0, file = "builtin:thinking-arpeggio"}]
 
+# ---- The sound set: one look for every sound the line makes (docs/sounds.md)
+[sounds]
+# The packaged set every state's sound comes from: retro (8-bit, the original sounds), minimal (pure sine tones, short
+# and quiet) or warm (soft mallet tones). A state's own setting (hearing_sound.file, tool_sound.file, ...,
+# event_sound.sent, ...) overrides the set. `voice-line sounds` lists and plays them. Variable: VOICE_LINE_SOUNDS_SET.
+#set = "retro"
+
+# ---- The event sounds: one short sound when something happens to the work, played once, never over a voice
+[event_sound]
+# Play them (on a call only; what happens between calls is told at the next pick-up, without a sound). Variable:
+# VOICE_LINE_EVENT_SOUND_ON.
+#on = true
+# The events that have a sound: sent (a message of mine went into a session), finished (a session finished its turn),
+# needs_you (a message has not gone in and waits for you), held (a session holds a message for approval), error (a
+# message did not go through, or a session's turn failed). Variable: VOICE_LINE_EVENT_SOUND_STATES.
+#states = ["sent", "finished", "needs_you", "held", "error"]
+# The sent sound: a sound file or builtin:<name>. Empty: the set's (sounds.set). Variable:
+# VOICE_LINE_EVENT_SOUND_SENT.
+#sent = ""
+# Its peak. Unit: dBFS. Variable: VOICE_LINE_EVENT_SOUND_SENT_LEVEL_DB.
+#sent_level_db = -22.0
+# The finished sound (empty: the set's). Variable: VOICE_LINE_EVENT_SOUND_FINISHED.
+#finished = ""
+# Its peak. Unit: dBFS. Variable: VOICE_LINE_EVENT_SOUND_FINISHED_LEVEL_DB.
+#finished_level_db = -20.0
+# The needs-you sound (empty: the set's). Variable: VOICE_LINE_EVENT_SOUND_NEEDS_YOU.
+#needs_you = ""
+# Its peak. Unit: dBFS. Variable: VOICE_LINE_EVENT_SOUND_NEEDS_YOU_LEVEL_DB.
+#needs_you_level_db = -18.0
+# The held sound (empty: the set's). Variable: VOICE_LINE_EVENT_SOUND_HELD.
+#held = ""
+# Its peak. Unit: dBFS. Variable: VOICE_LINE_EVENT_SOUND_HELD_LEVEL_DB.
+#held_level_db = -19.0
+# The error sound (empty: the set's). Variable: VOICE_LINE_EVENT_SOUND_ERROR.
+#error = ""
+# Its peak. Unit: dBFS. Variable: VOICE_LINE_EVENT_SOUND_ERROR_LEVEL_DB.
+#error_level_db = -18.0
+
 # ---- Hearing the caller: recognisers, and when the caller's turn starts and ends
 [hearing]
 # The first recogniser. whisper needs the whisper extra (faster-whisper), which the default install leaves out.

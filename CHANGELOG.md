@@ -5,6 +5,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Sound sets: `sounds.set` picks `retro` (the default: the original six sounds and five new ones), `minimal` (pure sine
+  tones) or `warm` (soft mallet tones) for every state. A state's own setting still wins. All are synthesised by
+  `tools/sounds/make_state_sounds.py`, Apache-2.0 like the code, and each is checked against the voice detector.
+- Event sounds (`[event_sound]`, a level each): sent, finished, needs you, held and error, played once on a call when the
+  hand-off or the orchestrator reports them. `voice-line sounds` lists the sets and plays them at the line's levels;
+  `voice-line setup` asks for a set. `docs/sounds.md`.
 - `voice-line setup`: the line set up step by step, interactive or from an answers file (`--answers`, `--yes`), and safe
   to run again (an existing file is backed up once before the first change). Your name for the talker, the coding CLIs and
   how each takes a message, the talker and its model, the speech models for this machine's memory, how a phone reaches the

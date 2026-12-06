@@ -230,7 +230,8 @@ class Server:
                 CFG, STATE, provider, model, wake=self.wake, on_update=lambda text: self.line.add_update(text), log=log,
                 inbox_post=self.orchestra_post,
                 in_call=lambda: getattr(self, "line", None) is not None and self.line.call_rec is not None,
-                on_tool=lambda name, inp: self.line.add_tool(name, inp))
+                on_tool=lambda name, inp: self.line.add_tool(name, inp),
+                on_event=lambda kind: getattr(self, "line", None) is not None and self.line.add_event(kind))
         elif provider == "codex":
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
             text = caller.with_name((prompt.read_text() if prompt.exists() else "") + codex.CODEX_NOTE, CFG.line.caller_name)
@@ -382,7 +383,8 @@ class Server:
         quiet = working_sound.allowed(floor_open=bool(core.call) and core.floor == C.OPEN and not core.pieces,
                                       speaking=speaking, caller_open=a.det.open, caller_quiet_s=now - caller_at)
         act = self.sound.step(now, quiet=quiet, hearing=reading, tool_starts=self.line.tool_starts,
-                              tools_running=self.line.tools_running(now), thinking=self.line.thinking(now))
+                              tools_running=self.line.tools_running(now), thinking=self.line.thinking(now),
+                              events=self.line.sound_events)
         if act:
             do, name = act
             log(f"{name} sound {do}")
