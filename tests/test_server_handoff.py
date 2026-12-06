@@ -74,11 +74,15 @@ class Server_handoff(unittest.TestCase):
 
     def test_orchestra_posts_to_other_sessions_go_to_their_inbox(self):
         sent = []
-        srv = types.SimpleNamespace(handoff_session=SID, line=types.SimpleNamespace(send_to_session=lambda t: sent.append(t) or (True, "")))
+        srv = types.SimpleNamespace(handoff_session=SID, line=types.SimpleNamespace(
+            send_to_session=lambda t, priority=None: sent.append((t, priority)) or (True, "")))
         self.assertEqual(server.Server.orchestra_post(srv, SID, "stop"), (True, ""))
-        self.assertEqual(sent, ["stop"])
-        with mock.patch.object(doors.ClaudeCodeDoor, "post", lambda self, text: (False, f"inbox of {self.session_id}")):
-            self.assertEqual(server.Server.orchestra_post(srv, "other", "hi"), (False, "inbox of other"))
+        self.assertEqual(server.Server.orchestra_post(srv, SID, "no, not that", "now"), (True, ""))
+        self.assertEqual(sent, [("stop", None), ("no, not that", "now")])     # (steer: Claude Code's own priority now)
+        with mock.patch.object(doors.ClaudeCodeDoor, "post",
+                               lambda self, text, priority=None: (False, f"inbox of {self.session_id} {priority}")):
+            self.assertEqual(server.Server.orchestra_post(srv, "other", "hi"), (False, "inbox of other None"))
+            self.assertEqual(server.Server.orchestra_post(srv, "other", "hi", "now"), (False, "inbox of other now"))
 
 
 class Orchestra_on_windows(unittest.TestCase):

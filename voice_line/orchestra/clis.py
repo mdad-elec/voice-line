@@ -3,6 +3,8 @@
     adapter.start_argv(folder, prompt, settings, title, new_id)   a new session's first turn
     adapter.resume_argv(session, text, settings)                  one more turn of an idle session
     adapter.fork_argv(session, prompt, settings)                  a new session from an existing one (None: the CLI has none)
+    adapter.command_argv(session, name, args, settings, folder)   one of the CLI's slash commands as a headless turn of an
+                                                                  idle session (None: its headless mode runs none)
     adapter.parse(line) -> [event]                                one line of the run's output, as events:
         ("session", id)             the session the run writes (a new one learns its id here)
         ("text", text)              a whole message the session wrote
@@ -11,7 +13,8 @@
     adapter.prompt_via              "stream": a stream-json user message on stdin (kept open for the turn); "stdin": plain
                                     text on stdin, then closed; "argv": on the command line
     adapter.live_input              a message written into a running turn's stdin is taken in by that turn (steer)
-    adapter.user_line(text), adapter.control_line(kind, value)   stream-json lines for the run's stdin (Claude Code)
+    adapter.user_line(text, priority), adapter.control_line(kind, value)   stream-json lines for the run's stdin (Claude
+                                    Code; priority "now" interrupts the running turn and takes the message: docs/cli-commands.md)
 
 Every value here is from the CLI's own help (`--help`) or documentation, as named in docs/orchestrator.md, section 3.
 Nothing here starts a process."""
@@ -67,7 +70,14 @@ class Adapter:
     def models_argv(self):
         return None
 
-    def user_line(self, text):
+    def user_line(self, text, priority=None):
+        return None
+
+    def command_line(self, name, args=""):
+        """A slash command as the CLI reads it typed: `/name args`."""
+        return f"/{name} {args}".strip()
+
+    def command_argv(self, session, name, args, settings, folder=None):
         return None
 
     def control_line(self, kind, value=None):
@@ -108,8 +118,16 @@ class Claude(Adapter):
     def fork_argv(self, session, prompt, settings, folder=None):
         return self._base(settings) + ["--resume", session, "--fork-session"]
 
-    def user_line(self, text):
-        return json.dumps({"type": "user", "message": {"role": "user", "content": text}}, ensure_ascii=False)
+    def user_line(self, text, priority=None):
+        """priority (Claude Code's own field on a user message, 2.1.337): None = the session's default (taken in at the
+        running turn's next step), "now" = interrupts the running turn and takes it at once, "later" = after the turn."""
+        msg = {"type": "user", "message": {"role": "user", "content": text}}
+        if priority:
+            msg["priority"] = priority
+        return json.dumps(msg, ensure_ascii=False)
+
+    def command_argv(self, session, name, args, settings, folder=None):
+        return self.resume_argv(session, self.command_line(name, args), settings, folder)    # (the line on stdin)
 
     def control_line(self, kind, value=None):
         req = {"interrupt": {"subtype": "interrupt"},
@@ -237,6 +255,10 @@ class OpenCode(Adapter):
         return [self.binary, "run", *self._conf(settings), "--session", session, "--fork"] + \
             (["--dir", str(folder)] if folder else []) + ["--", prompt]
 
+    def command_argv(self, session, name, args, settings, folder=None):
+        return [self.binary, "run", *self._conf(settings), "--session", session, "--command", name] + \
+            (["--dir", str(folder)] if folder else []) + (["--", args] if args else [])
+
     def parse(self, line):
         try:
             ev = json.loads(line)
@@ -291,6 +313,9 @@ class Agy(Adapter):
 
     def resume_argv(self, session, text, settings, folder=None):
         return [self.binary, "-p", text, "--conversation", session, *self._conf(settings)]
+
+    def command_argv(self, session, name, args, settings, folder=None):
+        return self.resume_argv(session, self.command_line(name, args), settings, folder)
 
     def parse(self, line):
         try:

@@ -7,7 +7,11 @@
 
 A session is named by a handle (`c3`: the CLI's letter and a number, fixed for the line's life) or by `cli:id`.
 One writer per session: one run at a time here (the runs map), the session's file lock (runs.Run), and a running session
-not run here (a terminal) is never resumed (stores.writers)."""
+not run here (a terminal) is never resumed (stores.writers): a message for it goes in through whatever runs it.
+
+A message goes in at once, through the CLI's own way (docs/cli-commands.md): queue (the default) is the CLI's own queue,
+steer is the CLI's own steer or interrupt. Nothing is held here except where a CLI has no way in from outside while a turn
+I run is going (Codex when its queue refuses, OpenCode with no server found, Antigravity): then it is the next turn."""
 from __future__ import annotations
 
 import json
@@ -21,6 +25,7 @@ import uuid
 from .. import door as doors
 from . import clis as C
 from . import digest as DG
+from . import guide as G
 from . import keys
 from . import ocserver
 from . import index as ix
@@ -51,12 +56,21 @@ TOOLS = {
                        "permission": {"type": "string"}, "title": {"type": "string"}},
         "required": ["cli", "folder", "prompt"]},
     "send_message": {
-        "description": "Send a message to a session. when=now: an idle session is resumed with it at once; a running one "
-                       "is steered (Claude Code takes it at its next step; the others are interrupted and resumed with it). "
-                       "when=after_turn: it waits until the running turn ends. Its replies come back as updates.",
+        "description": "Send a message to a session; it goes in at once, never held. when=queue (default): through the "
+                       "CLI's own queue (a running Claude Code turn takes it at its next step; Codex as its next turn). "
+                       "when=steer: urgent, the CLI's own steer (Claude Code: cuts the running step short and takes it now; "
+                       "where a CLI has none, its turn is interrupted and resumed with it). An idle session starts on it. "
+                       "(now = steer and after_turn = queue, the older names.) Its replies come back as updates.",
         "properties": {"session": {"type": "string"}, "text": {"type": "string"},
-                       "when": {"type": "string", "enum": ["now", "after_turn"]}},
+                       "when": {"type": "string", "enum": ["queue", "steer", "now", "after_turn"]}},
         "required": ["session", "text"]},
+    "run_command": {
+        "description": "Run one of a session's own slash commands (the list per CLI is in my guide: compact, context, "
+                       "init, review, ...), the way that CLI takes it: headless for an idle session, after the running "
+                       "turn for one I run, typed into its terminal. args: the command's arguments.",
+        "properties": {"session": {"type": "string"}, "command": {"type": "string", "description": "e.g. compact"},
+                       "args": {"type": "string"}},
+        "required": ["session", "command"]},
     "stop_session": {
         "description": "Interrupt the session's running turn (and drop what was queued for it).",
         "properties": {"session": {"type": "string"}}, "required": ["session"]},
@@ -81,6 +95,15 @@ TOOLS = {
 ACTIVE_TURNS = 12           # read_session's default for an active session (running, or written to lately)
 CLAUDE_MODELS = "Claude Code takes an alias (fable, opus, sonnet, haiku) or a full model name."
 START_WAIT_S = 20.0         # start and fork wait this long for the new session's id, so the answer carries its handle
+WHEN = {"queue": "queue", "steer": "steer", "now": "steer", "after_turn": "queue"}     # (now, after_turn: older names)
+
+
+class Running(LookupError):
+    """The session has a run here already (it started between a look and a launch)."""
+
+
+class Held(LookupError):
+    """The session's lock is held by another process on this machine (another line's run)."""
 
 
 def _said(settings):
@@ -106,7 +129,7 @@ class Orchestrator:
         self.on_busy = on_busy or (lambda: None)
         self.read_turns, self.index_tokens, self.recent_days = read_turns, index_tokens, recent_days
         self.quiet_s, self.clock = quiet_s, clock
-        self.inbox_post = inbox_post or (lambda sid, text: doors.ClaudeCodeDoor(sid).post(text))
+        self.inbox_post = inbox_post or (lambda sid, text, priority=None: doors.ClaudeCodeDoor(sid).post(text, priority))
         self.on_tool = lambda name, inp: None     # (set by the line: a driven session's tool call, for the call page)
         self.driven = set()                         # (cli, id) the talker sent to or started on this call
         self.oc_find = oc_find or ocserver.find     # (an OpenCode TUI's process, a session -> its server, or None)
@@ -115,11 +138,11 @@ class Orchestrator:
         self.handles, self.keys, self.counts = {}, {}, {}
         self.runs = {}              # (cli, id) -> Run: the one run of each session here
         self.pending = set()        # runs of new sessions whose id has not come yet
-        self.queue = {}             # (cli, id) -> [text]: to send when its turn ends (after_turn)
-        self.urgent = {}            # (cli, id) -> [text]: to send the moment its interrupted turn has stopped (now)
+        self.queue = {}             # (cli, id) -> [text]: its next turn, where its CLI takes nothing from outside mid-turn
+        self.urgent = {}            # (cli, id) -> [text]: to send the moment its interrupted turn has stopped (steer, no steer)
         self.settings = {}          # (cli, id) -> Settings: for its next turn
         self.folders = {}           # (cli, id) -> the folder a session started here runs in
-        self.terminal_wait = {}     # (cli, id) -> [text]: when its turn (by its transcript) has ended
+        self.terminal_wait = {}     # (cli, id) -> [text]: kept from before a restart (pending.json); goes in at once
         # every list above is kept on disk too (pending.json, 0600 in the state folder): a restart loses nothing; what
         # was waiting goes in once the session's turn has ended, as when it was waiting for a terminal
         self.pending_file = self.state / "pending.json"
@@ -315,7 +338,7 @@ class Orchestrator:
         with self.mu:
             q = list(self.urgent.get((cli, sid), [])) + list(self.queue.get((cli, sid), []))
         if q:
-            out.append(f"queued for its turn's end: {len(q)} message(s)")
+            out.append(f"to go in as its next turn: {len(q)} message(s)")
         return out
 
     def t_start_session(self, cli, folder, prompt, model=None, effort=None, permission=None, title=None):
@@ -364,31 +387,76 @@ class Orchestrator:
         folder = (s.folder if s else "") or str(pathlib.Path.home())
         return folder if os.path.isdir(folder) else str(pathlib.Path.home())
 
-    def t_send_message(self, session, text, when="now"):
+    def t_send_message(self, session, text, when="queue"):
         cli, sid = self.resolve(session)
-        a = self._ready(cli)
+        self._ready(cli)
+        mode = WHEN.get(when)
+        if mode is None:
+            raise LookupError("when is queue or steer")
         key, h = (cli, sid), self.handle(cli, sid)
         self.driven.add(key)
-        with self.mu:
-            run = self.runs.get(key)
+        for _ in range(6):                  # (a run here may start or end between the looks)
+            with self.mu:
+                run = self.runs.get(key)
             if run is not None:
-                if when == "after_turn":
-                    self.queue.setdefault(key, []).append(text)
-                    self._save_pending()
-                    return f"queued for {h}: it goes in when its turn ends."
-                if run.steer(text):
-                    run.steered.append(text)
-                    return f"steered into {h}'s running turn: it takes it at its next step."
+                said = self._to_run(cli, sid, h, run, text, mode)
+                if said:
+                    return said
+                run.done.wait(10.0)         # (its input is closed: the process is ending, the next turn is a resume)
+                time.sleep(0.05)
+                continue
+            try:
+                return self._go_in(cli, sid, text, mode)
+            except Running:
+                continue
+        raise LookupError(f"{h} kept starting and ending; send it again")
+
+    def _to_run(self, cli, sid, h, run, text, mode):
+        """A message for a turn I run, the CLI's own way -> what to tell, or None (its input has closed: it is ending)."""
+        key = (cli, sid)
+        if run.adapter.live_input:          # (Claude Code: its stdin; the CLI queues it, or with priority now steers)
+            if not run.steer(text, "now" if mode == "steer" else None):
+                return None
+            run.steered.append(text)
+            return f"steered {h}: it takes it now." if mode == "steer" else f"sent to {h}: it takes it at its next step."
+        if cli == "opencode":               # (a server holding the session: the turn's own loop takes it)
+            srv = self.oc_find(run.pid, sid)
+            if srv is not None:
+                if mode == "steer":
+                    srv.abort(sid)
+                ok, _ = srv.prompt(sid, text)
+                if ok:
+                    return f"steered {h}: it takes it now." if mode == "steer" else f"sent to {h}."
+        if cli == "codex" and mode == "queue":
+            ok, _ = self._codex_queue(sid, text)
+            if ok:
+                return f"sent to {h}: it takes it as its next turn."
+        if mode == "steer":                 # (no steer from outside: the turn is interrupted, then resumed with it)
+            with self.mu:
                 self.urgent.setdefault(key, []).append(text)
-                self._save_pending()
-                run.interrupt()
-                return f"interrupted {h}'s turn; your message goes in as soon as it stops."
+            self._save_pending()
+            run.interrupt()
+            return f"steered {h}: its turn is cut short and it goes on with your message."
+        with self.mu:                       # (no queue from outside: it is the next turn)
+            self.queue.setdefault(key, []).append(text)
+        self._save_pending()
+        return f"sent to {h}: it takes it as its next turn."
+
+    def _go_in(self, cli, sid, text, mode="queue"):
+        """A message for a session no run here has: into whatever process holds it, else a headless turn of its own.
+        Raises Running when a run here has it after all."""
+        h = self.handle(cli, sid)
         state, w = self.state_of(cli, sid)
+        if state == "running":
+            raise Running(f"{h} is already running here")
         if w is not None:
-            return self._to_terminal(cli, sid, h, text, when, w)
+            return self._deliver_terminal(cli, sid, h, text, w, mode)
         s = self._resume_settings(cli, sid)
         folder = self._folder(cli, sid)
-        self._launch(cli, sid, a.resume_argv(sid, text, s, folder), folder, text, s)
+        try:
+            self._launch(cli, sid, self.adapters[cli].resume_argv(sid, text, s, folder), folder, text, s)
+        except Held:                        # (another line's run: through whatever it is)
+            return self._deliver_terminal(cli, sid, h, text, self._writers(cli).get(sid), mode)
         return f"sent to {h}; it is working on it."
 
     def _resume_settings(self, cli, sid):
@@ -410,46 +478,79 @@ class Orchestrator:
                          meta.permission if meta.permission in a.permissions else None)
         return own.merged(s)
 
-    def _to_terminal(self, cli, sid, h, text, when, w):
-        """A session held by another process (the caller's terminal or an app): never resumed (one writer). The message goes in
-        as the caller would type it, into that terminal, where the terminal allows it (keys.find: a tmux pane); otherwise
-        through the CLI's own hand-over to its running process (Claude Code's inbox, codex queue); else it is refused.
-        after_turn while a turn runs (by its transcript): it waits for that turn's end."""
-        if when == "after_turn" and self.turn_open(cli, sid):
-            with self.mu:
-                self.terminal_wait.setdefault((cli, sid), []).append(text)
-            self._save_pending()
-            self._watch_terminal()
-            return f"{h} is in a turn in its terminal: your message goes in when that turn ends."
-        return self._deliver_terminal(cli, sid, h, text, w)
-
-    def _deliver_terminal(self, cli, sid, h, text, w):
-        if cli == "opencode":               # (its own local server: the TUI shows the turn as it runs)
-            srv = self.oc_find(w.pid if w is not None else None, sid)
-            if srv is not None:
-                ok, why = srv.prompt(sid, text)
-                if ok:
-                    return f"sent into {h} through its OpenCode server: its terminal runs it now."
-        target = self.typer(w.pid) if w is not None and w.pid else None
-        if target is not None:
-            ok, why = target.type(text)
-            if ok:
-                return f"typed into {h}'s terminal ({target.how}), as if the caller typed it."
-            fallback = f" (typing failed: {why})"
-        else:
-            fallback = ""
-        if cli == "claude" and w is not None and w.how == "registry":
-            ok, why = self.inbox_post(sid, text)
-            return (f"handed to {h} through its inbox{fallback}: it takes it now if idle, else at its next step." if ok
-                    else f"{h} is open in a terminal and its inbox refused: {why}")
-        if cli == "codex":
+    def _codex_queue(self, sid, text):
+        """Codex's own queue (`codex queue --thread <id> --message <text>`): the process holding the thread takes it as
+        its next turn. -> (ok, why)"""
+        try:
             r = subprocess.run([self.adapters["codex"].binary, "queue", "--thread", sid, "--message", text],
                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-            if r.returncode == 0:
-                return f"queued into {h}{fallback}: it takes it at its next turn."
-            return f"{h} is open in a terminal and Codex refused the queue: {(r.stderr.strip().splitlines() or ['?'])[-1][:160]}"
-        return (f"{h} is open in a terminal ({w.how if w else 'unknown'}){fallback}; its CLI takes no message from "
-                "outside and its terminal cannot be typed into from here, so I do not write into it.")
+        except (OSError, subprocess.TimeoutExpired) as x:
+            return False, type(x).__name__
+        return r.returncode == 0, (r.stderr.strip().splitlines() or [""])[-1][:160]
+
+    def _inbox(self, sid, text, priority=None):
+        return self.inbox_post(sid, text, priority) if priority else self.inbox_post(sid, text)
+
+    def _deliver_terminal(self, cli, sid, h, text, w, mode="queue"):
+        """A session held by another process (the caller's terminal, an app, another line): never resumed beside it (one
+        writer). The message goes in at once through that process, the CLI's own way, in this order:
+            Claude Code   queue: typed (its TUI takes it at the next step), else its inbox; steer: its inbox with priority
+                          now (it cuts the running step short), else typed
+            Codex         queue: codex queue (its next turn), else typed; steer: typed (Enter in its TUI steers), else
+                          codex queue
+            OpenCode      its server (steer: abort first), else typed
+            Antigravity   typed
+        Typed = into the terminal where the terminal allows it (keys.find: a tmux pane)."""
+        steer = mode == "steer"
+        pid = w.pid if w is not None else None
+        target = self.typer(pid) if pid else None
+        whys = []
+
+        def typed():
+            if target is None:
+                return None
+            ok, why = target.type(text)
+            if ok:
+                return f"{'steered' if steer and cli == 'codex' else 'sent to'} {h}: typed into its terminal ({target.how})."
+            whys.append(f"typing: {why}")
+            return None
+
+        def inbox():
+            ok, why = self._inbox(sid, text, "now" if steer else None)
+            if ok:
+                return f"steered {h}: it takes it now." if steer else f"sent to {h}: it takes it at its next step."
+            whys.append(f"inbox: {why}")
+            return None
+
+        def queue():
+            ok, why = self._codex_queue(sid, text)
+            if ok:
+                return f"sent to {h}: it takes it as its next turn."
+            whys.append(f"codex queue: {why}")
+            return None
+
+        def server():
+            srv = self.oc_find(pid, sid)
+            if srv is None:
+                return None
+            if steer:
+                srv.abort(sid)
+            ok, why = srv.prompt(sid, text)
+            if ok:
+                return f"steered {h}: it takes it now." if steer else f"sent to {h} through its OpenCode server."
+            whys.append(f"server: {why}")
+            return None
+
+        ways = {"claude": (inbox, typed) if steer else (typed, inbox),
+                "codex": (typed, queue) if steer else (queue, typed),
+                "opencode": (server, typed)}.get(cli, (typed,))
+        for way in ways:
+            said = way()
+            if said:
+                return said
+        label = self.adapters[cli].label if cli in self.adapters else cli
+        return (f"{h} is open in {label} somewhere I have no way into from here (no tmux pane, no inbox or server), so "
+                f"it did not go in." + (f" [{'; '.join(whys)}]" if whys else ""))
 
     def _watch_terminal(self):
         if getattr(self, "_tw", None) and self._tw.is_alive():
@@ -465,39 +566,32 @@ class Orchestrator:
                     try:
                         self._flush_waiting(key, texts)
                     except Exception as x:  # noqa: BLE001
-                        self.on_update(f"{self.handle(*key)}: a waiting message could not go in yet: {type(x).__name__}")
+                        self.on_update(f"{self.handle(*key)}: a message from before could not go in yet: {type(x).__name__}")
         self._tw = threading.Thread(target=loop, daemon=True)
         self._tw.start()
 
     def _flush_waiting(self, key, texts):
-        """What waits for a session goes in once its turn has ended: into the process holding it (typed, or its own
-        channel), else, nobody holding it, as a headless resume of its own."""
+        """What was kept from before a restart goes in now, the usual way (through whatever holds the session, else a
+        headless turn of its own); a run of it here takes it when that run ends."""
         cli, sid = key
         with self.mu:
             if key in self.runs:
                 return                      # (a run of it here: its end sends what waits, _done)
-        if self.turn_open(cli, sid):
-            return
-        h = self.handle(*key)
-        w = self._writers(cli).get(sid)
-        with self.mu:
             self.terminal_wait.pop(key, None)
         self._save_pending()
-        if w is not None:
-            for t in texts:
-                self.on_update(f"{h}: its turn ended; your waiting message: " + self._deliver_terminal(cli, sid, h, t, w))
-            return
-        text = "\n\n".join(texts)
-        s = self._resume_settings(cli, sid)
-        folder = self._folder(cli, sid)
+        h = self.handle(*key)
         try:
-            self._launch(cli, sid, self.adapters[cli].resume_argv(sid, text, s, folder), folder, text, s)
-            self.on_update(f"{h}: sent your {len(texts)} waiting message(s).")
+            said = self._go_in(cli, sid, "\n\n".join(texts))
+            self.on_update(f"{h}: your {len(texts)} message(s) from before went in: {said}")
+        except Running:
+            with self.mu:
+                self.queue.setdefault(key, [])[:0] = texts
+            self._save_pending()
         except LookupError as x:
             with self.mu:
                 self.terminal_wait.setdefault(key, [])[:0] = texts
             self._save_pending()
-            self.on_update(f"{h}: the waiting message(s) could not go in yet: {x}")
+            self.on_update(f"{h}: your message(s) from before could not go in yet: {x}")
 
     def _save_pending(self):
         with self.mu:
@@ -543,7 +637,7 @@ class Orchestrator:
             self._save_pending()
         if run is not None:
             run.interrupt()
-            return f"stopping {h}" + (f"; dropped {dropped} queued message(s)." if dropped else ".")
+            return f"stopping {h}" + (f"; dropped {dropped} message(s) meant for its next turn." if dropped else ".")
         state, w = self.state_of(cli, sid)
         if w is None:
             return f"{h} is not running."
@@ -567,6 +661,68 @@ class Orchestrator:
             return next((a.get("id") for a in json.loads(r.stdout) if a.get("sessionId") == sid), None)
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return None
+
+    def t_run_command(self, session, command, args=""):
+        cli, sid = self.resolve(session)
+        a = self._ready(cli)
+        parts = (command or "").strip().lstrip("/").split(None, 1)
+        if not parts:
+            raise LookupError("which command?")
+        name, args = parts[0], " ".join(x for x in (parts[1] if len(parts) > 1 else "", args or "") if x).strip()
+        table = G.COMMANDS.get(cli, {})
+        _, where = table.get(name, (None, "any" if cli in G.OPEN_ENDED else "none"))
+        if where == "none":
+            runs = ", ".join(n for n, (_, w) in table.items() if w)
+            return f"{a.label} has no /{name} I can run; it runs: {runs}."
+        if where is None:
+            return f"/{name} needs {a.label}'s own screen (a picker or dialog); I can't run it from here."
+        key, h = (cli, sid), self.handle(cli, sid)
+        self.driven.add(key)
+        line = a.command_line(name, args)
+        with self.mu:
+            run = self.runs.get(key)
+        if run is not None:
+            if run.adapter.live_input and run.steer(line):
+                return f"sent /{name} to {h}: it runs right after its current turn."
+            srv = self.oc_find(run.pid, sid) if cli == "opencode" else None
+            if srv is not None and srv.command(sid, name, args)[0]:
+                return f"sent /{name} to {h}."
+            if cli == "agy":                # (agy -p expands a slash command: its next turn)
+                with self.mu:
+                    self.queue.setdefault(key, []).append(line)
+                self._save_pending()
+                return f"sent /{name} to {h}: it runs as its next turn."
+            return f"/{name} can't go into the turn I'm running for {h}: {a.label} takes commands only between turns."
+        state, w = self.state_of(cli, sid)
+        if w is None and where == "any":
+            argv = a.command_argv(sid, name, args, self._resume_settings(cli, sid), self._folder(cli, sid))
+            if argv is not None:
+                try:
+                    self._launch(cli, sid, argv, self._folder(cli, sid), line, self._resume_settings(cli, sid))
+                    return f"running /{name} in {h}."
+                except Running:
+                    return self.t_run_command(session, name, args)
+                except Held:
+                    w = self._writers(cli).get(sid)
+        return self._command_terminal(cli, sid, h, name, args, line, w, where)
+
+    def _command_terminal(self, cli, sid, h, name, args, line, w, where):
+        """A command for a session another process holds: its OpenCode server, else typed into its terminal (its own
+        screen runs it); an inbox takes messages, not commands."""
+        label = self.adapters[cli].label
+        pid = w.pid if w is not None else None
+        if cli == "opencode" and where == "any":
+            srv = self.oc_find(pid, sid)
+            if srv is not None and srv.command(sid, name, args)[0]:
+                return f"sent /{name} to {h} through its OpenCode server."
+        target = self.typer(pid) if pid else None
+        if target is not None:
+            ok, why = target.type(line)
+            if ok:
+                return f"sent /{name} to {h}: typed into its terminal ({target.how})."
+        if w is None:
+            return f"/{name} runs only in {label}'s own screen, and {h} is not open in one I can type into."
+        return f"{h} is open in a terminal I can't type into (not a tmux pane), so /{name} did not run there."
 
     def _set(self, session, field, value, live_kind=None):
         cli, sid = self.resolve(session)
@@ -611,11 +767,11 @@ class Orchestrator:
             run.got_id.set()
         with self.mu:
             if key is not None and key in self.runs:
-                raise LookupError(f"{self.handle(cli, sid)} is already running here")
+                raise Running(f"{self.handle(cli, sid)} is already running here")
             try:
                 run.start()
             except R.Busy:
-                raise LookupError(f"{self.handle(cli, sid)} is held by another process on this machine") from None
+                raise Held(f"{self.handle(cli, sid)} is run by another process on this machine") from None
             except OSError as x:
                 raise LookupError(f"{a.label} did not start: {type(x).__name__}") from None
             if key is not None:
@@ -659,9 +815,8 @@ class Orchestrator:
             self.pending.discard(run)
             if self.runs.get(key) is run:
                 del self.runs[key]
-            if run.steered and not run.texts:      # (a steer that met the turn's end unread goes in next, first)
-                self.urgent.setdefault(key, [])[:0] = run.steered
-            # what was sent "now" goes alone, at once; what waits for a turn's end then waits for that one's end
+            # (what was written into a Claude Code run's input is the CLI's own: it took it in that process)
+            # what was steered by interrupting goes alone, at once; the rest is the turn after that one
             nxt = (self.urgent.pop(key, None) or self.queue.pop(key, [])) if sid else []
         self._save_pending()
         tools = f", {run.tools} tool calls" if run.tools else ""
@@ -673,19 +828,16 @@ class Orchestrator:
         run.got_id.set()
         self.on_busy()
         if nxt and status != "failed":
-            text = "\n\n".join(nxt)
             try:
-                s = self._resume_settings(cli, sid).merged(self.settings.get(key) or C.Settings())
-                folder = self._folder(cli, sid)
-                self._launch(cli, sid, self.adapters[cli].resume_argv(sid, text, s, folder), folder, text, s)
-                self.on_update(f"{h}: sent your {len(nxt)} waiting message(s).")
+                said = self._go_in(cli, sid, "\n\n".join(nxt))
+                self.on_update(f"{h}: your {len(nxt)} message(s) for its next turn: {said}")
             except LookupError as x:
-                self.on_update(f"{h}: the waiting message(s) could not go in: {x}")
+                self.on_update(f"{h}: your {len(nxt)} message(s) could not go in: {x}")
         elif nxt:
             with self.mu:
                 self.queue.setdefault(key, [])[:0] = nxt
             self._save_pending()
-            self.on_update(f"{h}: {len(nxt)} waiting message(s) kept (it failed); send again to retry.")
+            self.on_update(f"{h}: {len(nxt)} message(s) for its next turn kept (it failed); send again to retry.")
 
     def busy(self):
         with self.mu:

@@ -22,6 +22,15 @@ FAKE = [sys.executable, str(HERE / "fake_harness.py")]
 MARK = "[my phone call c1 · do · read /calls/call-1.txt lines 1-9]"
 
 
+def wait_for(cond, secs=5.0):
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
+
+
 class FakeDoor:
     def __init__(self, there=False, status="idle", record=None):
         self.there, self.status, self.posted, self.ok, self._record = there, status, [], True, record
@@ -29,10 +38,11 @@ class FakeDoor:
     def present(self):
         return l_door.Presence(self.there, "" if self.there else "no live process for the session", 42 if self.there else None)
 
-    def post(self, text):
+    def post(self, text, priority=None):
         if not self.ok:
             return False, "the inbox refused: ConnectionRefusedError"
         self.posted.append(text)
+        self.priorities = getattr(self, "priorities", []) + [priority]
         return True, ""
 
     def record(self):
@@ -101,8 +111,8 @@ class Headless(Base):
         _, _, second = h.send("[my phone call c1 · decided · read x lines 10-12]")
         _, _, third = h.send("[my phone call c1 · ended · record x · last line 13]")
         ev = self.until(h, lambda g: "done" in kinds(g, third), timeout=15)
-        self.assertIn("waiting", kinds(ev, second))                 # (told at once that it waits behind the turn running)
-        self.assertIn("behind", next(e.why for e in ev if e.hid == second and e.kind == "waiting"))
+        self.assertIn("waiting", kinds(ev, second))                 # (told at once that it is the next turn)
+        self.assertIn("next turn", next(e.why for e in ev if e.hid == second and e.kind == "waiting"))
         self.assertEqual(kinds(ev, second)[-2:], ["started", "done"])
         starts = [r for r in self.runs() if r["event"] == "start"]
         ends = [r for r in self.runs() if r["event"] == "end"]
@@ -152,12 +162,38 @@ class Headless(Base):
         ev = self.until(h, lambda g: "done" in kinds(g))
         self.assertEqual(kinds(ev, hid), ["started", "done"])
 
-    def test_a_session_that_stays_open_elsewhere_fails_after_the_hold_time_without_a_run(self):
-        d = self.headless(holder=lambda: "pid 4242", poll_s=0.05, hold_s=0.3)
+    def test_a_session_open_in_another_process_gets_it_through_that_process_at_once(self):
+        door = FakeDoor(there=True)
+        d = self.headless(holder=lambda: "pid 4242", poll_s=0.05, hold_s=0.3, via_holder=door.post)
+        h = H.Handoffs({"headless": d}, mode="headless")
+        ok, why, hid = h.send(MARK)
+        self.assertTrue(ok)
+        self.assertTrue(wait_for(lambda: door.posted))
+        time.sleep(0.5)                                             # (past the hold time: nothing is held, nothing fails)
+        self.assertEqual(door.posted, [MARK])
+        self.assertEqual([e.kind for e in h.poll()], [])            # (no waiting, no failure; the watch confirms it)
+        self.assertEqual(self.runs(), [])                           # (never resumed beside the process holding it)
+
+    def test_a_steer_reaches_the_inbox_with_claude_codes_own_priority(self):
+        door = FakeDoor(there=True)
+        h = H.Handoffs({"inbox": H.InboxDriver(door)}, mode="inbox", door=door)
+        self.assertTrue(h.send("go on")[0])
+        self.assertTrue(h.send("no, not that", "now")[0])
+        self.assertEqual((door.posted, door.priorities), (["go on", "no, not that"], [None, "now"]))
+        d = H.Direct(door)
+        d.send("stop", "now")
+        self.assertEqual(door.priorities[-1], "now")
+
+    def test_a_holder_that_takes_nothing_from_outside_is_told_with_its_own_reason(self):
+        door = FakeDoor(there=True)
+        door.ok = False
+        d = self.headless(holder=lambda: "pid 4242", poll_s=0.05, hold_s=0.3, via_holder=door.post)
         h = H.Handoffs({"headless": d}, mode="headless")
         h.send(MARK)
         ev = self.until(h, lambda g: "failed" in kinds(g))
-        self.assertIn("second writer", ev[-1].why)
+        self.assertIn("took no message from outside", ev[-1].why)
+        self.assertIn("ConnectionRefusedError", ev[-1].why)
+        self.assertNotIn("second writer", ev[-1].why)
         self.assertEqual(self.runs(), [])
 
     def test_an_unknown_folder_is_refused_before_anything_runs(self):

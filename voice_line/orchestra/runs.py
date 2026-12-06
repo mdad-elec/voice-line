@@ -18,6 +18,8 @@ import time
 
 from .. import system
 
+CLOSE_GRACE_S = 2.0     # stream-json (Claude Code): stdin stays open this long after a turn's result with nothing new, so
+                        # input the CLI queued itself (a command or a message that came after the turn) starts its next turn
 
 class Busy(Exception):
     """The session's lock is held by another process on this machine."""
@@ -49,6 +51,8 @@ class Run:
         self.last_out = time.monotonic()
         self._w = threading.Lock()          # (one writer of the run's stdin)
         self._stdin_open = False
+        self._last_write = time.monotonic()
+        self.close_grace_s = CLOSE_GRACE_S
         self._err = b""
 
     @property
@@ -103,10 +107,30 @@ class Run:
             try:
                 self.p.stdin.write((line + "\n").encode())
                 self.p.stdin.flush()
+                self._last_write = time.monotonic()
                 return True
             except OSError:
                 self._stdin_open = False
                 return False
+
+    def _close_later(self):
+        """After a turn's result: stdin closes once nothing has come or gone for close_grace_s and no new turn started (a
+        new turn clears self.end; its own result schedules this again)."""
+        def go():
+            while True:
+                time.sleep(0.1)
+                with self._w:
+                    if not self._stdin_open or self.end is None:
+                        return
+                    if time.monotonic() - max(self.last_out, self._last_write) < self.close_grace_s:
+                        continue
+                    self._stdin_open = False
+                    try:
+                        self.p.stdin.close()
+                    except OSError:
+                        pass
+                    return
+        threading.Thread(target=go, daemon=True).start()
 
     def _close_stdin(self):
         with self._w:
@@ -118,11 +142,13 @@ class Run:
                     pass
 
     # ----------------------------------------------------------------------------------------- acts on the running turn
-    def steer(self, text):
-        """A message into the running turn (only where the CLI takes it in mid-turn). -> True when written."""
-        if not self.adapter.live_input or self.end is not None:
+    def steer(self, text, priority=None):
+        """A message into the running process's input (only where the CLI takes input while it runs: Claude Code), with
+        the CLI's own priority (None: its default, the running turn's next step; "now": it interrupts the turn and takes
+        the message). The CLI queues it itself. -> True when written."""
+        if not self.adapter.live_input:
             return False
-        return self._write(self.adapter.user_line(text))
+        return self._write(self.adapter.user_line(text, priority))
 
     def control(self, kind, value):
         """A setting changed on the running turn (Claude Code: model, permission). -> True when written."""
@@ -195,6 +221,8 @@ class Run:
     def _event(self, ev):
         kind = ev[0]
         if kind == "session":
+            if self.end is not None and self.adapter.prompt_via == "stream":
+                self.end = None             # (a new turn in the same process: input the CLI had queued)
             if self.session_id is None:
                 self.session_id = ev[1]
                 try:
@@ -211,6 +239,6 @@ class Run:
         elif kind == "end":
             self.end = (ev[1], ev[2])
             if self.adapter.prompt_via == "stream":
-                self._close_stdin()         # (the turn is over: the process ends)
+                self._close_later()         # (the turn is over: the process ends, unless the CLI starts what it queued)
         elif kind == "error" and self.end is None:
             self._err = (self._err + ev[1].encode())[-4096:]

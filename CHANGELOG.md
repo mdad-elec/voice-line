@@ -5,6 +5,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Orchestra: the talker's messages go into a session at once, never held by the line and never answered with "busy".
+  `send_message` takes `when = queue` (the default: the CLI's own queue) or `steer` (the CLI's own way to cut in:
+  Claude Code's `priority: "now"`, OpenCode's abort, an interrupt and resume only where a CLI has no steer); `now` and
+  `after_turn` still work. A session another process holds gets the message through that process. A new `run_command`
+  tool runs a session's own slash commands the way its CLI takes them; the guide lists them per CLI. Sources and
+  measurements: `docs/cli-commands.md`.
+- Hand-off: a session another process holds gets the hand-off through that process's inbox at once instead of failing
+  after `handoff.hold_s`.
 - Default state sounds: six sounds made for the line (synthesised from scratch, Apache-2.0 like the code) are packaged and
   used when no sound file is set, so the line has its sounds out of the box. The hearing sound is now on by default; the
   tool sound ends with a chirp after calls that ran 4 s or more; the thinking sound repeats every 5 s and changes at 8 s and

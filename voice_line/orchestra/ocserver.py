@@ -6,6 +6,7 @@ or a shared one); a prompt posted to that server for the session runs a turn the
                                 `pid` (the TUI) and its children, then of every other opencode process; or None
     Server.prompt(sid, text) POST /session/<id>/prompt_async   (204: taken; the turn runs on the server)
     Server.abort(sid)        POST /session/<id>/abort
+    Server.command(sid, name, args)   POST /session/<id>/command {command, arguments}: one of its server-side commands
 
 Read only until a prompt is posted: the port is found through the platform layer (system.py: /proc on Linux, lsof on
 macOS, Get-NetTCPConnection on Windows; nothing where it cannot be told, and then this way is not used), and confirmed
@@ -73,6 +74,12 @@ class Server:
 
     def prompt(self, sid, text):
         status, _ = self._call("POST", f"/session/{sid}/prompt_async", {"parts": [{"type": "text", "text": text}]})
+        if status in (200, 202, 204):
+            return True, ""
+        return False, f"the OpenCode server answered {status or 'nothing'}"
+
+    def command(self, sid, name, args=""):
+        status, _ = self._call("POST", f"/session/{sid}/command", {"command": name, "arguments": args or ""})
         if status in (200, 202, 204):
             return True, ""
         return False, f"the OpenCode server answered {status or 'nothing'}"
