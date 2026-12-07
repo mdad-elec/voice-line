@@ -178,6 +178,47 @@ class OpenCodeAndAgy(unittest.TestCase):
         v = st.read("3c587aa5-f234-4b1e-9d04-3a1f8c2b9e41")
         self.assertIn("no export", v["note"])
 
+    def test_agy_sessions_read_from_their_step_logs_and_subagents_are_not_listed(self):
+        from voice_line.orchestra import transcript as X
+        parent, sub = "1b165986-3279-4b48-a791-0ad1522cc9d3", "a59b7acb-b50b-4fea-a0b9-08509a64ed32"
+        text = ("Saved conversations: 2\n\nID SIZE MODIFIED STATUS TITLE\n"
+                f"{parent}  2.2 MB  2026-12-07 20:20  active  Optimize Voice Repository Code\n"
+                f"{sub}  2.3 MB  2026-12-07 20:18  idle    (untitled)\n")
+        with tempfile.TemporaryDirectory() as d:
+            home = pathlib.Path(d)
+            gen = home / "brain" / parent / ".system_generated"
+            (gen / "logs").mkdir(parents=True)
+            (gen / "subagents").mkdir()
+            (gen / "subagents" / f"{sub}.json").write_text(json.dumps(
+                {"conversationId": sub, "workspaceUris": ["file:///Users/someone/repo"]}))
+            steps = [
+                {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+                 "created_at": "2026-12-07T17:10:15Z",
+                 "content": "<USER_REQUEST>\nAudit the voice repo\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>"},
+                {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                 "created_at": "2026-12-07T17:10:20Z", "content": "",
+                 "tool_calls": [{"name": "run_command", "args": {"CommandLine": "git status"}},
+                                {"name": "write_file", "args": {"Path": "/tmp/audit.md", "Content": "x"}}]},
+                {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                 "created_at": "2026-12-07T17:10:21Z", "content": "Command exited with code 0."},
+                {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                 "created_at": "2026-12-07T17:10:22Z", "content": "written"},
+                {"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                 "created_at": "2026-12-07T17:10:30Z", "content": "The audit is in audit.md."},
+            ]
+            (gen / "logs" / "transcript_full.jsonl").write_text("".join(json.dumps(x) + "\n" for x in steps))
+            st = S.AgyStore("agy", lambda argv, timeout=30: text, home=home)
+            ls = st.list()
+            self.assertEqual([s.id for s in ls], [parent])                  # (the subagent is part of its parent)
+            self.assertEqual(ls[0].folder, "/Users/someone/repo")
+            self.assertTrue(ls[0].path.endswith("transcript_full.jsonl"))
+            evs = X.events("agy", ls[0].path, 0)
+            self.assertEqual([e["k"] for e in evs], ["user", "tool", "tool", "result", "result", "said", "end"])
+            self.assertEqual(evs[0]["text"], "Audit the voice repo")
+            self.assertEqual((evs[1]["cmd"], evs[2]["path"], evs[2]["kind"]), ("git status", "/tmp/audit.md", "edit"))
+            self.assertEqual([e["id"] for e in evs if e["k"] == "result"], ["1.0", "1.1"])
+            self.assertEqual(evs[-2]["text"], "The audit is in audit.md.")
+
     def test_a_missing_cli_lists_nothing(self):
         st = S.OpenCodeStore("opencode", lambda argv, timeout=30: None)
         self.assertEqual(st.list(), [])

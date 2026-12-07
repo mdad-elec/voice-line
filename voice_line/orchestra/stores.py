@@ -571,16 +571,48 @@ def _run_text(argv, timeout=30):
     return r.stdout if r.returncode == 0 else None
 
 
+AGY_HOME = HOME / ".gemini" / "antigravity-cli"
+
+
 class AgyStore:
-    """`agy conversations list` (documented: ID, SIZE, MODIFIED, STATUS active|idle, TITLE). It has no folder and no
-    export, so a read shows the list's row and what the line's own runs of it said (`runs` from the orchestrator)."""
+    """`agy conversations list` (documented: ID, SIZE, MODIFIED, STATUS active|idle, TITLE), joined with what the CLI
+    keeps on disk under ~/.gemini/antigravity-cli: each conversation's step log (brain/<id>/.system_generated/logs/
+    transcript_full.jsonl, one JSON step per line: the session's `path`, read like a Codex rollout), its folder
+    (history.jsonl: the workspace of each prompt) and which conversations are another's subagents
+    (brain/<id>/.system_generated/subagents/<sub id>.json: never listed). Without a step log, a read shows the list's
+    row and what the line's own runs of it said (`own_log`, filled by the orchestrator)."""
     cli = "agy"
     LIST_TTL_S = 20.0
 
-    def __init__(self, binary="agy", run_text=_run_text):
+    def __init__(self, binary="agy", run_text=_run_text, home=None):
         self.binary, self.run_text = binary, run_text
+        self.home = pathlib.Path(home) if home else AGY_HOME
         self._list, self._status, self._at = None, {}, 0.0
         self.own_log = {}           # id -> [turn dict] of the line's own runs (filled by the orchestrator)
+
+    def step_log(self, sid):
+        p = self.home / "brain" / sid / ".system_generated" / "logs" / "transcript_full.jsonl"
+        return str(p) if p.is_file() else ""
+
+    def _subagents(self):
+        return {f.stem for f in self.home.glob("brain/*/.system_generated/subagents/*.json")}
+
+    def _workspaces(self):
+        """id -> folder: the workspace of its prompts (history.jsonl), else the one its subagents were started in."""
+        out = {}
+        for f in self.home.glob("brain/*/.system_generated/subagents/*.json"):
+            try:
+                uris = json.loads(f.read_text()).get("workspaceUris") or []
+            except (OSError, ValueError, AttributeError):
+                continue
+            parent = f.parents[2].name
+            if uris and isinstance(uris[0], str) and uris[0].startswith("file://"):
+                out.setdefault(parent, uris[0][len("file://"):])
+        for r in _lines(self.home / "history.jsonl", 0, 8 << 20):
+            sid, ws = r.get("conversationId"), r.get("workspace")
+            if isinstance(sid, str) and isinstance(ws, str) and ws:
+                out[sid] = ws
+        return out
 
     def available(self):
         from shutil import which
@@ -591,6 +623,7 @@ class AgyStore:
             return self._list
         text = self.run_text([self.binary, "conversations", "list", "--sort", "age", "--limit", "0"]) or ""
         out, status = [], {}
+        subs, folders = self._subagents(), self._workspaces()
         for ln in text.splitlines():
             m = _AGY_ROW.match(ln.strip())
             if not m:
@@ -601,8 +634,14 @@ class AgyStore:
             except ValueError:
                 last = 0.0
             title = "" if title.strip() == "(untitled)" else title.strip()
-            out.append(Session("agy", sid, title=title, last=last, ended=(st == "idle")))
+            path = self.step_log(sid)
+            if path:
+                last = max(last, os.path.getmtime(path))
             status[sid] = st
+            if sid in subs:
+                continue                # (a subagent's conversation: part of its parent's work)
+            out.append(Session("agy", sid, title=title, folder=folders.get(sid, ""), last=last, ended=(st == "idle"),
+                               path=path))
         self._list, self._status, self._at = sorted(out, key=lambda s: s.last, reverse=True), status, time.monotonic()
         return self._list
 

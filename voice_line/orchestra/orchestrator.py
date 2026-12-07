@@ -301,12 +301,12 @@ class Orchestrator:
     def t_read_session(self, session, turns=None, since=None, before=None, full=None, at=None):
         cli, sid = self.resolve(session)
         n = max(1, min(int(turns or self.read_turns), 40))
-        active = cli != "agy" and self._active(cli, sid)
+        active = (cli != "agy" or bool(self.stores[cli].step_log(sid))) and self._active(cli, sid)
         if full is None:                    # (an active session is read deep by default: enough to discuss it)
             full = active
         if active and not turns:
             n = max(n, ACTIVE_TURNS)
-        if cli == "agy":                    # (no transcript to read: the list row and the turns run from here)
+        if cli == "agy" and not self.stores[cli].step_log(sid):     # (no step log on disk: the list row and the turns run from here)
             view = self.stores[cli].read(sid, n)
             if view is None:
                 raise LookupError(f"{cli}:{sid} is not in {self.adapters[cli].label}'s store")
