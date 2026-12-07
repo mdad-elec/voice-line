@@ -5,6 +5,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Hearing: a short sound whose two readings share no word ("Thanks." / "East east east east") is noise the recognisers
+  made words of, and is dropped quietly instead of becoming the caller's turn and cutting my answer. A shared word, the
+  same short answer in other words ("Yeah." / "Yep.") and a Yes/No conflict still reach the call.
 - The talker (orchestra mode) hands long work to the session it belongs to, or starts one, instead of digging through
   transcripts and files itself on the call; when it is not obvious which session should take it, it asks the caller.
 - One-line install and update: `curl -fsSL https://raw.githubusercontent.com/mdad-elec/voice-line/main/install.sh | sh`
