@@ -617,6 +617,9 @@ function onMessage(j) {
 		chatState = j.state || chatState; follow = true; toBottom();
 		drawStage(j.stage); if (j.view) drawView(j.view);
 		if (j.readiness) { srvReady = j.readiness; drawReady(); }
+		// (row ids start again at 1 when the line restarts: what this page saw before is forgotten here, or the new rows
+		// would take the old rows' times and never show. The hello's ages place every row anew.)
+		toolSeen.clear();
 		if (j.tools) onTools(j.tools.rows);
 	} else if (j.type === 'ready') { srvReady = j; drawReady();
 	} else if (j.type === 'tools') { onTools(j.rows);

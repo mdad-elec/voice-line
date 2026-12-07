@@ -5,6 +5,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Page: tool calls under the orb show again after the line restarts. Row ids start again at 1 on a restart, and a page left
+  open across it took the new rows for ones it had seen long ago and never showed them; every hello now resets what it saw.
 - Antigravity open in tmux: the line finds the process that has a conversation open (it holds
   `presence/<id>.lock`) and types the message as keys, since Antigravity's input ignores a bracketed paste. Checked on a
   real agy in tmux: the message started a turn.
