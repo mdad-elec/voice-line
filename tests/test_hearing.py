@@ -86,6 +86,24 @@ class HearingBoundary(unittest.TestCase):
         self.assertFalse(result.accepted)
         self.assertTrue(result.evidence["clarify"])
 
+    def test_short_readings_sharing_no_word_are_noise_not_the_caller(self):
+        # Call c18ef02392a3f1958 (2026-12-07): a far-off sound in a quiet room, read as unrelated short phrases.
+        clean = acoustic(origin="clean_vad", confirmed=False, ref=0)
+        for first, other in (("Thanks.", "East east east east"), ("Yeah.", "Earting."), ("Everything.", "They're great"),
+                             ("That'll be hit.", "You can have a date"), ("Mm-hmm.", "Please leave.")):
+            with self.subTest(first=first):
+                result = decide(clean, (Reading("parakeet", first), Reading("moonshine", other)))
+                self.assertFalse(result.accepted)
+                self.assertFalse(result.evidence["clarify"])      # (no "didn't catch that" for noise)
+                self.assertIn("noise", result.evidence["reason"])
+
+    def test_misheard_speech_and_short_answers_still_reach_the_call(self):
+        clean = acoustic(origin="clean_vad", confirmed=False, ref=0)
+        for first, other in (("Has it started?", "Heather started"), ("Yeah.", "Yep."), ("Yeah.", "Right"),
+                             ("No.", "Nope."), ("I'm not sure if I can do it.", "So, I'm going to give you a little bit more.")):
+            with self.subTest(first=first):
+                self.assertTrue(decide(clean, (Reading("parakeet", first), Reading("moonshine", other))).accepted)
+
     def test_reordered_words_are_not_the_same_witness(self):
         result = decide(acoustic(), (Reading("parakeet", "Do not approve"), Reading("moonshine", "Do approve")))
         self.assertFalse(result.accepted)

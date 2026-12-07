@@ -167,6 +167,37 @@ def agreement_tokens(text):
     return tuple(expanded)
 
 
+# Noise read as words (call c18ef02392a3f1958, 2026-12-07): a far-off sound in a quiet room made the two recognisers
+# hallucinate short, unrelated phrases ("Thanks." / "East east east east", "Yeah." / "Earting.", "That'll be hit." /
+# "You can have a date"). Across 120 two-reading turns in 28 calls, every pair that shared even one word was the caller
+# speaking (often misheard: "Has it started?" / "Heather started"); only short pairs sharing nothing were noise, apart
+# from the same short answer in other words ("Yeah." / "Yep."), which _SAME_ANSWER keeps.
+NOISE_MAX_WORDS = 5
+_SAME_ANSWER = {**{w: "yes" for w in ("yeah", "yes", "yep", "yup", "yea", "ya", "sure", "right", "ok", "okay",
+                                      "mhm", "mmhmm", "mhmm", "uhhuh")},
+                **{w: "no" for w in ("no", "nope", "nah")}}
+
+
+def _answer_words(text):
+    out = set()
+    for w in agreement_tokens(text.replace("-", "")):
+        out.add(_SAME_ANSWER.get(w, w))
+    return out
+
+
+def unrelated_short_readings(texts):
+    """Two or more readings of a short sound that share no word (an answer word counts as its meaning): the recognisers
+    each made words out of noise. A real utterance, even misheard, keeps some word in common."""
+    if len(texts) < 2:
+        return False
+    if max(len(agreement_tokens(t)) for t in texts) > NOISE_MAX_WORDS:
+        return False
+    sets = [_answer_words(t) for t in texts]
+    if all(x <= {"yes", "no"} for x in sets):
+        return False            # ("Yes" / "No" is a real answer heard two ways: the caller is asked again, not ignored)
+    return all(sets) and not set.intersection(*sets)
+
+
 def decide(acoustic: AcousticEvidence, readings: tuple[Reading, ...] = (), *, caller_floor_secs: float = 0.45) -> Hearing:
     """The only boundary admitting caller text, independent of endpoint and duration.
 
@@ -200,6 +231,9 @@ def decide(acoustic: AcousticEvidence, readings: tuple[Reading, ...] = (), *, ca
             # Never collapse the split/join into a single verified phrase.
             lexical_status = "word_boundary_alternative"
             lexical_uncertain = True
+        elif unrelated_short_readings([r.text for r in words]):
+            # Not the caller's words, and not worth a "didn't catch that": noise the recognisers made words of.
+            return uncertain("short readings share no word: noise read as words", clarify=False)
         elif over:
             return uncertain("independent readings disagree during overlapping playback", clarify=True)
         elif any(r.verdict not in ("nothing", "unsure", "error", "short_candidate") for r in words):
