@@ -230,7 +230,7 @@ class Server:
                 CFG, STATE, provider, model, wake=self.wake, on_update=lambda text: self.line.add_update(text), log=log,
                 inbox_post=self.orchestra_post,
                 in_call=lambda: getattr(self, "line", None) is not None and self.line.call_rec is not None,
-                on_tool=lambda name, inp: self.line.add_tool(name, inp),
+                on_tool=(lambda name, inp: self.line.add_tool(name, inp)) if CFG.orchestra.session_tools else None,
                 on_event=lambda kind: getattr(self, "line", None) is not None and self.line.add_event(kind))
         elif provider == "codex":
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")

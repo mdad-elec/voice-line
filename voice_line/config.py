@@ -117,6 +117,8 @@ SCHEMA = [
                           "never reaches further back than this)."),
         "watch_s": S(20.0, "float", "s", "During a call, the active sessions are read again this often; what changed "
                      "reaches the talker between turns."),
+        "session_tools": S(False, "bool", "", "Under the orb (and as tool sounds): also the tool calls of the sessions "
+                           "the talker sent work to on the call. Off: only the call's own tool calls (the talker's)."),
     }),
     ("handoff", "The hand-off: how what the line passes on reaches the working session, and the watch over it "
                 "(docs/handoff.md)", {

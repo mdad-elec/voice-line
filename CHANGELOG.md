@@ -5,6 +5,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- The orb shows only the call's own tool calls. The tool calls of sessions the talker sent work to (a review, an
+  Antigravity plan) no longer appear under the orb or play tool sounds as if the call made them;
+  `orchestra.session_tools = true` brings them back. Their work still reaches the talker between turns.
 - Page: tool calls under the orb show again after the line restarts. Row ids start again at 1 on a restart, and a page left
   open across it took the new rows for ones it had seen long ago and never showed them; every hello now resets what it saw.
 - Antigravity open in tmux: the line finds the process that has a conversation open (it holds

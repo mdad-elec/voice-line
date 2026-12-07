@@ -110,6 +110,9 @@ model = ""
 # During a call, the active sessions are read again this often; what changed reaches the talker between turns. Unit:
 # s. Variable: VOICE_LINE_ORCHESTRA_WATCH_S.
 #watch_s = 20.0
+# Under the orb (and as tool sounds): also the tool calls of the sessions the talker sent work to on the call. Off:
+# only the call's own tool calls (the talker's). Variable: VOICE_LINE_ORCHESTRA_SESSION_TOOLS.
+#session_tools = false
 
 # ---- The hand-off: how what the line passes on reaches the working session, and the watch over it (docs/handoff.md)
 [handoff]

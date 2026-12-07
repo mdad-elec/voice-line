@@ -100,3 +100,13 @@ class AfterARestart(unittest.TestCase):
         # earlier, took the new rows for old ones and never showed them (2026-12-07). Every hello (each socket open) resets.
         hello = PAGE[PAGE.index("if (j.type === 'hello')"):PAGE.index("} else if (j.type === 'ready')")]
         self.assertLess(hello.index("toolSeen.clear()"), hello.index("onTools(j.tools.rows)"))
+
+
+class OnlyTheCallsOwn(unittest.TestCase):
+    def test_other_sessions_tool_calls_stay_off_the_orb_by_default(self):
+        # mdad, 2026-12-07: file writes of sessions the talker had sent work to (a review, an Antigravity plan) showed under
+        # the orb as if the call made them. The orb is the call's own tool calls unless orchestra.session_tools is on.
+        from voice_line import config
+        self.assertFalse(config.build({}, env={}).orchestra.session_tools)
+        server = (HERE.parent / "voice_line" / "server.py").read_text()
+        self.assertIn("if CFG.orchestra.session_tools else None", server)
