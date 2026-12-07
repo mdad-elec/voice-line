@@ -29,8 +29,8 @@ CHUNK = 4 << 20             # a record is read backwards this much at a time ...
 READ_CAP = 64 << 20         # ... at most this much in all
 _TAG = {k: re.compile(rf"<{k}>(.*?)</{k}>", re.S) for k in ("task-id", "status", "summary", "result")}
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path",
-              "edit": "filePath", "write": "filePath", "patch": "filePath"}
-AGENT_TOOLS = ("Agent", "Task", "spawn_agent", "task")
+              "edit": "filePath", "write": "filePath", "patch": "filePath", "write_file": "file_path"}
+AGENT_TOOLS = ("Agent", "Task", "spawn_agent", "task", "invoke_subagent")
 _CMD_KINDS = [  # (kind, pattern over a shell command), the first that matches
     ("pr", re.compile(r"\bgh\s+pr\s+(create|merge|close|ready)\b")),
     ("commit", re.compile(r"\bgit\b[^|;&]*\bcommit\b")),
@@ -85,6 +85,11 @@ def age(s):
     return f"{max(1, s // 60)} min" if s < 3600 else f"{s // 3600} h {s % 3600 // 60} min"
 
 
+def row_at(r):
+    """A record row's time: Claude Code and Codex stamp `timestamp`, Antigravity's step log `created_at`."""
+    return ts(r.get("timestamp") or r.get("created_at"))
+
+
 def rows_since(path, since, chunk=CHUNK, cap=READ_CAP):
     """The record's rows from about `since` on (read backwards by chunks until a row older than `since` is seen), and
     the byte offset the read ended at (for a Follower)."""
@@ -96,11 +101,11 @@ def rows_since(path, since, chunk=CHUNK, cap=READ_CAP):
     while start > 0 and size - start < cap:
         start = max(0, start - chunk)
         rows = S._lines(path, start, size - start + 1)
-        first = next((ts(r.get("timestamp")) for r in rows if ts(r.get("timestamp"))), None)
+        first = next((row_at(r) for r in rows if row_at(r)), None)
         if first is not None and first < since:
             break
     rows = S._lines(path, start, size - start + 1)
-    return [r for r in rows if (ts(r.get("timestamp")) or since) >= since], size
+    return [r for r in rows if (row_at(r) or since) >= since], size
 
 
 def consequence(name, cmd, path):
@@ -260,9 +265,58 @@ class _Codex:
         return e
 
 
+_AGY_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+# Antigravity's tool arguments -> the names _tool() reads (what the call is about)
+_AGY_ARGS = {"CommandLine": "command", "Path": "file_path", "Prompt": "prompt", "Message": "message", "Action": "description"}
+
+
+class _Agy:
+    """Antigravity's step log (brain/<id>/.system_generated/logs/transcript_full.jsonl): one step per line with
+    step_index, source (USER_EXPLICIT | MODEL | SYSTEM), type, status, created_at. USER_INPUT is the caller's prompt
+    (inside <USER_REQUEST>); PLANNER_RESPONSE is the model's text and/or tool_calls [{name, args}]; each GENERIC step
+    that follows is one tool's result, in call order. A response with text and no tool call ends the turn."""
+
+    def __init__(self):
+        self.last, self.pending = 0.0, []
+
+    def rows(self, rows):
+        out = []
+        for r in rows:
+            at = row_at(r)
+            at = self.last = at if at is not None else self.last
+            kind, src, text = r.get("type"), r.get("source"), (r.get("content") or "").strip()
+            if kind == "USER_INPUT":
+                m = _AGY_REQUEST.search(text)
+                said = (m.group(1) if m else text).strip()
+                if said:
+                    out.append({"k": "user", "at": at, "text": said})
+            elif kind == "PLANNER_RESPONSE":
+                calls = r.get("tool_calls") if isinstance(r.get("tool_calls"), list) else []
+                if text:
+                    out.append({"k": "said", "at": at, "text": text})
+                for n, c in enumerate(calls):
+                    c = c if isinstance(c, dict) else {}
+                    args = c.get("args") if isinstance(c.get("args"), dict) else {}
+                    inp = {_AGY_ARGS[k]: v for k, v in args.items() if k in _AGY_ARGS and isinstance(v, str)}
+                    tid = f"{r.get('step_index')}.{n}"
+                    self.pending.append(tid)
+                    out.append(_tool(at, tid, c.get("name"), inp))
+                if text and not calls:
+                    out.append({"k": "end", "at": at})
+            elif kind == "GENERIC" and src == "MODEL" and self.pending:
+                out.append({"k": "result", "at": at, "id": self.pending.pop(0), "text": text,
+                            "error": r.get("status") not in (None, "DONE") or bool(_FAILED.search(text[:4000]))})
+        return out
+
+
+def _parser(cli):
+    return _Claude() if cli == "claude" else _Codex() if cli == "codex" else _Agy() if cli == "agy" else None
+
+
 def events(cli, path, since):
     rows, _ = rows_since(path, since)
-    return _Claude().rows(rows) if cli == "claude" else _Codex().rows(rows) if cli == "codex" else []
+    p = _parser(cli)
+    return p.rows(rows) if p else []
 
 
 def opencode_events(export):
@@ -299,7 +353,7 @@ class Follower:
 
     def __init__(self, cli, path, since):
         self.cli, self.path = cli, str(path)
-        self.parser = _Claude() if cli == "claude" else _Codex()
+        self.parser = _parser(cli) or _Codex()
         rows, self.offset = rows_since(path, since)
         self.events = self.parser.rows(rows)
         try:

@@ -5,6 +5,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Antigravity sessions read like Codex ones: the line reads each conversation's step log on disk
+  (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`), so `read_session`, the call's
+  digest and live updates show its prompts, replies, tool calls and results, not only the turns run from the line. Its
+  folder comes from `history.jsonl` (or its subagents), and subagent conversations are no longer listed as sessions.
 - Hearing: a short sound whose two readings share no word ("Thanks." / "East east east east") is noise the recognisers
   made words of, and is dropped quietly instead of becoming the caller's turn and cutting my answer. A shared word, the
   same short answer in other words ("Yeah." / "Yep.") and a Yes/No conflict still reach the call.
