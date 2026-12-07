@@ -37,11 +37,18 @@ class Tmux:
     def __init__(self, pane, binary="tmux"):
         self.pane, self.binary = pane, binary
 
-    def type(self, text):
+    def type(self, text, paste=True):
+        """paste: a bracketed paste then Enter (multi-line text stays one message). paste=False: the text typed as keys,
+        its line breaks as spaces, then Enter: for a TUI that ignores a bracketed paste (Antigravity 1.5: the paste never
+        reached its input, typed keys did)."""
         buf = f"voice-line-{os.getpid()}"
-        steps = [([self.binary, "load-buffer", "-b", buf, "-"], text),
-                 ([self.binary, "paste-buffer", "-p", "-d", "-b", buf, "-t", self.pane], None),
-                 ([self.binary, "send-keys", "-t", self.pane, "Enter"], None)]
+        if paste:
+            steps = [([self.binary, "load-buffer", "-b", buf, "-"], text),
+                     ([self.binary, "paste-buffer", "-p", "-d", "-b", buf, "-t", self.pane], None),
+                     ([self.binary, "send-keys", "-t", self.pane, "Enter"], None)]
+        else:
+            steps = [([self.binary, "send-keys", "-t", self.pane, "-l", " ".join(text.split())], None),
+                     ([self.binary, "send-keys", "-t", self.pane, "Enter"], None)]
         for argv, data in steps:
             try:
                 r = subprocess.run(argv, input=data, capture_output=True, text=True, timeout=10)

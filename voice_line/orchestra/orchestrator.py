@@ -117,6 +117,18 @@ def _home_short(path):
     return "~" + p[len(home):] if p == home or p.startswith(home + "/") else p
 
 
+KEYS_NOT_PASTE = {"agy"}      # CLIs whose TUI takes typed keys but not a bracketed paste (keys.Tmux.type)
+
+
+def _type_into(target, cli, text):
+    if cli in KEYS_NOT_PASTE:
+        try:
+            return target.type(text, paste=False)
+        except TypeError:           # (a target that only pastes)
+            pass
+    return target.type(text)
+
+
 class Orchestrator:
     def __init__(self, state_dir, *, clis=C.CLIS, on_update=None, on_busy=None, stores=None, adapters=None,
                  read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None,
@@ -577,7 +589,7 @@ class Orchestrator:
         def typed():
             if target is None:
                 return None
-            ok, why = target.type(text)
+            ok, why = _type_into(target, cli, text)
             if ok:
                 return f"{'steered' if steer and cli == 'codex' else 'sent to'} {h}: typed into its terminal ({target.how})."
             whys.append(f"typing: {why}")
@@ -786,7 +798,7 @@ class Orchestrator:
                 return f"sent /{name} to {h} through its OpenCode server."
         target = self.typer(pid) if pid else None
         if target is not None:
-            ok, why = target.type(line)
+            ok, why = _type_into(target, cli, line)
             if ok:
                 return f"sent /{name} to {h}: typed into its terminal ({target.how})."
         if w is None:

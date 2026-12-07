@@ -5,6 +5,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Antigravity open in tmux: the line finds the process that has a conversation open (it holds
+  `presence/<id>.lock`) and types the message as keys, since Antigravity's input ignores a bracketed paste. Checked on a
+  real agy in tmux: the message started a turn.
 - Antigravity sessions read like Codex ones: the line reads each conversation's step log on disk
   (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`), so `read_session`, the call's
   digest and live updates show its prompts, replies, tool calls and results, not only the turns run from the line. Its

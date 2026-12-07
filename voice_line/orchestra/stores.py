@@ -657,9 +657,22 @@ class AgyStore:
             view["note"] = "Antigravity has no export command: only turns run from this line can be read."
         return view
 
+    def holder(self, sid):
+        """The process that has the conversation open: it holds presence/<id>.lock open while it runs (None: unknown)."""
+        lock = self.home / "presence" / f"{sid}.lock"
+        if not lock.exists():
+            return None
+        try:
+            r = subprocess.run(["lsof", "-t", str(lock)], capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        pids = [int(x) for x in r.stdout.split() if x.isdigit()]
+        return pids[0] if pids else None
+
     def writers(self, own=()):
         self.list()
-        return {sid: Writer(None, "terminal", "active", "agy list") for sid, st in self._status.items() if st == "active"}
+        return {sid: Writer(self.holder(sid), "terminal", "active", "agy list + presence lock")
+                for sid, st in self._status.items() if st == "active"}
 
 
 STORES = {"claude": ClaudeStore, "codex": CodexStore, "opencode": OpenCodeStore, "agy": AgyStore}

@@ -10,6 +10,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import unittest.mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -69,6 +70,17 @@ class ThroughTmux(unittest.TestCase):
                 self.assertIn(b"run the tests", out.read_bytes())
             finally:
                 subprocess.run([str(tmux), "kill-server"], capture_output=True)
+
+    def test_typed_as_keys_for_a_tui_that_ignores_a_paste(self):
+        # Antigravity 1.5: a bracketed paste never reached its input; typed keys did (checked on a real agy in tmux).
+        ran = []
+
+        class Run:
+            returncode, stderr, stdout = 0, "", ""
+
+        with unittest.mock.patch.object(keys.subprocess, "run", lambda argv, **k: ran.append(argv) or Run()):
+            self.assertEqual(keys.Tmux("%3").type("check the\nlogs", paste=False), (True, ""))
+        self.assertEqual(ran, [["tmux", "send-keys", "-t", "%3", "-l", "check the logs"], ["tmux", "send-keys", "-t", "%3", "Enter"]])
 
 
 if __name__ == "__main__":
