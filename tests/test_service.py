@@ -73,8 +73,10 @@ class Each_system(unittest.TestCase):
 
 
 class The_command(unittest.TestCase):
-    def run_cli(self, *args, cwd=None):
+    def run_cli(self, *args, cwd=None, home=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith("VOICE_LINE_")}
+        if home is not None:            # (an empty home: no ~/.config/voice-line/voice-line.toml of an installed line)
+            env["HOME"] = str(home)
         return subprocess.run([sys.executable, "-m", "voice_line", *args], env={**env, "PYTHONPATH": str(ROOT)},
                               capture_output=True, text=True, timeout=60, cwd=cwd)
 
@@ -93,7 +95,7 @@ class The_command(unittest.TestCase):
     @unittest.skipIf((ROOT / "voice-line.toml").exists(), "a voice-line.toml at the checkout's root is found by default")
     def test_it_needs_the_configuration_file(self):
         with tempfile.TemporaryDirectory() as d:
-            r = self.run_cli("install-service", "--print", cwd=d)
+            r = self.run_cli("install-service", "--print", cwd=d, home=d)
         self.assertEqual(r.returncode, 78, r.stderr)
         self.assertIn("--config", r.stderr)
 
