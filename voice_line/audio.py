@@ -547,7 +547,8 @@ class Audio:
         reading at a time, never while the final readings run, never of a sound the gate has not confirmed over my voice."""
         d = self.det
         early = getattr(self, "early", None)
-        early_running = bool(early is not None and early.job is not None and not early.job.done())
+        early_job = early.job if early is not None else None    # (a Job record: its reading is the task inside it)
+        early_running = bool(early_job is not None and early_job.task is not None and not early_job.task.done())
         if PARTIAL_EVERY_S <= 0 or not d.open or d.turn is None or self.reader_busy or early_running:
             return
         if (self.partial_job is not None and not self.partial_job.done()) or getattr(d, "silence", 0.0) >= PARTIAL_PAUSE_S:
