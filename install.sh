@@ -81,9 +81,12 @@ main() {
     say "$("$vl" --version 2>/dev/null || echo installed) at $vl"
     case ":$PATH:" in *":$bin:"*) ;; *) say "add $bin to your PATH (uv tool update-shell, or pipx ensurepath)" ;; esac
 
-    # An update restarts the line's services when they run this install (a call in progress ends). Services that run
-    # another copy (a checkout's .venv, say) are left alone and named.
+    # An update waits for any active call to end (via GET /api/state) unless VOICE_LINE_RESTART_NOW=yes, then restarts
+    # the line's services when they run this install. Services running another copy (a checkout's .venv) are left alone.
     if [ $mode = update ]; then
+        if [ "${VOICE_LINE_RESTART_NOW:-no}" != yes ]; then
+            "$vl" restart --wait-only || true
+        fi
         real_vl=$(cd "$(dirname "$vl")" && pwd -P)/$(basename "$vl")
         if [ $os = macos ]; then
             for s in local.voice-line local.voice-line-rtc; do

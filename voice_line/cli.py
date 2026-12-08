@@ -12,6 +12,7 @@
     voice-line [--config PATH] setup [--answers FILE] [--yes] [--steps a,b]   set the line up step by step (docs/setup.md)
     voice-line [--config PATH] doctor [--fix]   what is wrong and what to do; --fix adds settings an older file lacks
     voice-line [--config PATH] sounds [--play] [--set NAME] [--state a,b]   the sound sets, listed or played (docs/sounds.md)
+    voice-line [--config PATH] restart [--no-wait] [--wait-only]   restart services once any active call ends
 
 The configuration is read once, here, before any module that uses it is imported (config.py)."""
 from __future__ import annotations
@@ -60,6 +61,11 @@ def _parser():
     so.add_argument("--state", metavar="LIST", help="only these states, comma-separated")
     d = sub.add_parser("doctor", help="check the line: configuration, sessions, held messages, CLIs, services, models, key")
     d.add_argument("--fix", action="store_true", help="add the settings an older configuration file lacks (backed up first)")
+    r = sub.add_parser("restart", help="restart the line and WebRTC services, waiting for any active call to finish first")
+    r.add_argument("--no-wait", action="store_true", help="restart immediately without waiting for an active call to end")
+    r.add_argument("--wait-only", action="store_true", help="wait until no call is active and exit without restarting")
+    r.add_argument("--poll", type=float, default=2.0, metavar="SECS", help="seconds between active-call checks (default: 2)")
+    r.add_argument("--timeout", type=float, default=0.0, metavar="SECS", help="give up after SECS if a call is still active (0: wait indefinitely)")
     return p
 
 
@@ -138,6 +144,9 @@ def main(argv=None):
             return config.EX_CONFIG
         from . import service
         return service.install(pathlib.Path(cfg.source).resolve(), show=a.show, folder=a.folder)
+    elif a.command == "restart":
+        from . import service
+        return service.restart(cfg, wait=not a.no_wait, wait_only=a.wait_only, poll_s=a.poll, timeout_s=a.timeout)
     elif a.command == "capture":
         config.apply_model_environment(cfg)
         from . import capture

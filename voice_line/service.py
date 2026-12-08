@@ -15,12 +15,18 @@ Every file runs `voice-line --config <file> serve` (the line) or `... rtc` (the 
 configuration exits 78: systemd does not restart it; launchd and Task Scheduler do, after their own wait."""
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import shutil
+import subprocess
 import sys
+import time
+from urllib.parse import quote
+from urllib.request import urlopen
 from xml.sax.saxutils import escape
 
+from . import config as cfg_mod
 from . import system
 
 LABELS = {"serve": "voice-line", "rtc": "voice-line-rtc"}
@@ -43,7 +49,7 @@ def cli_path(platform=None):
     base = {"launchd": ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"],
             "systemd": ["~/.local/bin", "/usr/local/bin", "/usr/bin", "/bin"]}.get(platform.service.kind, [])
     found = []
-    for tool in ("claude", "codex", "node", "opencode", "agy"):
+    for tool in ("claude", "codex", "node", "opencode", "agy", "gemini"):
         hit = shutil.which(tool)
         if hit and os.path.dirname(hit) not in found:
             found.append(os.path.dirname(hit))
@@ -173,4 +179,106 @@ def install(config, show=False, folder=None, out=print):
         tmp.write_text(text, encoding="utf-16" if name.endswith(".xml") else "utf-8")
         os.replace(tmp, p)
     out(f"written (not started, not loaded at login): {', '.join(files)} in {where}\nnext:\n{steps}")
+    return 0
+
+
+def _page_key(cfg):
+    if cfg.line.key_command:
+        return cfg_mod.secret("", cfg.line.key_command)
+    try:
+        return pathlib.Path(cfg.line.key_file).expanduser().read_text().strip()
+    except OSError:
+        return ""
+
+
+def _fetch_state(url, timeout=3.0):
+    try:
+        with urlopen(url, timeout=timeout) as r:
+            if r.status != 200:
+                return None
+            return json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def active_call(cfg, fetch=_fetch_state):
+    """Query the live server's GET /api/state -> active call id, or None when idle / unreachable."""
+    key = _page_key(cfg)
+    if not key:
+        return None
+    url = f"http://127.0.0.1:{cfg.line.port}/api/state?k={quote(key)}"
+    data = fetch(url)
+    if not isinstance(data, dict):
+        return None
+    call = data.get("call")
+    return str(call) if call else None
+
+
+def wait_for_idle(cfg, *, poll_s=2.0, timeout_s=0.0, fetch=_fetch_state, sleep=time.sleep, out=print):
+    """Wait until no call is active on the running line. Returns True when idle, False on timeout."""
+    announced = None
+    deadline = (time.monotonic() + timeout_s) if timeout_s > 0 else None
+    while True:
+        call = active_call(cfg, fetch=fetch)
+        if not call:
+            if announced is not None:
+                out(f"voice-line: call {announced} ended; safe to restart.")
+            return True
+        if call != announced:
+            out(f"voice-line: call {call} is active; waiting for it to end...")
+            announced = call
+        if deadline is not None and time.monotonic() >= deadline:
+            out(f"voice-line: timed out waiting for call {call} to end; restart aborted.")
+            return False
+        sleep(max(0.2, poll_s))
+
+
+def _run_cmd(argv, timeout=20):
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as x:
+        return 1, type(x).__name__
+
+
+def restart(cfg, *, wait=True, wait_only=False, poll_s=2.0, timeout_s=0.0, platform=None, run=_run_cmd,
+            fetch=_fetch_state, sleep=time.sleep, out=print):
+    """Gracefully restart voice-line services after waiting for any active call to finish."""
+    if wait and not wait_for_idle(cfg, poll_s=poll_s, timeout_s=timeout_s, fetch=fetch, sleep=sleep, out=out):
+        return 1
+    if wait_only:
+        return 0
+    platform = platform or system.HERE
+    kind = platform.service.kind
+    restarted = []
+    if kind == "launchd":
+        uid = os.getuid()
+        for label in ("local.voice-line", "local.voice-line-rtc"):
+            rc, _ = run(["launchctl", "print", f"gui/{uid}/{label}"], timeout=10)
+            if rc != 0:
+                continue
+            rc, msg = run(["launchctl", "kickstart", "-k", f"gui/{uid}/{label}"], timeout=20)
+            if rc == 0:
+                restarted.append(label)
+                out(f"restarted {label}")
+            else:
+                out(f"failed to restart {label}: {msg or rc}")
+                return 1
+    elif kind == "systemd":
+        for unit in ("voice-line", "voice-line-rtc"):
+            rc, _ = run(["systemctl", "--user", "is-active", "--quiet", unit], timeout=10)
+            if rc != 0:
+                continue
+            rc, msg = run(["systemctl", "--user", "restart", unit], timeout=20)
+            if rc == 0:
+                restarted.append(unit)
+                out(f"restarted {unit}")
+            else:
+                out(f"failed to restart {unit}: {msg or rc}")
+                return 1
+    else:
+        out(f"automatic service restart is not supported on {platform.name}; restart the line manually.")
+        return 1
+    if not restarted:
+        out("no running voice-line services found.")
     return 0
