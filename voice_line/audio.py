@@ -18,6 +18,7 @@ from dataclasses import dataclass
 import math
 import os
 import re
+import statistics
 import struct
 import threading
 import time
@@ -140,6 +141,47 @@ def second_reading(pcm):
 def first_reading(pcm, speech_secs):
     h = EARS.transcribe(pcm, speech_secs)
     return (h.text or "").strip(), h.avg_logprob
+
+
+FAR_MARGIN_DB = CFG.hearing.far_margin_db  # a turn this much under the caller's own voice level is a distant sound
+FAR_MIN_TURNS = 3                   # the caller's level is known after this many of the caller's turns
+FAR_KEEP = 20                       # the caller's level: the median of the last this many
+
+
+class CallerLevel:
+    """The caller's own voice level: the median voiced loudness (dBFS) of the caller's recent turns the line took, measured on
+    clean sound only (never over my voice, whose echo would raise it). A distant voice, a television or people nearby reach the
+    phone's microphone well under the caller's own close voice; the voice detector hears speech in them all the same.
+    Kept for the process: one caller, one phone."""
+
+    def __init__(self, margin_db=None, min_turns=FAR_MIN_TURNS, keep=FAR_KEEP):
+        self.margin_db = FAR_MARGIN_DB if margin_db is None else margin_db
+        self.min_turns = min_turns
+        self.levels = collections.deque(maxlen=keep)
+
+    def add(self, db):
+        if db is not None and math.isfinite(db):
+            self.levels.append(float(db))
+
+    def ref(self):
+        return statistics.median(self.levels) if len(self.levels) >= self.min_turns else None
+
+    def too_far(self, db):
+        r = self.ref()
+        return bool(self.margin_db > 0 and r is not None and db is not None and db < r - self.margin_db)
+
+
+CALLER_LEVEL = CallerLevel()
+
+
+def voiced_level_db(windows, vad_on=None):
+    """Voiced loudness (dBFS) of acoustic-history windows (n, energy, voice confidence): the mean energy of the voiced
+    windows (all windows when none is voiced). None for no windows."""
+    if not windows:
+        return None
+    vad_on = E.VAD_ON if vad_on is None else vad_on
+    es = [x[1] for x in windows if x[2] >= vad_on] or [x[1] for x in windows]
+    return round(10.0 * math.log10(max(sum(es) / len(es), 1e-12)), 1)
 
 
 PARTIAL_EVERY_S = CFG.hearing.partial_every_s   # a reading of the caller's open turn for the page this often
@@ -542,6 +584,16 @@ class Audio:
         caller_turn = bool(det is not None and det.open) or getattr(self, "reader_busy", False) or bool(readings is not None and not readings.empty())
         return now - getattr(self, "raw_voice_at", -1e9) < NEAR_QUIET_S or caller_turn
 
+    def _open_turn_far(self, turn_bytes):
+        """Is the caller's open turn so far a distant sound (CallerLevel)? Measured on its windows in the acoustic history;
+        never over my voice (the echo would raise it: the gate's own checks hold there)."""
+        hearing = getattr(self, "hearing", None)
+        hist = getattr(hearing, "acoustic_history", None)
+        if not hist or CALLER_LEVEL.ref() is None or (getattr(self, "by_gate", None) is not None):
+            return False
+        n = max(1, int(turn_bytes // (E.WIN * 2)))
+        return CALLER_LEVEL.too_far(voiced_level_db(list(hist)[-n:]))
+
     def _maybe_partial(self):
         """Round 4: the caller's words on the page while the caller speaks. Every PARTIAL_EVERY_S of new turn audio (from 0.4 s of voice), one
         reading at a time, never while the final readings run, never of a sound the gate has not confirmed over my voice."""
@@ -558,6 +610,8 @@ class Audio:
             return                          # (round 6: a sound over my voice with no near-end voice is my echo: never shown)
         if len(d.turn) - self.partial_len < PARTIAL_EVERY_S * 32000 or len(d.turn) < 0.3 * 32000:
             return
+        if self._open_turn_far(len(d.turn)):
+            return                          # (a distant sound: nothing of it on the page)
         self.partial_len = len(d.turn)
         if len(d.turn) - self.p_seg > PARTIAL_SEG_S * 32000 and self.p_last:
             self.p_frozen.append(self.p_last)           # (that segment's words stay as they are on the caller's page)
@@ -645,7 +699,7 @@ class Audio:
             vad_max = round(max(x[2] for x in ac_hist), 3)
             voiced_es = [x[1] for x in ac_hist if x[2] >= E.VAD_ON] or [x[1] for x in ac_hist]
             mean_e = sum(voiced_es) / len(voiced_es)
-            voiced_rms_db = round(10.0 * math.log10(max(mean_e, 1e-12)), 1)
+            voiced_rms_db = voiced_level_db(ac_hist)
             noise_e = max(getattr(self.hearing, "noise_e", 1e-6), 1e-12)
             snr_db = round(10.0 * math.log10(max(mean_e, 1e-12) / noise_e), 1)
         return K.AcousticEvidence(
@@ -714,6 +768,18 @@ class Audio:
         if t_end is not None:               # (round 4: the core's quiet runs from the caller's last voice, not from this moment)
             result.evidence["voice_ended_ago"] = round(max(0.0, time.monotonic() - t_end), 3)
         more = more or self.det.open or self.reader_busy or not self.readings.empty()
+        over_me = bool(acoustic.reference_windows) and acoustic.over_my_voice(C.YIELD_SECS)
+        level, ref = acoustic.voiced_rms_db, CALLER_LEVEL.ref()
+        self.log(f"turn level: voiced {level} dBFS, snr {acoustic.snr_db} dB, voice max {acoustic.vad_max}, "
+                 f"the caller's voice {'not known yet' if ref is None else f'{ref:.1f} dBFS'}"
+                 f"{', over my voice' if over_me else ''}")
+        result.evidence["caller_level_db"] = ref
+        if not over_me and CALLER_LEVEL.too_far(level):
+            why = (f"a distant sound: {level} dBFS, {ref - level:.1f} dB under the caller's own voice "
+                   f"({ref:.1f} dBFS; the margin is {CALLER_LEVEL.margin_db:g} dB)")
+            self.log(f"hearing not admitted: {why}")
+            self.emit(C.HearingUncertain({**result.evidence, "reason": why, "clarify": False}, more=more))
+            return
         if near is not None and acoustic.reference_windows and acoustic.over_my_voice(C.YIELD_SECS):
             # a sound that began over my voice (or its tail) is the caller's exactly when the two kept echo guards admit it: the
             # canceller AND the gate agreed (near), and its words are not the text I was speaking then (own text). Design
@@ -753,6 +819,8 @@ class Audio:
             self.emit(C.HearingUncertain({**result.evidence, "reason": "my own words came back", "clarify": False}, more=more))
             return
         if result.accepted:
+            if not over_me:
+                CALLER_LEVEL.add(level)     # (the caller's own voice, on clean sound: what a distant sound is measured against)
             self.emit(C.CallerTurnEnd(result.text, result.other, result.confidence,
                                    result.confidence_other, acoustic.clip_secs, more,
                                    evidence=result.evidence))

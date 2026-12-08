@@ -310,6 +310,10 @@ model = ""
 #vad_on_voice = 0.8
 # Voice needed before the caller's turn opens. Unit: s. Variable: VOICE_LINE_HEARING_START_S.
 #start_s = 0.2
+# A turn this much quieter than the caller's own voice (the median of the turns the line took from the caller, once it
+# has three) is a distant sound: a voice across the room, a television, people nearby. It is not read, not shown and
+# not answered. 0 turns it off. Unit: dB. Variable: VOICE_LINE_HEARING_FAR_MARGIN_DB.
+#far_margin_db = 12.0
 # Silence before the end-of-turn model is first asked. Unit: s. Variable: VOICE_LINE_HEARING_PAUSE_S.
 #pause_s = 0.5
 # Silence at which the end-of-turn model is asked again. Unit: s. Variable: VOICE_LINE_HEARING_HOLD_S.

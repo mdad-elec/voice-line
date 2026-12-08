@@ -253,6 +253,9 @@ SCHEMA = [
         "vad_on": S(0.5, "float", "probability", "Voice activity that opens the caller's turn."),
         "vad_on_voice": S(0.8, "float", "probability", "The same while the line's voice is playing."),
         "start_s": S(0.2, "float", "s", "Voice needed before the caller's turn opens."),
+        "far_margin_db": S(12.0, "float", "dB", "A turn this much quieter than the caller's own voice (the median of the "
+                           "turns the line took from the caller, once it has three) is a distant sound: a voice across the "
+                           "room, a television, people nearby. It is not read, not shown and not answered. 0 turns it off."),
         "pause_s": S(0.5, "float", "s", "Silence before the end-of-turn model is first asked."),
         "hold_s": S(1.0, "float", "s", "Silence at which the end-of-turn model is asked again."),
         "fast_prob": S(0.95, "float", "probability", "End-of-turn probability at which a short sound ends at the first "
