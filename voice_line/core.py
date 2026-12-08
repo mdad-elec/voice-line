@@ -410,10 +410,17 @@ class Core:
         return any(p.state != "held" for p in self.pieces)
 
     # ----- calls
+    def _reset_call_state(self):
+        self.floor, self.ducked, self.pieces, self.over = OPEN, False, [], False
+        self.paused, self.near_cut_at = False, None
+        self.false_cut, self.false_cut_open = [], False
+        self.prepared, self.long_turn, self.dc_owed = None, False, False
+        self.talk_from, self.caller_last, self.voice_on_at, self.last_post_at = None, -1e9, -1e9, None
+
     def _on_CallStart(self, i):
         if self.call:
             return
-        self.floor, self.ducked, self.pieces, self.over = OPEN, False, [], False
+        self._reset_call_state()
         self._append("event", what="call_start", call=i.call)
         for uid, line in list(self.owed.items()):
             self._speak(line, [uid], kind="back")
@@ -428,7 +435,7 @@ class Core:
         if self.ducked:
             self.ducked = False
             self._out.append(Unduck())
-        self.floor, self.over = OPEN, False
+        self._reset_call_state()
         pending = [u for u in self.utterances if u not in self.ended]
         self._append("event", what="call_end", why=i.why, pending=pending)
 
@@ -471,8 +478,12 @@ class Core:
     def _on_CallerTurnEnd(self, i):
         if not self.call:
             return
-        self._pause_was_callers("the caller's words")
-        self._settle_cut()                  # (the caller's words: the cut was real)
+        if is_confirmation(i.text):
+            if self.paused:
+                self._unpause("backchannel")
+        else:
+            self._pause_was_callers("the caller's words")
+            self._settle_cut()              # (the caller's words: the cut was real)
         # (2026-12-04) a long turn is the caller's stretch of talk, not the last piece of it: a long answer is cut into pieces at
         # every 0.6 s pause, each under LONG_TURN_S, so the long quiet never applied inside it and, once the caller's words were
         # read sooner, the line started speaking in the caller's thinking pauses (3 Dec bench: 5 of 30 long turns, was 2 of 30)
@@ -664,10 +675,13 @@ class Core:
         self._hold(list(p["us"]), told=p["back"])
 
     def _on_Tick(self, i):
+        if not self.call:
+            return
         if (self.near_cut_at is not None and self.false_cut_open and self._at - self.near_cut_at >= NEAR_RESUME_S
                 and self.floor not in (CALLER, BOTH)):
             self._resume_false_cut()        # (near-end voice, but no turn of the caller's opened: not the caller)
-        if self.paused and self._at - self.near_cut_at >= NEAR_RESUME_S and self.floor not in (CALLER, BOTH):
+        if (self.paused and self.near_cut_at is not None and self._at - self.near_cut_at >= NEAR_RESUME_S
+                and self.floor not in (CALLER, BOTH)):
             self._unpause("no turn of the caller's opened")
 
     # ----- my voice

@@ -410,7 +410,8 @@ function drawRow(r, live) {
 		e.children[2].textContent = running ? '' : bad ? r.status : '';
 	} else if (r.kind === 'image') {
 		if (fresh) { e = el('figure', (live ? 'ct-row ' : '') + 'ct-shot'); var th = el('span', 'ct-shot-thumb'), img = new Image(); img.alt = r.alt || 'Image from the agent'; img.loading = 'lazy'; if (r.w && r.h) { img.width = r.w; img.height = r.h; }
-			img.onload = toBottom; img.src = r.src + '&k=' + encodeURIComponent(KEY); th.appendChild(img); e.appendChild(th); }
+			var safeSrc = (typeof r.src === 'string' && /^\/(?!\/)/.test(r.src)) ? r.src : '';
+			img.onload = toBottom; if (safeSrc) img.src = safeSrc + (safeSrc.indexOf('?') >= 0 ? '&' : '?') + 'k=' + encodeURIComponent(KEY); th.appendChild(img); e.appendChild(th); }
 	} else if (r.kind === 'card') {
 		if (fresh) e = el('div', (live ? 'ct-row ' : '') + 'ct-card');
 		drawCard(e, r.card);
@@ -432,7 +433,11 @@ function showName(label, name) {
 	if (name != null) $('title').textContent = name;
 	document.title = [$('label').textContent, $('title').textContent].filter(Boolean).join(' · ');
 }
-var base = Q.get('linebase') || (RTC_ROUTE ? VOICE_LINE_PATHS.line + '/' : (RTC_BASE ? RTC_BASE + '/' : '/')), LINE_HOST = Q.get('linehost') || location.host;
+var _rawHost = Q.get('linehost');
+var _allowedHost = _rawHost && (_rawHost === location.host || /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(_rawHost));
+var _rawBase = Q.get('linebase');
+var _allowedBase = _rawBase && /^\/(?!\/)/.test(_rawBase) ? _rawBase : null;
+var base = _allowedBase || (RTC_ROUTE ? VOICE_LINE_PATHS.line + '/' : (RTC_BASE ? RTC_BASE + '/' : '/')), LINE_HOST = _allowedHost ? _rawHost : location.host;
 function send(obj) {
 	if (obj.type === 'text') {
 		if (!call.on) { localNote('Start your call to send a message.', 'local-text'); return false; }
@@ -485,7 +490,7 @@ function drawStage(j) {
 	$('stageTitle').textContent = j.title || ''; $('stageBody').innerHTML = md(String(j.md || '').slice(0, 20000)); st.classList.add('on'); st.scrollTop = 0;
 }
 $('stageClose').addEventListener('click', function () { $('stage').classList.remove('on'); send({ type: 'stage_close' }); });
-window.addEventListener('online', function () { life('network online'); connect(); });
+window.addEventListener('online', function () { life('network online'); connect(); if (call.on && call.rtc && call.pc && call.pc.connectionState !== 'connected') restartRtcIce('online'); });
 
 /* ---------- the screen is a pure view of the line's state. One message carries all of it: the last lines as they are (what the caller
    said, what I said as it was played, what I read, what I gave the agent, the agent's word), the items still open, the reads in
@@ -620,6 +625,7 @@ function onMessage(j) {
 		// (row ids start again at 1 when the line restarts: what this page saw before is forgotten here, or the new rows
 		// would take the old rows' times and never show. The hello's ages place every row anew.)
 		toolSeen.clear();
+		toolRows = [];
 		if (j.tools) onTools(j.tools.rows);
 	} else if (j.type === 'ready') { srvReady = j; drawReady();
 	} else if (j.type === 'tools') { onTools(j.rows);
@@ -716,8 +722,11 @@ async function startCall(rejoinId) {
    The lock is the browser's to give, and it is taken away whenever the page is hidden: asked again each time it is shown. */
 async function keepAwake() {
 	if (!navigator.wakeLock) { life('no screen wake lock in this browser: the screen may lock during the call'); return; }
-	try { call.wake = await navigator.wakeLock.request('screen'); life('screen wake lock held'); call.wake.addEventListener('release', function () { life('screen wake lock released'); }); }
-	catch (e) { life('screen wake lock refused (' + (e && e.name) + ')'); }
+	try {
+		var w = await navigator.wakeLock.request('screen');
+		if (!call.on) { try { await w.release(); } catch (e) {} return; }
+		call.wake = w; life('screen wake lock held'); call.wake.addEventListener('release', function () { life('screen wake lock released'); });
+	} catch (e) { life('screen wake lock refused (' + (e && e.name) + ')'); }
 }
 /* The microphone, taken again. After an iPhone audio interruption (a call, Siri, another app's sound) or the page coming
    back, the old track can stay "live" yet give silence, or stop feeding the capture: the line then hears nothing while the caller
@@ -745,6 +754,7 @@ async function micAgain(why) {
 	try {
 		life('taking the microphone again (' + why + '): ' + micState());
 		var s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+		if (!call.on) { s.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); return; }
 		var nt = s.getAudioTracks()[0], old = call.stream;
 		nt.enabled = !call.muted && !call.paused;           /* (the caller's Mute or Pause stays as the caller set it) */
 		if (call.rtc) {
@@ -885,6 +895,38 @@ rtcDiagEnv = rtcDiagGuard(rtcDiagEnv, 'env'); rtcDiagTrack = rtcDiagGuard(rtcDia
 rtcDiagOffer = rtcDiagGuard(rtcDiagOffer, 'sdp'); rtcDiagUrls = rtcDiagGuard(rtcDiagUrls, 'urls'); rtcDiagCand = rtcDiagGuard(rtcDiagCand, 'cand');
 rtcDiagUrl = rtcDiagGuard(rtcDiagUrl, 'url'); rtcDiagFamily = rtcDiagGuard(rtcDiagFamily, 'family');
 function dcSend(o) { if (call.dc && call.dc.readyState === 'open') { call.dc.send(JSON.stringify(o)); return true; } return false; }
+function fetchOptsWithTimeout(opts, ms) {
+	if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+		return Object.assign({}, opts || {}, { signal: AbortSignal.timeout(ms) });
+	}
+	return opts || {};
+}
+async function restartRtcIce(why) {
+	if (!call.on || !call.rtc || !call.pc || !call.leg || call.iceRestartBusy) return;
+	call.iceRestartBusy = true;
+	try {
+		var pc = call.pc;
+		life('rtcdiag ice-restart (' + why + ')');
+		var offer = await pc.createOffer({ iceRestart: true });
+		await pc.setLocalDescription(offer);
+		await new Promise(function (r) { if (pc.iceGatheringState === 'complete') return r(); var prev = pc.onicegatheringstatechange; pc.onicegatheringstatechange = function () { if (pc.iceGatheringState === 'complete') { pc.onicegatheringstatechange = prev; r(); } }; setTimeout(r, 3000); });
+		var res = await fetch(RTC_LEG + '/offer?leg=' + encodeURIComponent(call.leg) + '&k=' + encodeURIComponent(KEY),
+			fetchOptsWithTimeout({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type }) }, 15000));
+		if (res.ok && call.pc === pc) {
+			var ans = await res.json();
+			await pc.setRemoteDescription({ sdp: ans.sdp, type: ans.type });
+			life('rtcdiag ice-restart answer applied');
+		}
+	} catch (e) { life('rtcdiag ice-restart failed: ' + (e && e.name)); }
+	finally { call.iceRestartBusy = false; }
+}
+function attachAudioResumeFallback() {
+	var resume = function () {
+		if (call.ctx && call.ctx.state !== 'running') { try { call.ctx.resume(); } catch (e) {} }
+		if (audioEl && audioEl.srcObject) { audioEl.play().catch(function () {}); }
+	};
+	window.addEventListener('pointerdown', resume, { once: true });
+}
 async function startRtc() {
 	call.starting = true; callBtn.setAttribute('aria-busy', 'true');
 	var T0 = performance.now(), dgSent = false, dgOffer = [];
@@ -899,7 +941,7 @@ async function startRtc() {
 	call.stream = stream; call.rtc = true; call.muted = call.paused = false; holdDraw();
 	var kq = '?k=' + encodeURIComponent(KEY);
 	var ice = [], ft = performance.now(), fst = 'none';
-	try { var ir = await fetch(RTC_LEG + '/ice' + kq); fst = String(ir.status); ice = await ir.json(); }
+	try { var ir = await fetch(RTC_LEG + '/ice' + kq, fetchOptsWithTimeout({}, 10000)); fst = String(ir.status); ice = await ir.json(); }
 	catch (e) { dg('relay-list', 'failed status ' + fst + ' ' + Math.round(performance.now() - ft) + 'ms ' + (e && e.name) + ': ' + String(e && e.message).slice(0, 80) + ' online ' + navigator.onLine); life('no relay list (' + (e && e.name) + '): direct paths only'); }
 	if (fst !== 'none') dg('relay-list', 'status ' + fst + ' ' + Math.round(performance.now() - ft) + 'ms entries ' + (ice && ice.length) + ' urls ' + rtcDiagUrls(ice) + (Array.isArray(ice) && ice.length ? '' : ' (json failed or empty)'));
 	var pc = new RTCPeerConnection({ iceServers: ice, iceTransportPolicy: Q.get('relay') === '1' ? 'relay' : 'all' });
@@ -934,13 +976,17 @@ async function startRtc() {
 	}
 	pc.ontrack = function (e) {
 		var rs = e.streams[0] || new MediaStream([e.track]);
-		audioEl.srcObject = rs; audioEl.muted = false; audioEl.play().catch(function (er) { life('the voice would not play (' + (er && er.name) + '): tap the page'); });
+		audioEl.srcObject = rs; audioEl.muted = false; audioEl.play().catch(function (er) { life('the voice would not play (' + (er && er.name) + '): tap the page'); attachAudioResumeFallback(); });
 		if (call.ctx) { call.analyser = call.ctx.createAnalyser(); call.analyser.fftSize = 512; try { call.ctx.createMediaStreamSource(rs).connect(call.analyser); } catch (er) { call.analyser = null; } }
 	};
 	pc.onconnectionstatechange = function () {
 		var s = pc.connectionState; life('call path ' + s);
-		if (s === 'connected') { var n = rowEls.get('local-rtc'); if (n) { n.remove(); rowEls.delete('local-rtc'); } }
-		else if (s === 'disconnected') localNote('The call’s connection is unsteady. It is trying again…', 'local-rtc');
+		if (s === 'connected') { clearTimeout(call.iceRestartTimer); var n = rowEls.get('local-rtc'); if (n) { n.remove(); rowEls.delete('local-rtc'); } }
+		else if (s === 'disconnected') {
+			localNote('The call’s connection is unsteady. It is trying again…', 'local-rtc');
+			clearTimeout(call.iceRestartTimer);
+			call.iceRestartTimer = setTimeout(function () { if (call.pc === pc && pc.connectionState === 'disconnected') restartRtcIce('disconnected'); }, 2000);
+		}
 		else if (s === 'failed' && call.on) { localNote('The call dropped: no path reached the line. Press Call to try again.', 'local-rtc'); endCall(true); }
 	};
 	var dc = pc.createDataChannel('control'); call.dc = dc;
@@ -955,8 +1001,8 @@ async function startRtc() {
 	dgSent = true;
 	pc.oniceconnectionstatechange = function () { life('ice ' + pc.iceConnectionState); };
 	var res, ot = performance.now();
-	try { res = await fetch(RTC_LEG + '/offer' + kq, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, ua: navigator.userAgent,
-		diag: ('wait ' + dgWait + ' gathering ' + pc.iceGatheringState + ' events ' + (dgOffer.join(',') || 'none') + ' sdp ' + dgSdp + ' relay-list ' + fst + ' ' + rtcDiagEnv()).slice(0, 900) }) }); }
+	try { res = await fetch(RTC_LEG + '/offer' + kq, fetchOptsWithTimeout({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, ua: navigator.userAgent,
+		diag: ('wait ' + dgWait + ' gathering ' + pc.iceGatheringState + ' events ' + (dgOffer.join(',') || 'none') + ' sdp ' + dgSdp + ' relay-list ' + fst + ' ' + rtcDiagEnv()).slice(0, 900) }) }, 20000)); }
 	catch (e) { dg('offer-post', 'failed ' + Math.round(performance.now() - ot) + 'ms ' + (e && e.name) + ': ' + String(e && e.message).slice(0, 80) + ' online ' + navigator.onLine + ' page ' + document.visibilityState); throw e; }
 	dg('offer-post', 'status ' + res.status + ' ' + Math.round(performance.now() - ot) + 'ms');
 	setTimeout(function () { if (call.pc === pc && pc.connectionState !== 'connected') rtcDiagStats(pc, stream, dg); }, 19000);

@@ -88,11 +88,14 @@ def log(*a):
 
 class Page:
     def __init__(self, ws):
-        self.ws, self.q, self.closed = ws, asyncio.Queue(), False
+        self.ws, self.q, self.closed = ws, asyncio.Queue(maxsize=512), False
 
     def post(self, m):
         if not self.closed:
-            self.q.put_nowait(m)
+            try:
+                self.q.put_nowait(m)
+            except asyncio.QueueFull:
+                pass
 
     async def pump(self):
         try:
@@ -230,7 +233,7 @@ class Server:
                 CFG, STATE, provider, model, wake=self.wake, on_update=lambda text: self.line.add_update(text), log=log,
                 inbox_post=self.orchestra_post,
                 in_call=lambda: getattr(self, "line", None) is not None and self.line.call_rec is not None,
-                on_tool=lambda name, inp: self.line.add_tool(name, inp),
+                on_tool=(lambda name, inp: self.line.add_tool(name, inp)) if CFG.orchestra.session_tools else None,
                 on_event=lambda kind: getattr(self, "line", None) is not None and self.line.add_event(kind))
         elif provider == "codex":
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
@@ -519,8 +522,7 @@ class Server:
         if self.line.core.call:
             self.line.feed(C.CallEnd("the line restarted"))
         self.line.boot()                    # (on the loop: it feeds the core, which posts the view)
-        asyncio.ensure_future(self.door_loop())
-        asyncio.ensure_future(self.held_loop())
+        self._bg_tasks = [asyncio.create_task(self.door_loop()), asyncio.create_task(self.held_loop())]
         if NO_AUDIO:
             self.ready["protocol"] = True
             self.page_state()
@@ -560,6 +562,9 @@ def make_app():
         boot = asyncio.ensure_future(srv.boot())
         yield
         boot.cancel()
+        for t in getattr(srv, "_bg_tasks", ()):
+            t.cancel()
+        await asyncio.gather(boot, *getattr(srv, "_bg_tasks", ()), return_exceptions=True)
         await srv.end_call("the line is stopping")
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -568,7 +573,7 @@ def make_app():
     def ok(q):
         try:
             token = page_key()
-        except OSError:
+        except Exception:  # noqa: BLE001 (OSError, TimeoutExpired from key_command, etc.)
             return False
         return key.matches(q.get("k") or "", token)
 
@@ -576,11 +581,18 @@ def make_app():
         if not ok(request.query_params):
             raise HTTPException(403, "missing or wrong key")
 
+    _SEC_HEADERS = {
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+        "x-content-type-options": "nosniff",
+        "x-frame-options": "DENY",
+    }
+
     async def page(request: Request):
         need(request)
         if not request.url.path.endswith("/"):
             return RedirectResponse(request.url.path.rsplit("/", 1)[-1] + "/?" + request.url.query)
-        return HTMLResponse(page_html(), headers={"cache-control": "no-store"})
+        return HTMLResponse(page_html(), headers=_SEC_HEADERS)
 
     async def page_moved(request: Request):
         """The page under line.path: one link for the call, the leg's page under rtc.path (the call over WebRTC, which goes
@@ -648,6 +660,9 @@ def make_app():
                         continue
                     mine = True
                     pg.post({"type": "call", "state": "on", "mode": "default", "call": call, "generation": srv.lease.generation})
+                elif t == "call_resume":
+                    if not (mine and srv.current_call(pg)):
+                        pg.post({"type": "call", "state": "gone"})
                 elif t == "call_end":
                     if mine and pg is srv.lease.page:
                         await srv.end_call("the caller ended it")
@@ -678,6 +693,7 @@ def make_app():
             pg.closed = True
             srv.pages.discard(pg)
             pump.cancel()
+            await asyncio.gather(pump, return_exceptions=True)
             if mine and pg is srv.lease.page:
                 await srv.end_call("the line to the phone dropped")
 
@@ -704,5 +720,8 @@ async def main():
     log(f"voice line pid {os.getpid()} on loopback:{PORT}; state {STATE}; talker {CFG.session.provider}")
     if getattr(CFG, "lacking", None):
         log(f"not in the configuration file (defaults used): {', '.join(CFG.lacking)}; `voice-line doctor --fix` adds them")
-    await uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="warning", ws_max_size=8 * 1024 * 1024)).serve()
+    await uvicorn.Server(uvicorn.Config(
+        app, host="127.0.0.1", port=PORT, log_level="warning",
+        ws_max_size=8 * 1024 * 1024, ws_ping_interval=10.0, ws_ping_timeout=10.0,
+    )).serve()
 

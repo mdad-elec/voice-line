@@ -16,6 +16,7 @@ import os
 import pathlib
 import re
 import subprocess
+import threading
 import time
 
 from .. import door as doors
@@ -132,14 +133,18 @@ class _Cache:
 
     def __init__(self):
         self.d = {}
+        self._mu = threading.Lock()
 
     def get(self, path, st, make):
         key = str(path)
-        hit = self.d.get(key)
-        if hit and hit[0] == (st.st_size, st.st_mtime_ns):
-            return hit[1]
+        sig = (st.st_size, st.st_mtime_ns)
+        with self._mu:
+            hit = self.d.get(key)
+            if hit and hit[0] == sig:
+                return hit[1]
         val = make()
-        self.d[key] = ((st.st_size, st.st_mtime_ns), val)
+        with self._mu:
+            self.d[key] = (sig, val)
         return val
 
 
@@ -172,6 +177,9 @@ class ClaudeStore:
         self.projects = pathlib.Path(home) / ".claude/projects"
         self.registry = pathlib.Path(home) / ".claude/sessions"
         self.cache = _Cache()
+        self._path_by_id = {}
+        self._head_cache = {}
+        self._mu = threading.Lock()
 
     def available(self):
         return self.projects.is_dir()
@@ -190,17 +198,38 @@ class ClaudeStore:
                             out[sid] = (f.path, st)
         except OSError:
             pass
+        with self._mu:
+            self._path_by_id = {sid: p for sid, (p, _st) in out.items()}
         return out
 
-    def _meta(self, sid, path):
-        s = Session("claude", sid, path=path)
+    def _head_info(self, path, st=None):
+        """Immutable head metadata (folder, first prompt) cached by (path, inode)."""
+        try:
+            ino = st.st_ino if st is not None else os.stat(path).st_ino
+        except OSError:
+            ino = None
+        key = (str(path), ino)
+        with self._mu:
+            hit = self._head_cache.get(key)
+        if hit is not None:
+            return hit
+        folder, first = "", ""
         for row in head_rows(path):
-            if not s.folder and row.get("cwd"):
-                s.folder = row["cwd"]
-            if not s.first:
-                s.first = _claude_prompt(row)
-            if s.folder and s.first:
+            if not folder and row.get("cwd"):
+                folder = row["cwd"]
+            if not first:
+                first = _claude_prompt(row)
+            if folder and first:
                 break
+        res = (folder, first)
+        if ino is not None and (folder or first):
+            with self._mu:
+                self._head_cache[key] = res
+        return res
+
+    def _meta(self, sid, path, st=None):
+        s = Session("claude", sid, path=path)
+        s.folder, s.first = self._head_info(path, st)
         titles = {}
         for row in tail_rows(path, 512 << 10):
             t = row.get("type")
@@ -236,17 +265,26 @@ class ClaudeStore:
             if limit is not None and n >= limit:
                 s = Session("claude", sid, path=path)
             else:
-                s = self.cache.get(path, st, lambda: self._meta(sid, path))
+                s = self.cache.get(path, st, lambda p=path, st_=st, sid_=sid: self._meta(sid_, p, st_))
             s.last = st.st_mtime
             if not s.first.startswith(OWN_MARKS) and not s.sub:
                 out.append(s)
         return out
 
     def find(self, sid):
-        hit = self.paths().get(sid)
+        with self._mu:
+            cached_path = self._path_by_id.get(sid)
+        hit = None
+        if cached_path:
+            try:
+                hit = (cached_path, os.stat(cached_path))
+            except OSError:
+                hit = None
+        if hit is None:
+            hit = self.paths().get(sid)
         if not hit:
             return None
-        s = self.cache.get(hit[0], hit[1], lambda: self._meta(sid, hit[0]))
+        s = self.cache.get(hit[0], hit[1], lambda: self._meta(sid, hit[0], hit[1]))
         s.last = hit[1].st_mtime
         return s
 
@@ -322,6 +360,8 @@ class CodexStore:
         self.index = base / "session_index.jsonl"
         self.cache = _Cache()
         self._names, self._index_seen = {}, {}
+        self._path_by_id, self._head_cache = {}, {}
+        self._mu = threading.Lock()
 
     def available(self):
         return self.root.is_dir()
@@ -341,34 +381,55 @@ class CodexStore:
             except OSError:
                 pass
         walk(self.root)
+        with self._mu:
+            self._path_by_id = {sid: p for sid, (p, _st) in out.items()}
         return out
 
     def names(self):
         """id -> its last thread_name (read by byte offset: only what was appended since the last look)."""
-        def take(raw):
-            if raw is None:
-                self._names.clear()
-                return
-            try:
-                row = json.loads(raw)
-            except ValueError:
-                return
-            if isinstance(row, dict) and row.get("id") and isinstance(row.get("thread_name"), str) and row["thread_name"].strip():
-                self._names[row["id"]] = row["thread_name"].strip()
-        doors.scan_appended(self.index, self._index_seen, take)
-        return self._names
+        with self._mu:
+            def take(raw):
+                if raw is None:
+                    self._names.clear()
+                    return
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    return
+                if isinstance(row, dict) and row.get("id") and isinstance(row.get("thread_name"), str) and row["thread_name"].strip():
+                    self._names[row["id"]] = row["thread_name"].strip()
+            doors.scan_appended(self.index, self._index_seen, take)
+            return dict(self._names)
 
-    def _meta(self, sid, path):
-        s = Session("codex", sid, path=path)
+    def _head_info(self, path, st=None):
+        try:
+            ino = st.st_ino if st is not None else os.stat(path).st_ino
+        except OSError:
+            ino = None
+        key = (str(path), ino)
+        with self._mu:
+            hit = self._head_cache.get(key)
+        if hit is not None:
+            return hit
+        folder, first, sub = "", "", False
         for row in head_rows(path, 1 << 20):        # (its instructions come first and are long)
             p = row.get("payload") or {}
             if row.get("type") == "session_meta":
-                s.folder = p.get("cwd") or s.folder
-                s.sub = p.get("thread_source") == "subagent"
-            if not s.first:
-                s.first = _codex_prompt(row)
-            if s.folder and s.first:
+                folder = p.get("cwd") or folder
+                sub = p.get("thread_source") == "subagent"
+            if not first:
+                first = _codex_prompt(row)
+            if folder and first:
                 break
+        res = (folder, first, sub)
+        if ino is not None and (folder or first):
+            with self._mu:
+                self._head_cache[key] = res
+        return res
+
+    def _meta(self, sid, path, st=None):
+        s = Session("codex", sid, path=path)
+        s.folder, s.first, s.sub = self._head_info(path, st)
         for row in tail_rows(path, 512 << 10):
             p = row.get("payload") or {}
             t = row.get("type")
@@ -393,17 +454,26 @@ class CodexStore:
             if limit is not None and n >= limit:
                 s = Session("codex", sid, path=path)
             else:
-                s = self.cache.get(path, st, lambda: self._meta(sid, path))
+                s = self.cache.get(path, st, lambda p=path, st_=st, sid_=sid: self._meta(sid_, p, st_))
             s.last, s.title = st.st_mtime, names.get(sid, "")
             if not s.first.startswith(OWN_MARKS) and not s.sub:
                 out.append(s)
         return out
 
     def find(self, sid):
-        hit = self.paths().get(sid)
+        with self._mu:
+            cached_path = self._path_by_id.get(sid)
+        hit = None
+        if cached_path:
+            try:
+                hit = (cached_path, os.stat(cached_path))
+            except OSError:
+                hit = None
+        if hit is None:
+            hit = self.paths().get(sid)
         if not hit:
             return None
-        s = self.cache.get(hit[0], hit[1], lambda: self._meta(sid, hit[0]))
+        s = self.cache.get(hit[0], hit[1], lambda: self._meta(sid, hit[0], hit[1]))
         s.last, s.title = hit[1].st_mtime, self.names().get(sid, "")
         return s
 
@@ -608,7 +678,7 @@ class AgyStore:
             parent = f.parents[2].name
             if uris and isinstance(uris[0], str) and uris[0].startswith("file://"):
                 out.setdefault(parent, uris[0][len("file://"):])
-        for r in _lines(self.home / "history.jsonl", 0, 8 << 20):
+        for r in tail_rows(self.home / "history.jsonl", 8 << 20):
             sid, ws = r.get("conversationId"), r.get("workspace")
             if isinstance(sid, str) and isinstance(ws, str) and ws:
                 out[sid] = ws
@@ -634,12 +704,15 @@ class AgyStore:
             except ValueError:
                 last = 0.0
             title = "" if title.strip() == "(untitled)" else title.strip()
-            path = self.step_log(sid)
-            if path:
-                last = max(last, os.path.getmtime(path))
-            status[sid] = st
             if sid in subs:
                 continue                # (a subagent's conversation: part of its parent's work)
+            path = self.step_log(sid)
+            if path:
+                try:
+                    last = max(last, os.path.getmtime(path))
+                except OSError:
+                    pass
+            status[sid] = st
             out.append(Session("agy", sid, title=title, folder=folders.get(sid, ""), last=last, ended=(st == "idle"),
                                path=path))
         self._list, self._status, self._at = sorted(out, key=lambda s: s.last, reverse=True), status, time.monotonic()
@@ -657,7 +730,7 @@ class AgyStore:
             view["note"] = "Antigravity has no export command: only turns run from this line can be read."
         return view
 
-    def holder(self, sid):
+    def holder(self, sid, own=()):
         """The process that has the conversation open: it holds presence/<id>.lock open while it runs (None: unknown)."""
         lock = self.home / "presence" / f"{sid}.lock"
         if not lock.exists():
@@ -666,16 +739,222 @@ class AgyStore:
             r = subprocess.run(["lsof", "-t", str(lock)], capture_output=True, text=True, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             return None
-        pids = [int(x) for x in r.stdout.split() if x.isdigit()]
+        pids = [int(x) for x in r.stdout.split() if x.isdigit() and int(x) not in own]
         return pids[0] if pids else None
 
     def writers(self, own=()):
         self.list()
-        return {sid: Writer(self.holder(sid), "terminal", "active", "agy list + presence lock")
-                for sid, st in self._status.items() if st == "active"}
+        own_set = set(own or ())
+        out = {}
+        for sid, st in self._status.items():
+            if st != "active":
+                continue
+            lock = self.home / "presence" / f"{sid}.lock"
+            if lock.exists():
+                try:
+                    r = subprocess.run(["lsof", "-t", str(lock)], capture_output=True, text=True, timeout=5)
+                    raw_pids = [int(x) for x in r.stdout.split() if x.isdigit()]
+                except (OSError, subprocess.TimeoutExpired):
+                    raw_pids = []
+                if raw_pids and all(p in own_set for p in raw_pids):
+                    continue            # (only our own run holds this lock: not an external writer)
+                pid = next((p for p in raw_pids if p not in own_set), None)
+            else:
+                pid = None
+            out[sid] = Writer(pid, "terminal", "active", "agy list + presence lock")
+        return out
 
 
-STORES = {"claude": ClaudeStore, "codex": CodexStore, "opencode": OpenCodeStore, "agy": AgyStore}
+# --------------------------------------------------------------------------------------------------- Gemini CLI
+GEMINI_HOME = HOME / ".gemini"
+
+
+class GeminiStore:
+    """Gemini CLI sessions stored as JSON files under ~/.gemini/tmp/<project>/chats/session-*.json, with folder
+    mappings in ~/.gemini/projects.json and ~/.gemini/tmp/<project>/.project_root."""
+    cli = "gemini"
+
+    def __init__(self, home=None):
+        self.home = (pathlib.Path(home) / ".gemini") if home is not None else GEMINI_HOME
+        self.root = self.home / "tmp"
+        self.cache = _Cache()
+        self._path_by_id = {}
+        self._mu = threading.Lock()
+
+    def available(self):
+        return self.root.is_dir()
+
+    def _project_folders(self):
+        out = {}
+        try:
+            data = json.loads((self.home / "projects.json").read_text())
+            for folder, slug in (data.get("projects") or {}).items():
+                if isinstance(folder, str) and isinstance(slug, str):
+                    out[slug] = folder
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            for d in os.scandir(self.root):
+                if not d.is_dir():
+                    continue
+                rf = pathlib.Path(d.path) / ".project_root"
+                if rf.is_file():
+                    try:
+                        folder = rf.read_text().strip()
+                        if folder:
+                            out[d.name] = folder
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        return out
+
+    def paths(self):
+        out = {}
+        folders = self._project_folders()
+        try:
+            for proj in os.scandir(self.root):
+                if not proj.is_dir():
+                    continue
+                chats = pathlib.Path(proj.path) / "chats"
+                if not chats.is_dir():
+                    continue
+                folder = folders.get(proj.name, "")
+                for f in os.scandir(chats):
+                    if f.name.startswith("session-") and f.name.endswith(".json") and f.is_file():
+                        try:
+                            st = f.stat()
+                        except OSError:
+                            continue
+                        sid = self._sid_of(f.path, st)
+                        if sid and (sid not in out or st.st_mtime > out[sid][1].st_mtime):
+                            out[sid] = (f.path, st, folder)
+        except OSError:
+            pass
+        with self._mu:
+            self._path_by_id = {sid: (p, folder) for sid, (p, _st, folder) in out.items()}
+        return out
+
+    def _sid_of(self, path, st):
+        s = self.cache.get(path, st, lambda: self._meta(path, ""))
+        return s.id if s else None
+
+    def _meta(self, path, folder=""):
+        try:
+            data = json.loads(pathlib.Path(path).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or not data.get("sessionId"):
+            return None
+        sid = str(data["sessionId"])
+        s = Session("gemini", sid, folder=folder, path=str(path))
+        msgs = data.get("messages") or []
+        for m in msgs:
+            if not isinstance(m, dict):
+                continue
+            t = m.get("type")
+            if t == "user" and not s.first:
+                c = m.get("content")
+                if isinstance(c, str) and c.strip():
+                    s.first = c.strip()
+                elif isinstance(c, list):
+                    txt = " ".join(b.get("text", "") for b in c if isinstance(b, dict)).strip()
+                    if txt:
+                        s.first = txt
+            elif t == "gemini":
+                if m.get("model"):
+                    s.model = str(m["model"])
+                s.ended = True
+            elif t == "user":
+                s.ended = False
+        if data.get("title"):
+            s.title = str(data["title"])
+        return s
+
+    def list(self, limit=None):
+        items = sorted(self.paths().items(), key=lambda kv: kv[1][1].st_mtime, reverse=True)
+        out = []
+        for n, (sid, (path, st, folder)) in enumerate(items):
+            if limit is not None and n >= limit:
+                s = Session("gemini", sid, folder=folder, path=path)
+            else:
+                s = self.cache.get(path, st, lambda p=path, f=folder: self._meta(p, f))
+                if s is None:
+                    continue
+                if folder and not s.folder:
+                    s.folder = folder
+            s.last = st.st_mtime
+            if not s.first.startswith(OWN_MARKS) and not s.sub:
+                out.append(s)
+        return out
+
+    def find(self, sid):
+        with self._mu:
+            cached = self._path_by_id.get(sid)
+        hit = None
+        if cached:
+            try:
+                hit = (cached[0], os.stat(cached[0]), cached[1])
+            except OSError:
+                hit = None
+        if hit is None:
+            hit = self.paths().get(sid)
+        if not hit:
+            return None
+        s = self.cache.get(hit[0], hit[1], lambda: self._meta(hit[0], hit[2]))
+        if s is None:
+            return None
+        if hit[2] and not s.folder:
+            s.folder = hit[2]
+        s.last = hit[1].st_mtime
+        return s
+
+    def read(self, sid, turns=6):
+        s = self.find(sid)
+        if s is None:
+            return None
+        try:
+            data = json.loads(pathlib.Path(s.path).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            return _read_view(s, [])
+        out, cur = [], None
+        for m in data.get("messages") or []:
+            if not isinstance(m, dict):
+                continue
+            t = m.get("type")
+            if t == "user":
+                c = m.get("content")
+                text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in (c or []) if isinstance(b, dict))
+                cur = {"user": text.strip(), "said": [], "tools": 0}
+                out.append(cur)
+            elif t == "gemini":
+                if cur is None:
+                    cur = {"user": "", "said": [], "tools": 0}
+                    out.append(cur)
+                c = m.get("content")
+                if isinstance(c, str) and c.strip():
+                    cur["said"].append(c.strip())
+                cur["tools"] += len(m.get("toolCalls") or [])
+        return _read_view(s, out[-turns:])
+
+    def writers(self, own=()):
+        paths = self.paths()
+        by_path = {os.path.realpath(p): sid for sid, (p, _st, _f) in paths.items()}
+        out = {}
+        own_set = set(own or ())
+        for pid, cmd in _processes():
+            if pid in own_set or pid == os.getpid() or "gemini" not in cmd:
+                continue
+            for sid in paths:
+                if sid in cmd:
+                    out[sid] = Writer(pid, "terminal", "", "command line")
+            for target in system.HERE.open_files(pid):
+                if target in by_path:
+                    out[by_path[target]] = Writer(pid, "terminal", "", "open file")
+        return out
+
+
+STORES = {"claude": ClaudeStore, "codex": CodexStore, "opencode": OpenCodeStore, "agy": AgyStore, "gemini": GeminiStore}
 
 
 def _read_view(s, turns):

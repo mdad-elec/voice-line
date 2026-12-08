@@ -7,6 +7,7 @@ call's audio for diagnosis (one file, mode 0600, overwritten by the next call).
 """
 from __future__ import annotations
 
+import collections
 import os
 import pathlib
 import struct
@@ -37,7 +38,8 @@ def parse(frame: bytes):
 
 class CaptureReceiver:
     def __init__(self, keep_secs=600):
-        self.chunks = []
+        self.chunks = collections.deque()
+        self._chunk_samples = 0
         self.samples = 0
         self.keep = keep_secs * RATE
         self.frames = 0
@@ -118,8 +120,16 @@ class CaptureReceiver:
         self.clipped += int((np.abs(a.astype(np.int32)) >= 32700).sum())
         self.frames += 1
         self.samples += n
-        self.chunks.append(pcm)
-        self.windows.append((t, n))
+        if self.keep > 0:
+            self.chunks.append(pcm)
+            self._chunk_samples += n
+            while self._chunk_samples > self.keep and len(self.chunks) > 1:
+                dropped = self.chunks.popleft()
+                self._chunk_samples -= len(dropped) // 2
+        if self.keep > 0:
+            self.windows.append((t, n))
+            if len(self.windows) > 15000:
+                del self.windows[:-15000]
         return pcm
 
     # ------------------------------------------------------------------ measurements

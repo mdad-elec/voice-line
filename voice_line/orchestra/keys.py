@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import uuid
 
 from .. import system
 
@@ -41,13 +42,13 @@ class Tmux:
         """paste: a bracketed paste then Enter (multi-line text stays one message). paste=False: the text typed as keys,
         its line breaks as spaces, then Enter: for a TUI that ignores a bracketed paste (Antigravity 1.5: the paste never
         reached its input, typed keys did)."""
-        buf = f"voice-line-{os.getpid()}"
+        buf = f"voice-line-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         if paste:
             steps = [([self.binary, "load-buffer", "-b", buf, "-"], text),
                      ([self.binary, "paste-buffer", "-p", "-d", "-b", buf, "-t", self.pane], None),
                      ([self.binary, "send-keys", "-t", self.pane, "Enter"], None)]
         else:
-            steps = [([self.binary, "send-keys", "-t", self.pane, "-l", " ".join(text.split())], None),
+            steps = [([self.binary, "send-keys", "-t", self.pane, "-l", "--", " ".join(text.split())], None),
                      ([self.binary, "send-keys", "-t", self.pane, "Enter"], None)]
         for argv, data in steps:
             try:

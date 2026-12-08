@@ -14,7 +14,7 @@ def fake_bin(folder):
     folder = pathlib.Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     out = {}
-    for cli in ("claude", "codex", "opencode", "agy"):
+    for cli in ("claude", "codex", "opencode", "agy", "gemini"):
         p = folder / cli
         p.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" {cli} "$@"\n')
         p.chmod(0o755)

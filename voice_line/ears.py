@@ -122,17 +122,18 @@ class Ears:
         return self._model
 
     def _recognise(self, x):
-        """-> (text, mean log-probability, no-speech probability or None, compression ratio, [low-confidence words])."""
+        """-> (text, mean log-probability, no-speech probability or None, compression ratio, [low-confidence words], low_share)."""
         model = self.load()
         if self.engine == "moonshine":
             text, lps = model.transcribe(x)
             if not text:
-                return "", None, None, 0.0, []
+                return "", None, None, 0.0, [], 0.0
             raw = text.encode()
             comp = len(raw) / max(1, len(zlib.compress(raw)))
-            low = [f"{len([p for p in lps if p < LOW_TOKEN_LOGPROB])} of {len(lps)} tokens"] if any(p < LOW_TOKEN_LOGPROB for p in lps) else []
-            self._low_share = len([p for p in lps if p < LOW_TOKEN_LOGPROB]) / max(1, len(lps))
-            return text, float(np.mean(lps)) if lps else None, None, comp, low
+            low_count = sum(1 for p in lps if p < LOW_TOKEN_LOGPROB)
+            low = [f"{low_count} of {len(lps)} tokens"] if low_count else []
+            low_share = low_count / max(1, len(lps))
+            return text, float(np.mean(lps)) if lps else None, None, comp, low, low_share
         with self._lock:
             segs, _ = model.transcribe(x, language="en", beam_size=1, temperature=0.0, condition_on_previous_text=False,
                                        vad_filter=False, word_timestamps=True, no_speech_threshold=None, log_prob_threshold=None,
@@ -140,13 +141,13 @@ class Ears:
             segs = list(segs)
         text = " ".join(s.text.strip() for s in segs).strip()
         if not segs or not text:
-            return "", None, None, 0.0, []
+            return "", None, None, 0.0, [], 0.0
         dur = sum(max(0.0, s.end - s.start) for s in segs) or 1e-6
         logp = sum(s.avg_logprob * max(0.0, s.end - s.start) for s in segs) / dur
         words = [w for s in segs for w in (s.words or [])]
         low = [w.word.strip() for w in words if w.probability < MIN_WORD_PROB]
-        self._low_share = len(low) / max(1, len(words))
-        return text, logp, max(s.no_speech_prob for s in segs), max(s.compression_ratio for s in segs), low
+        low_share = len(low) / max(1, len(words))
+        return text, logp, max(s.no_speech_prob for s in segs), max(s.compression_ratio for s in segs), low, low_share
 
     def transcribe(self, pcm: bytes, speech_secs: float) -> Heard:
         x = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
@@ -154,8 +155,12 @@ class Ears:
         if speech_secs < 0.2 or secs < 0.3:
             return Heard("", "nothing", f"only {speech_secs:.2f} s of speech", secs, speech_secs)
         t0 = time.monotonic()
-        self._low_share = 0.0
-        text, logp, nsp, comp, low = self._recognise(x)
+        res = self._recognise(x)
+        if len(res) == 6:
+            text, logp, nsp, comp, low, low_share = res
+        else:
+            text, logp, nsp, comp, low = res
+            low_share = 0.0
         stt = time.monotonic() - t0
         if not text:
             return Heard("", "nothing", "the recogniser found no words", secs, speech_secs, stt)
@@ -175,8 +180,8 @@ class Ears:
             h.verdict, h.why = "unsure", f"repeating text (compression ratio {comp:.1f})"
         elif n_words > max(3.0, speech_secs * 6.5):
             h.verdict, h.why = "unsure", f"{n_words} words in {speech_secs:.1f} s of speech: more than a person says"
-        elif not short and self._low_share > MAX_LOW_SHARE:
-            h.verdict, h.why = "unsure", f"{round(self._low_share * 100)} % of it is guesswork"
+        elif not short and low_share > MAX_LOW_SHARE:
+            h.verdict, h.why = "unsure", f"{round(low_share * 100)} % of it is guesswork"
         return h
 
     @staticmethod
@@ -238,22 +243,31 @@ class TurnDetector:
     def open(self):
         return self.turn is not None
 
-    def feed(self, pcm: bytes, t: float):
+    def feed(self, pcm: bytes, t: float, conf: float | None = None):
         out = []
         self.buf += pcm
         n_windows = len(self.buf) // (WIN * 2)
+        preroll_bytes = int(PREROLL_SECS * RATE) * 2
         for i in range(n_windows):
             w = self.buf[i * WIN * 2:(i + 1) * WIN * 2]
             # this window ended (n_windows - 1 - i) windows before the newest audio arrived
             wt = t - (n_windows - 1 - i) * WIN_SECS
-            self.conf = conf = float(np.asarray(self.vad.voice_confidence(w)).reshape(-1)[0])
-            on = conf >= (self.vad_on_voice if self.voice_playing else VAD_ON)
+            if conf is not None and n_windows == 1:
+                c = float(conf)
+            else:
+                c = float(np.asarray(self.vad.voice_confidence(w)).reshape(-1)[0])
+            self.conf = c
+            on = c >= (self.vad_on_voice if self.voice_playing else VAD_ON)
             if self.turn is None:
-                self.pre = (self.pre + w)[-int(PREROLL_SECS * RATE) * 2:]
+                if not isinstance(self.pre, bytearray):
+                    self.pre = bytearray(self.pre)
+                self.pre.extend(w)
+                if len(self.pre) > preroll_bytes:
+                    del self.pre[:-preroll_bytes]
                 self.voiced = self.voiced + 1 if on else 0
                 start_secs = self.start_secs_voice if self.voice_playing else self.start_secs
                 if self.voiced * WIN_SECS >= start_secs - 1e-6:
-                    self.turn, self.pre = self.pre, b""
+                    self.turn, self.pre = self.pre, bytearray()
                     self.speech_wins, self.silence, self.asked, self.last_voice_t = self.voiced, 0.0, 0, wt
                     self.next_early, self.quiet_confs = 0.0, []
                     self.voiced = 0
@@ -261,14 +275,16 @@ class TurnDetector:
                     self.begin_stretch(start_t)
                     out.append(("start", start_t))
                 continue
-            self.turn += w
+            if not isinstance(self.turn, bytearray):
+                self.turn = bytearray(self.turn)
+            self.turn.extend(w)
             if on:
                 self.speech_wins += 1
                 self.silence, self.asked, self.last_voice_t = 0.0, 0, wt
                 self.next_early, self.quiet_confs = 0.0, []
             else:
                 self.silence += WIN_SECS
-                self.quiet_confs.append(conf)
+                self.quiet_confs.append(c)
                 limit = self.max_pause_secs
                 if self.speech_wins * WIN_SECS >= LONG_VOICED_SECS:
                     limit = max(limit, LONG_MAX_PAUSE_SECS)
@@ -278,16 +294,16 @@ class TurnDetector:
                     out.append(self._end("the turn reached its longest length (split at the caller's pause)"))
                 elif self.asked == 0 and self.silence >= self.pause_secs - 1e-6:
                     self.asked, self.asking = 1, "first"
-                    out.append(("pause", self.turn, "first"))
+                    out.append(("pause", bytes(self.turn), "first"))
                 elif self.asked == 1 and self.silence >= self.hold_secs - 1e-6:
                     self.asked, self.asking = 2, "hold"
-                    out.append(("pause", self.turn, "hold"))
+                    out.append(("pause", bytes(self.turn), "hold"))
                 elif (self.asked == 0 and self.early_end_secs > 0 and self.silence < self.pause_secs - 1e-6
                       and self.stretch_secs + self.speech_wins * WIN_SECS <= self.early_end_max_voice + 1e-6
                       and self.silence >= max(self.early_end_secs, self.next_early) - 1e-6):
                     again = self.early_end_every if self.early_end_every > 0 else float("inf")    # (0: asked once)
                     self.next_early, self.asking = self.silence + max(WIN_SECS, again), "early"
-                    out.append(("pause", self.turn, "early"))
+                    out.append(("pause", bytes(self.turn), "early"))
             if self.turn is not None and len(self.turn) / 2 / RATE >= MAX_TURN_SECS:
                 out.append(self._end("the turn reached its longest length"))
         self.buf = self.buf[n_windows * WIN * 2:]
@@ -316,13 +332,14 @@ class TurnDetector:
         return None
 
     def _end(self, why):
-        audio, wins, t_end = self.turn, self.speech_wins, self.last_voice_t
+        audio = bytes(self.turn) if self.turn is not None else b""
+        wins, t_end = self.speech_wins, self.last_voice_t
         self.ended_quiet = self.quiet_confs
         self.stretch_secs, self.last_end_t = self.stretch_secs + wins * WIN_SECS, t_end
         self.reset()
         # (2026-12-04) the next turn's pre-roll runs on from this one's end: a turn that ends early (after 0.2 s of
         # silence) may be followed by the caller's voice within a few windows, and that voice's soft onset lies in this turn's tail
-        self.pre = (audio or b"")[-int(PREROLL_SECS * RATE) * 2:]
+        self.pre = bytearray(audio[-int(PREROLL_SECS * RATE) * 2:])
         return ("end", audio, wins * WIN_SECS, t_end, why)
 
 

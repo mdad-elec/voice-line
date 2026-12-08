@@ -40,6 +40,8 @@ def rows(orch, limit_read=READ_LIMIT):
     neither a title nor a first prompt (empty) are left out."""
     out = []
     for cli in orch.clis:
+        if cli not in orch.stores:
+            continue
         store = orch.stores[cli]
         try:
             if not store.available():
@@ -94,7 +96,7 @@ def build(orch, budget_tokens=None):
     head = (f"Sessions on this machine ({', '.join(orch.adapters[c].label for c in orch.clis)}), running first, then newest "
             "first. Columns: handle, CLI, last activity, state, folder, title or first prompt, model and effort when "
             "known; \"+N alike\": N more of that CLI with the same name.")
-    missing = [orch.adapters[c].label for c in orch.clis if not orch.stores[c].available()]
+    missing = [orch.adapters[c].label for c in orch.clis if c in orch.stores and not orch.stores[c].available()]
     lines = [head] + ([f"Not installed here: {', '.join(missing)}."] if missing else [])
     used = sum(len(x) + 1 for x in lines)
     shown = 0

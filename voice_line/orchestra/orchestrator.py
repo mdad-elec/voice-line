@@ -31,66 +31,7 @@ from . import ocserver
 from . import index as ix
 from . import runs as R
 from . import stores as S
-
-TOOLS = {
-    "list_sessions": {
-        "description": "List coding-CLI sessions on this machine, newest first, beyond or within the index. Filter by CLI, words "
-                       "in the title or first prompt, or folder. older=true reaches sessions older than the index shows.",
-        "properties": {"cli": {"type": "string", "enum": list(C.CLIS)}, "query": {"type": "string"},
-                       "folder": {"type": "string"}, "limit": {"type": "integer"}, "older": {"type": "boolean"}}},
-    "read_session": {
-        "description": "Read a session's full transcript, a page at a time: its state, model, effort, permission mode, "
-                       "folder and running turn, then its exchanges (the user's prompts, its replies, tool calls counted; "
-                       "full=true lists each tool call and its result, cut; notice-only turns are counted, not shown) "
-                       "and background work; an active session is read in full by default (its last 12 exchanges with "
-                       "their tool calls), an idle one briefly. The last `turns` exchanges, or by time: since= / before= ('3h', '40m', "
-                       "'1d' or an ISO time); at=<a turn's time> gives that one turn whole.",
-        "properties": {"session": {"type": "string", "description": "handle (c3) or cli:id"},
-                       "turns": {"type": "integer"}, "since": {"type": "string"}, "before": {"type": "string"},
-                       "full": {"type": "boolean"}, "at": {"type": "string"}},
-        "required": ["session"]},
-    "start_session": {
-        "description": "Start a new session headless in a folder with a first prompt. Its replies come back as updates.",
-        "properties": {"cli": {"type": "string", "enum": list(C.CLIS)}, "folder": {"type": "string"},
-                       "prompt": {"type": "string"}, "model": {"type": "string"}, "effort": {"type": "string"},
-                       "permission": {"type": "string"}, "title": {"type": "string"}},
-        "required": ["cli", "folder", "prompt"]},
-    "send_message": {
-        "description": "Send a message to a session; it goes in at once, never held. when=queue (default): through the "
-                       "CLI's own queue (a running Claude Code turn takes it at its next step; Codex as its next turn). "
-                       "when=steer: urgent, the CLI's own steer (Claude Code: cuts the running step short and takes it now; "
-                       "where a CLI has none, its turn is interrupted and resumed with it). An idle session starts on it. "
-                       "(now = steer and after_turn = queue, the older names.) Its replies come back as updates.",
-        "properties": {"session": {"type": "string"}, "text": {"type": "string"},
-                       "when": {"type": "string", "enum": ["queue", "steer", "now", "after_turn"]}},
-        "required": ["session", "text"]},
-    "run_command": {
-        "description": "Run one of a session's own slash commands (the list per CLI is in my guide: compact, context, "
-                       "init, review, ...), the way that CLI takes it: headless for an idle session, after the running "
-                       "turn for one I run, typed into its terminal. args: the command's arguments.",
-        "properties": {"session": {"type": "string"}, "command": {"type": "string", "description": "e.g. compact"},
-                       "args": {"type": "string"}},
-        "required": ["session", "command"]},
-    "stop_session": {
-        "description": "Interrupt the session's running turn (and drop what was queued for it).",
-        "properties": {"session": {"type": "string"}}, "required": ["session"]},
-    "set_model": {
-        "description": "Change a session's model: at once on a running Claude Code turn, else from its next turn.",
-        "properties": {"session": {"type": "string"}, "model": {"type": "string"}}, "required": ["session", "model"]},
-    "set_effort": {
-        "description": "Change a session's reasoning effort, from its next turn.",
-        "properties": {"session": {"type": "string"}, "effort": {"type": "string"}}, "required": ["session", "effort"]},
-    "set_permission": {
-        "description": "Change a session's permission mode: at once on a running Claude Code turn, else from its next turn.",
-        "properties": {"session": {"type": "string"}, "permission": {"type": "string"}},
-        "required": ["session", "permission"]},
-    "fork_session": {
-        "description": "Start a new session from an existing one (the CLI's own fork) with a prompt; the original is untouched.",
-        "properties": {"session": {"type": "string"}, "prompt": {"type": "string"}}, "required": ["session", "prompt"]},
-    "list_models": {
-        "description": "The models a CLI accepts.",
-        "properties": {"cli": {"type": "string", "enum": list(C.CLIS)}}, "required": ["cli"]},
-}
+from .tools_schema import TOOLS
 
 ACTIVE_TURNS = 12           # read_session's default for an active session (running, or written to lately)
 CLAUDE_MODELS = "Claude Code takes an alias (fable, opus, sonnet, haiku) or a full model name."
@@ -153,6 +94,7 @@ class Orchestrator:
         self.oc_find = oc_find or ocserver.find     # (an OpenCode TUI's process, a session -> its server, or None)
         self.typer = typer or keys.find      # (the CLI's process -> a way to type into its terminal, or None)
         self.mu = threading.RLock()
+        self._pending_lock = threading.Lock()
         self.handles, self.keys, self.counts = {}, {}, {}
         self.runs = {}              # (cli, id) -> Run: the one run of each session here
         self.pending = set()        # runs of new sessions whose id has not come yet
@@ -332,8 +274,8 @@ class Orchestrator:
         s = self.stores[cli].find(sid)
         if s is None:
             raise LookupError(f"{cli}:{sid} is not in {self.adapters[cli].label}'s store")
-        head = self._read_head(cli, sid, s.name(), s.folder, s.model, s.effort, s.permission, s.last)
-        return "\n".join(head + DG.read(self, cli, sid, n, since, before, bool(full), at))
+        head = self._read_head(cli, sid, s.name(), s.folder, s.model, s.effort, s.permission, s.last, meta=s)
+        return "\n".join(head + DG.read(self, cli, sid, n, since, before, bool(full), at, meta=s))
 
     def _active(self, cli, sid):
         if (cli, sid) in self.runs or self.turn_open(cli, sid):
@@ -344,8 +286,8 @@ class Orchestrator:
             return False
         return bool(s and self.clock() - s.last < DG.ACTIVE_S)
 
-    def _read_head(self, cli, sid, title, folder, model, effort, permission, last):
-        state, w = self.state_of(cli, sid)
+    def _read_head(self, cli, sid, title, folder, model, effort, permission, last, meta=None):
+        state, w = self.state_of(cli, sid, meta=meta)
         h = self.handle(cli, sid)
         nxt = self.settings.get((cli, sid))
         out = [f"{h} {self.adapters[cli].label} · {state}" + (f" ({w.kind}, {w.status or 'status unknown'})" if w else ""),
@@ -414,7 +356,8 @@ class Orchestrator:
 
     def t_send_message(self, session, text, when="queue"):
         said = self._send_message(session, text, when)
-        self.event("sent")
+        if "so it did not go in." not in said:
+            self.event("sent")
         return said
 
     def _send_message(self, session, text, when="queue"):
@@ -566,9 +509,15 @@ class Orchestrator:
 
     def _name(self, sid, h):
         try:
-            name = self.inbox_door(sid).session_name()
+            s = self.stores["claude"].find(sid) if "claude" in self.stores else None
+            name = (s.title if s else "") or None
         except Exception:  # noqa: BLE001
             name = None
+        if not name:
+            try:
+                name = self.inbox_door(sid).session_name()
+            except Exception:  # noqa: BLE001
+                name = None
         return f"the session «{name}»" if name else f"the session {h}"
 
     def _deliver_terminal(self, cli, sid, h, text, w, mode="queue"):
@@ -662,6 +611,8 @@ class Orchestrator:
         h = self.handle(*key)
         try:
             said = self._go_in(cli, sid, "\n\n".join(texts))
+            if "so it did not go in." in said:
+                raise LookupError(said)
             self.on_update(f"{h}: your {len(texts)} message(s) from before went in: {said}")
         except Running:
             with self.mu:
@@ -675,21 +626,31 @@ class Orchestrator:
             self.event("needs_you")
 
     def _save_pending(self):
-        with self.mu:
-            data = {name: {f"{k[0]}:{k[1]}": list(v) for k, v in d.items() if v and k[1]}
-                    for name, d in (("queue", self.queue), ("urgent", self.urgent), ("waiting", self.terminal_wait))}
-        try:
-            if not any(data.values()):
-                self.pending_file.unlink(missing_ok=True)
-                return
-            self.pending_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.pending_file.with_suffix(".tmp")
-            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f, ensure_ascii=False)
-            os.replace(tmp, self.pending_file)
-        except OSError:
-            pass
+        with self._pending_lock:
+            with self.mu:
+                data = {name: {f"{k[0]}:{k[1]}": list(v) for k, v in d.items() if v and k[1]}
+                        for name, d in (("queue", self.queue), ("urgent", self.urgent), ("waiting", self.terminal_wait))}
+            try:
+                if not any(data.values()):
+                    self.pending_file.unlink(missing_ok=True)
+                    return
+                self.pending_file.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.pending_file.with_name(f".{self.pending_file.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+                fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    with os.fdopen(fd, "w") as f:
+                        json.dump(data, f, ensure_ascii=False)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(tmp, self.pending_file)
+                except OSError:
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    raise
+            except OSError:
+                pass
 
     def _load_pending(self):
         """At start: what was waiting when the line stopped (its own runs' queues too: those runs are gone) waits again,
@@ -768,7 +729,7 @@ class Orchestrator:
             srv = self.oc_find(run.pid, sid) if cli == "opencode" else None
             if srv is not None and srv.command(sid, name, args)[0]:
                 return f"sent /{name} to {h}."
-            if cli == "agy":                # (agy -p expands a slash command: its next turn)
+            if cli in ("agy", "gemini"):    # (-p expands a slash command: its next turn)
                 with self.mu:
                     self.queue.setdefault(key, []).append(line)
                 self._save_pending()
@@ -914,6 +875,10 @@ class Orchestrator:
             try:
                 said = self._go_in(cli, sid, "\n\n".join(nxt))
                 self.on_update(f"{h}: your {len(nxt)} message(s) for its next turn: {said}")
+            except Running:
+                with self.mu:
+                    self.queue.setdefault(key, [])[:0] = nxt
+                self._save_pending()
             except LookupError as x:
                 self.on_update(f"{h}: your {len(nxt)} message(s) could not go in: {x}")
         elif nxt:

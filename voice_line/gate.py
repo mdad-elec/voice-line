@@ -95,6 +95,8 @@ class BargeGate:
         self.ref_wav = collections.deque(maxlen=ONSET_WINS + COH_WINS + 1)     # 512-sample windows of what we played
         self.mic_wav = collections.deque(maxlen=COH_WINS)
         self.h = {(w, c): collections.deque(maxlen=HIST) for w in ("raw", "can") for c in ("onset", "steady")}
+        self._pct_cache = {}
+        self._ours_cache = None
         self.run = 0
         self.quiet = QUIET_WINS
         self.since_on = 10 ** 6
@@ -108,9 +110,20 @@ class BargeGate:
                       "released": 0, "released_ours_by_coherence": 0, "onset_windows_ours_by_coherence": 0}
 
     # ------------------------------------------------------------------ measurements
+    def _record_h(self, key, val):
+        self.h[key].append(val)
+        self._pct_cache.pop(key, None)
+
     def _pct(self, key):
         d = self.h[key]
-        return float(np.percentile(np.fromiter(d, float), PCT[key])) if len(d) >= MIN_SAMPLES else None
+        if len(d) < MIN_SAMPLES:
+            return None
+        hit = self._pct_cache.get(key)
+        if hit is None or hit[0] != len(d):
+            val = float(np.percentile(np.fromiter(d, float, count=len(d)), PCT[key]))
+            self._pct_cache[key] = (len(d), val)
+            return val
+        return hit[1]
 
     def level(self, who, cls):
         """What this witness has measured of our voice for this part of a line (energy ratio to the reference), or None."""
@@ -135,14 +148,29 @@ class BargeGate:
 
     # ------------------------------------------------------------------ one window
     def _ours(self):
+        if self._ours_cache is not None:
+            return self._ours_cache
         if len(self.mic_wav) < COH_WINS or not self.ref_wav:
+            self._ours_cache = False
             return False
-        return coherence(np.concatenate(self.mic_wav), np.concatenate(self.ref_wav)) >= COHERENT
+        self._ours_cache = coherence(np.concatenate(self.mic_wav), np.concatenate(self.ref_wav)) >= COHERENT
+        return self._ours_cache
+
+    def _recent_ref_max(self):
+        n = len(self.ref)
+        take = min(n, LAG_WINS + 1)
+        m = 0.0
+        for i in range(n - take, n):
+            v = self.ref[i]
+            if v > m:
+                m = v
+        return m
 
     def window(self, conf_can, e_can, conf_raw, e_raw, e_ref, mic_win=None, ref_win=None):
         """One 32 ms window (`mic_win`, `ref_win`: its raw mic and reference samples, float32 at 16 kHz).
         -> None | "start" (the caller started with no voice of ours sounding) | "duck" | "confirm" | "release"."""
         self.n += 1
+        self._ours_cache = None
         self.stats["windows"] += 1
         if e_ref > REF_ON:
             if self.quiet >= QUIET_WINS:
@@ -153,14 +181,15 @@ class BargeGate:
         self.ref.append(e_ref)
         self.ref_wav.append(np.zeros(512, np.float32) if ref_win is None else ref_win)
         self.mic_wav.append(np.zeros(512, np.float32) if mic_win is None else mic_win)
-        sounding = max(list(self.ref)[-(LAG_WINS + 1):]) > REF_ON
+        recent_ref = self._recent_ref_max()
+        sounding = recent_ref > REF_ON
         onset = self.since_on < ONSET_WINS and max(self.ref) > REF_ON
         is_caller = False
         if sounding or onset:
             cls = "onset" if onset else "steady"
             self.since_on += 1
             self.stats["voice_windows"] += 1
-            pred = max(self.ref) if onset else max(list(self.ref)[-(LAG_WINS + 1):])
+            pred = max(self.ref) if onset else recent_ref
             # (2026-12-04) the onset bar (onset_excess_db over the steady echo) exists for bursts of OUR line's start. When
             # the caller's voice comes back within CONTINUATION_S of the caller's last voice, it is the rest of the caller's sentence after a pause
             # that our reply happened to start in (3 Dec/4 Dec benches: the caller's second halves "released: not the caller's voice" and
@@ -203,8 +232,8 @@ class BargeGate:
                 # line's start the canceller hears nothing of THE CALLER either (AEC3 suppresses everything there), so a voice on
                 # the raw mic that is not our own waveform is never stored as ours (it would raise the onset bar to the caller's
                 # level: found in the 11-14 matrix, "Stop." 0.2 and 1.2 s into a line was missed)
-                self.h[("raw", cls)].append(e_raw / pred)
-                self.h[("can", cls)].append(e_can / pred)
+                self._record_h(("raw", cls), e_raw / pred)
+                self._record_h(("can", cls), e_can / pred)
             if self.duck is not None:
                 self.duck["ratios"].append((cls, e_raw / pred, e_can / pred))
                 if not is_caller and conf_raw >= VAD_ON and self._ours():

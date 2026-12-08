@@ -159,8 +159,10 @@ class Stream:
                 with torch.no_grad():
                     done = False
                     while not done:
+                        if self.stop.is_set():
+                            break
                         lat = lat_q.get()
-                        if lat is None:
+                        if lat is None or self.stop.is_set():
                             break
                         lats = [lat]
                         while True:
@@ -172,6 +174,8 @@ class Stream:
                                 done = True
                                 break
                             lats.append(nxt)
+                        if self.stop.is_set():
+                            break
                         audio = m.mimi.decode_from_latent(torch.cat(lats, dim=1) * m.flow_lm.emb_std + m.flow_lm.emb_mean, self.mimi_state)
                         increment_steps(m.mimi, self.mimi_state, increment=self.steps * len(lats))
                         res_q.put(("audio", audio[0, 0].detach().cpu().numpy().astype(np.float32)))

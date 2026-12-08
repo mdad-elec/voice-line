@@ -80,7 +80,13 @@ class ThroughTmux(unittest.TestCase):
 
         with unittest.mock.patch.object(keys.subprocess, "run", lambda argv, **k: ran.append(argv) or Run()):
             self.assertEqual(keys.Tmux("%3").type("check the\nlogs", paste=False), (True, ""))
-        self.assertEqual(ran, [["tmux", "send-keys", "-t", "%3", "-l", "check the logs"], ["tmux", "send-keys", "-t", "%3", "Enter"]])
+            self.assertEqual(keys.Tmux("%3").type("-f dangerous", paste=False), (True, ""))
+        self.assertEqual(ran, [
+            ["tmux", "send-keys", "-t", "%3", "-l", "--", "check the logs"],
+            ["tmux", "send-keys", "-t", "%3", "Enter"],
+            ["tmux", "send-keys", "-t", "%3", "-l", "--", "-f dangerous"],
+            ["tmux", "send-keys", "-t", "%3", "Enter"],
+        ])
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ door.ClaudeCodeDoor):
 """
 from __future__ import annotations
 
+import collections
 import json
 import pathlib
 import subprocess
@@ -370,22 +371,46 @@ def facts(row):
 
 
 def presence_point(path):
-    """The caller's last message in the Codex session (a user message that is not context) and the end of the turn that answered it."""
+    """The caller's last message in the Codex session (a user message that is not context) and the end of the turn that
+    answered it. Scanned backward in 4 MB chunks so large rollout files are never loaded whole into RAM."""
     if not path:
         return None
-    last, said, seen = None, "", None
-    for raw in pathlib.Path(path).read_text().splitlines():
-        try:
-            row = json.loads(raw)
-        except ValueError:
-            continue
-        for f in facts(row):
-            if f[0] == "read" and not f[1].startswith("[my phone call"):
-                last, said, seen = f, "", None
-            elif f[0] == "said" and last:
-                said = f[1]
-            elif f[0] == "turn_end" and last and seen is None:
-                seen = f[1]
-    if not last:
+    p = pathlib.Path(path)
+    try:
+        end = p.stat().st_size
+    except OSError:
         return None
-    return {"typed_at": last[2], "typed": last[1], "seen_at": seen, "seen_said": said}
+    after = collections.deque(maxlen=4000)
+    tail = b""
+    chunk = 4 << 20
+    with p.open("rb") as f:
+        while end > 0:
+            start = max(0, end - chunk)
+            f.seek(start)
+            data = f.read(end - start) + tail
+            lines = data.split(b"\n")
+            tail, lines = (lines[0], lines[1:]) if start > 0 else (b"", lines)
+            for raw in reversed(lines):
+                if not raw.strip():
+                    continue
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                for fct in facts(row):
+                    if fct[0] == "read" and not fct[1].startswith("[my phone call"):
+                        said, seen = "", None
+                        for r in reversed(after):
+                            for af in facts(r):
+                                if af[0] == "said":
+                                    said = af[1]
+                                elif af[0] == "turn_end" and seen is None:
+                                    seen = af[1]
+                                    return {"typed_at": fct[2], "typed": fct[1], "seen_at": seen, "seen_said": said}
+                        return {"typed_at": fct[2], "typed": fct[1], "seen_at": seen, "seen_said": said}
+                if b'"assistant"' in raw or b'"task_complete"' in raw:
+                    after.append(row)
+            end = start
+    return None

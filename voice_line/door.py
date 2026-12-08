@@ -28,6 +28,7 @@ import dataclasses as dc
 import json
 import os
 import pathlib
+import threading
 import re
 import time
 import unicodedata
@@ -222,6 +223,8 @@ class ClaudeCodeDoor:
         self._names = {}
         self._sent = []             # [(text, sent at)]: what went in lately, looked for in the session's held notices
         self._held_seen = {}        # scan_appended's memory of the record, from the first send on
+        self._record_path = None
+        self._mu = threading.RLock()
 
     def _candidates(self):
         out = []
@@ -235,56 +238,59 @@ class ClaudeCodeDoor:
         return sorted(out, key=lambda d: d.get("startedAt") or 0, reverse=True)
 
     def present(self):
-        found = self._candidates()
-        if not found:
+        with self._mu:
+            found = self._candidates()
+            if not found:
+                self._socket = None
+                return Presence(False, "no registry file for the session")
+            why = "no live process for the session"
+            for d in found:
+                pid, sock = d.get("pid"), d.get("messagingSocketPath")
+                if not isinstance(pid, int) or not sock or self.platform.process_start(pid) != str(d.get(self.platform.start_field)):
+                    continue
+                s = self.platform.inbox_socket()
+                if s is None:
+                    why = f"the line cannot reach a Claude Code inbox on {self.platform.name} (use the hand-off's headless driver)"
+                    continue
+                s.settimeout(self.connect_timeout)
+                try:
+                    s.connect(sock)
+                except OSError as e:
+                    why = f"the inbox refused: {type(e).__name__}"
+                    continue
+                finally:
+                    s.close()
+                self._socket = sock
+                return Presence(True, "", pid)
             self._socket = None
-            return Presence(False, "no registry file for the session")
-        why = "no live process for the session"
-        for d in found:
-            pid, sock = d.get("pid"), d.get("messagingSocketPath")
-            if not isinstance(pid, int) or not sock or self.platform.process_start(pid) != str(d.get(self.platform.start_field)):
-                continue
-            s = self.platform.inbox_socket()
-            if s is None:
-                why = f"the line cannot reach a Claude Code inbox on {self.platform.name} (use the hand-off's headless driver)"
-                continue
-            s.settimeout(self.connect_timeout)
-            try:
-                s.connect(sock)
-            except OSError as e:
-                why = f"the inbox refused: {type(e).__name__}"
-                continue
-            finally:
-                s.close()
-            self._socket = sock
-            return Presence(True, "", pid)
-        self._socket = None
-        return Presence(False, why)
+            return Presence(False, why)
 
     def post(self, text, priority=None):
         """priority: Claude Code's own field on an inbox message (None: the session's own default; "now": it interrupts
         the running turn and takes the message at once, measured on 2.1.337: docs/cli-commands.md)."""
-        p = self.present()
-        if not p.there:
-            return False, p.why
-        record = self.record()
-        content = (envelope(text, mode_class(last_mode(record))) if self.attest and record else None) or text
-        msg = {"type": "user", "message": {"role": "user", "content": content}}
-        if priority:
-            msg["priority"] = priority
-        line = json.dumps(msg, ensure_ascii=False) + "\n"
-        self._mark(record)
-        s = self.platform.inbox_socket()
-        s.settimeout(self.connect_timeout)
-        try:
-            s.connect(self._socket)
-            s.sendall(line.encode())
-        except OSError as e:
-            return False, f"the inbox refused: {type(e).__name__}"
-        finally:
-            s.close()
-        self._sent.append((text, self.clock()))
-        return True, ""
+        with self._mu:
+            p = self.present()
+            if not p.there or not self._socket:
+                return False, p.why
+            sock = self._socket
+            record = self.record()
+            content = (envelope(text, mode_class(last_mode(record))) if self.attest and record else None) or text
+            msg = {"type": "user", "message": {"role": "user", "content": content}}
+            if priority:
+                msg["priority"] = priority
+            line = json.dumps(msg, ensure_ascii=False) + "\n"
+            self._mark(record)
+            s = self.platform.inbox_socket()
+            s.settimeout(self.connect_timeout)
+            try:
+                s.connect(sock)
+                s.sendall(line.encode())
+            except OSError as e:
+                return False, f"the inbox refused: {type(e).__name__}"
+            finally:
+                s.close()
+            self._sent.append((text, self.clock()))
+            return True, ""
 
     def _mark(self, record):
         """Before the first send that is looked for: the record is read for held notices from its end as it is now."""
@@ -300,45 +306,51 @@ class ClaudeCodeDoor:
     def held(self):
         """-> [(text, why)]: what this door sent that the session holds for its user's approval (its own "Held peer message"
         notice in its record), each told once. why is the session's own reason."""
-        now = self.clock()
-        self._sent = [(t, at) for t, at in self._sent if now - at < HELD_WINDOW_S]
-        if not self._sent:
-            return []
-        record = self.record()
-        if not record:
-            return []
-        notices = []
+        with self._mu:
+            now = self.clock()
+            self._sent = [(t, at) for t, at in self._sent if now - at < HELD_WINDOW_S]
+            if not self._sent:
+                return []
+            record = self.record()
+            if not record:
+                return []
+            notices = []
 
-        def take(raw):
-            if raw is None or HELD_MARK.encode() not in raw:
-                return
-            try:
-                n = held_notice(json.loads(raw))
-            except ValueError:
-                return
-            if n:
-                notices.append(n)
-        if not self._held_seen:
-            self._held_seen.update(path=str(record), inode=None, offset=0)
-        scan_appended(record, self._held_seen, take)
-        out = []
-        for preview, cause in notices:
-            hit = next((i for i, (t, _) in enumerate(self._sent) if _names(preview, t)), None)
-            if hit is None and not preview and len(self._sent) == 1:
-                hit = 0
-            if hit is not None:
-                out.append((self._sent.pop(hit)[0], cause))
-        return out
+            def take(raw):
+                if raw is None or HELD_MARK.encode() not in raw:
+                    return
+                try:
+                    n = held_notice(json.loads(raw))
+                except ValueError:
+                    return
+                if n:
+                    notices.append(n)
+            if not self._held_seen:
+                self._held_seen.update(path=str(record), inode=None, offset=0)
+            scan_appended(record, self._held_seen, take)
+            out = []
+            for preview, cause in notices:
+                hit = next((i for i, (t, _) in enumerate(self._sent) if _names(preview, t)), None)
+                if hit is None and not preview and len(self._sent) == 1:
+                    hit = 0
+                if hit is not None:
+                    out.append((self._sent.pop(hit)[0], cause))
+            return out
 
     def record(self):
-        hits = sorted(self.projects.glob(f"*/{self.session_id}.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
-        return hits[0] if hits else None
+        with self._mu:
+            if self._record_path is not None and self._record_path.is_file():
+                return self._record_path
+            hits = sorted(self.projects.glob(f"*/{self.session_id}.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+            self._record_path = hits[0] if hits else None
+            return self._record_path
 
     def session_name(self):
         """The session's title as Claude Code records it in the session's record: the last name given to it
         ("custom-title"), else the last generated title ("ai-title"), else the last summary. Read only, by byte offset
         (complete lines only), so a long record is read once."""
-        return record_title(self.record(), self._names)
+        with self._mu:
+            return record_title(self.record(), self._names)
 
 
 class FileDoor:

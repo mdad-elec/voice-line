@@ -9,6 +9,7 @@ they agree; a missing second reading is not agreement.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import difflib
 import re
 
 
@@ -31,6 +32,10 @@ class AcousticEvidence:
     # Seconds of caller-attributed voice in windows where none of my playback
     # (direct or its held tail) was present. None = not measured (counts as 0).
     clean_caller_secs: float | None = None
+    # Per-turn acoustic signal quality (populated from already-computed window energy & VAD).
+    voiced_rms_db: float | None = None
+    snr_db: float | None = None
+    vad_max: float | None = None
 
     def over_my_voice(self, caller_floor_secs):
         """Overlap is a property of windows, not of a turn. A turn is over my
@@ -176,26 +181,64 @@ NOISE_MAX_WORDS = 5
 _SAME_ANSWER = {**{w: "yes" for w in ("yeah", "yes", "yep", "yup", "yea", "ya", "sure", "right", "ok", "okay",
                                       "mhm", "mmhmm", "mhmm", "uhhuh")},
                 **{w: "no" for w in ("no", "nope", "nah")}}
+_STOPWORDS = frozenset({"a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "have", "he", "her",
+                        "his", "i", "in", "is", "it", "its", "me", "my", "of", "on", "or", "our", "she", "so", "that",
+                        "the", "their", "them", "they", "this", "to", "us", "was", "we", "were", "with", "you", "your"})
 
 
 def _answer_words(text):
     out = set()
-    for w in agreement_tokens(text.replace("-", "")):
+    cleaned = re.sub(r"\b(?:uh\s+huh|mm\s+hmm)\b", lambda m: m.group(0).replace(" ", ""), text.casefold())
+    for w in agreement_tokens(cleaned.replace("-", "")):
         out.add(_SAME_ANSWER.get(w, w))
     return out
 
 
-def unrelated_short_readings(texts):
-    """Two or more readings of a short sound that share no word (an answer word counts as its meaning): the recognisers
-    each made words out of noise. A real utterance, even misheard, keeps some word in common."""
+def _is_looping_hallucination(text):
+    toks = agreement_tokens(text)
+    return len(toks) >= 4 and len(set(toks)) <= 2
+
+
+def _phonetically_close(texts):
+    """Short misheard words (e.g. 'Claude'/'Cloud', 'Codex'/'Codec', 'Stop'/'Top') share high character similarity."""
+    joined = ["".join(agreement_tokens(t)) for t in texts]
+    if any(len(j) < 3 for j in joined):
+        return False
+    return difflib.SequenceMatcher(None, joined[0], joined[1]).ratio() >= 0.65
+
+
+def unrelated_short_readings(texts, acoustic=None):
+    """Two or more readings of a short sound that share no content word (an answer word counts as its meaning):
+    the recognisers each made words out of noise.
+
+    Acoustic & phonetic guard:
+    - If acoustic telemetry confirms loud, clear close speech (high SNR & high VAD) AND the two readings are
+      phonetically close (e.g. proper nouns/jargon like 'Claude'/'Cloud'), do NOT silently drop it as noise.
+    - Catch looping hallucinations (e.g. 'east east east east east east') even past NOISE_MAX_WORDS.
+    - Require overlap on a content/answer word (two noise phrases sharing only 'the'/'a' remain unrelated)."""
     if len(texts) < 2:
         return False
-    if max(len(agreement_tokens(t)) for t in texts) > NOISE_MAX_WORDS:
+    lens = [len(agreement_tokens(t)) for t in texts]
+    over_len = max(lens) > NOISE_MAX_WORDS
+    if over_len and not (any(_is_looping_hallucination(t) for t in texts) and min(lens) <= NOISE_MAX_WORDS):
         return False
     sets = [_answer_words(t) for t in texts]
     if all(x <= {"yes", "no"} for x in sets):
         return False            # ("Yes" / "No" is a real answer heard two ways: the caller is asked again, not ignored)
-    return all(sets) and not set.intersection(*sets)
+    if not all(sets):
+        return False
+    shared = set.intersection(*sets)
+    if shared - _STOPWORDS:
+        return False
+    # If all tokens in both readings were stopwords and they share one, allow normal comparison
+    if shared and all(s <= _STOPWORDS for s in sets):
+        return False
+    # Phonetically close short phrases (e.g. 'Claude'/'Cloud', 'send it'/'spend it', 'Stop'/'Top')
+    # are misheard speech, not unrelated distant noise—unless acoustic SNR is explicitly very low.
+    low_snr = acoustic is not None and acoustic.snr_db is not None and acoustic.snr_db < 6.0
+    if not low_snr and _phonetically_close(texts):
+        return False
+    return True
 
 
 def decide(acoustic: AcousticEvidence, readings: tuple[Reading, ...] = (), *, caller_floor_secs: float = 0.45) -> Hearing:
@@ -231,7 +274,7 @@ def decide(acoustic: AcousticEvidence, readings: tuple[Reading, ...] = (), *, ca
             # Never collapse the split/join into a single verified phrase.
             lexical_status = "word_boundary_alternative"
             lexical_uncertain = True
-        elif unrelated_short_readings([r.text for r in words]):
+        elif unrelated_short_readings([r.text for r in words], acoustic):
             # Not the caller's words, and not worth a "didn't catch that": noise the recognisers made words of.
             return uncertain("short readings share no word: noise read as words", clarify=False)
         elif over:

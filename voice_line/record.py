@@ -15,6 +15,7 @@ offset, complete lines only. Each line becomes at most one fact:
 The follower never writes and never interprets: the line passes the facts to the copy as updates (line.update_line)."""
 from __future__ import annotations
 
+import collections
 import json
 import pathlib
 
@@ -157,7 +158,7 @@ def presence_point(path, block=4 << 20, upto=None):
         size = path.stat().st_size
     except OSError:
         return None
-    after, end, tail = [], size, b""
+    after, end, tail = collections.deque(maxlen=4000), size, b""
     with path.open("rb") as f:
         while end > 0:
             start = max(0, end - block)
@@ -193,7 +194,5 @@ def presence_point(path, block=4 << 20, upto=None):
                         continue
                     if isinstance(row, dict) and not row.get("isSidechain") and not (upto and (row.get("timestamp") or "") > upto):
                         after.append(row)
-                        if len(after) > 4000:
-                            after = after[-4000:]
             end = start
     return None

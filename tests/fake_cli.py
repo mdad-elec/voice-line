@@ -214,4 +214,23 @@ def agy():
     out({"event": "result", "result": {"conversation_id": sid, "status": "SUCCESS", "response": f"echo: {prompt}\n"}})
 
 
-{"claude": claude, "codex": codex, "opencode": opencode, "agy": agy}[KIND]()
+def gemini():
+    if "--list-models" in ARGS:
+        print("gemini-2.5-pro\ngemini-2.5-flash")
+        return
+    prompt = opt("-p")
+    log(prompt=prompt)
+    sid = opt("--resume") or opt("--session-id") or str(uuid.uuid4())
+    out({"type": "init", "session_id": sid, "model": opt("--model") or "gemini-2.5-pro"})
+    if "fail" in prompt:
+        out({"type": "result", "status": "error", "error": {"message": "the fake failed"}})
+        sys.exit(1)
+    out({"type": "tool_use", "tool_name": "run_shell_command", "tool_id": "t1", "parameters": {"command": "echo hi"}})
+    if "slow" in prompt and turn_wait():
+        sys.exit(130)
+    for piece in ("echo: ", prompt):
+        out({"type": "message", "role": "assistant", "content": piece, "delta": True})
+    out({"type": "result", "status": "success"})
+
+
+{"claude": claude, "codex": codex, "opencode": opencode, "agy": agy, "gemini": gemini}[KIND]()
