@@ -48,6 +48,25 @@ class Partials(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([p for p in posted if isinstance(p, dict) and p.get("type") == "partial"], [])
 
 
+    async def test_a_running_early_reading_holds_the_partial_and_never_raises(self):
+        # The early reader keeps a Job record whose reading is its task. Asking the record itself if it was done raised
+        # AttributeError in the page socket and dropped live calls (PR #25).
+        from voice_line import early_read as ER
+        audio, posted, _ = bare_audio()
+        audio.by_gate = None
+        audio.det = OpenTurn(1.2)
+        running = asyncio.get_running_loop().create_future()
+        audio.early = type("Early", (), {"job": ER.Job(0, 1, 0, 0.5, 0, task=running)})()
+        with patch.object(A, "partial_reading", lambda pcm: "check the back"):
+            audio._maybe_partial()                    # the early reading still runs: no partial now
+            await asyncio.sleep(0.05)
+            running.set_result(([], ()))
+            audio._maybe_partial()                    # it finished: the partial is read
+            await asyncio.sleep(0.05)
+        self.assertEqual([p for p in posted if isinstance(p, dict) and p.get("type") == "partial"],
+                         [{"type": "partial", "text": "check the back"}])
+
+
 class Unsure_on_the_page(unittest.TestCase):
     def test_the_page_row_of_an_unsure_post_carries_the_mark(self):
         s = Sim()
