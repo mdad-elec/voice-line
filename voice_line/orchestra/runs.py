@@ -54,6 +54,9 @@ class Run:
         self._last_write = time.monotonic()
         self.close_grace_s = CLOSE_GRACE_S
         self._err = b""
+        self._timers = []
+        self._err_thread = None
+        self._parse = adapter.new_parser() if hasattr(adapter, "new_parser") else adapter.parse
 
     @property
     def pid(self):
@@ -97,7 +100,8 @@ class Run:
             except OSError:
                 pass
         threading.Thread(target=self._read, daemon=True).start()
-        threading.Thread(target=self._read_err, daemon=True).start()
+        self._err_thread = threading.Thread(target=self._read_err, daemon=True)
+        self._err_thread.start()
         threading.Thread(target=self._watch, daemon=True).start()
 
     def _write(self, line):
@@ -155,12 +159,27 @@ class Run:
         line = self.adapter.control_line(kind, value)
         return line is not None and self.end is None and self._write(line)
 
+    def _schedule_timer(self, delay, fn, args=()):
+        t = threading.Timer(delay, fn, args=args)
+        t.daemon = True
+        with self._w:
+            if self.done.is_set():
+                return
+            self._timers.append(t)
+        t.start()
+
+    def _cancel_timers(self):
+        with self._w:
+            timers, self._timers = self._timers, []
+        for t in timers:
+            t.cancel()
+
     def interrupt(self):
         if not self.alive:
             return
         self.cut = True
         if self.adapter.live_input and self._write(self.adapter.control_line("interrupt")):
-            threading.Timer(5.0, self._hard_stop, args=(False,)).start()      # (no end within 5 s: the signal)
+            self._schedule_timer(5.0, self._hard_stop, args=(False,))      # (no end within 5 s: the signal)
             return
         self._hard_stop(False)
 
@@ -169,7 +188,7 @@ class Run:
         if self.alive:
             system.HERE.signal_group(self.p, force=force)
             if not force:
-                threading.Timer(10.0, self._hard_stop, args=(True,)).start()
+                self._schedule_timer(10.0, self._hard_stop, args=(True,))
 
     def stop(self):
         """The line is stopping: interrupt, then kill."""
@@ -185,7 +204,8 @@ class Run:
         while not self.done.is_set() and self.alive:
             time.sleep(min(1.0, self.quiet_s / 4))
             if self.alive and time.monotonic() - self.last_out > self.quiet_s:
-                self.end = self.end or ("failed", f"no output for {self.quiet_s:.0f} s")
+                with self._w:
+                    self.end = self.end or ("failed", f"no output for {self.quiet_s:.0f} s")
                 self._hard_stop(True)
                 return
 
@@ -198,16 +218,22 @@ class Run:
         try:
             for raw in self.p.stdout:
                 self.last_out = time.monotonic()
-                for ev in self.adapter.parse(raw.decode("utf-8", "replace")):
+                for ev in self._parse(raw.decode("utf-8", "replace")):
                     self._event(ev)
         except Exception as x:  # noqa: BLE001
-            self.end = self.end or ("failed", f"reader: {type(x).__name__}")
+            with self._w:
+                self.end = self.end or ("failed", f"reader: {type(x).__name__}")
             self._hard_stop(True)
         self._close_stdin()
         rc = self.p.wait()
         self.p.stdout.close()
-        status, detail = self.end or (("stopped", "") if self.cut else ("finished", "") if rc == 0
-                                      else ("failed", f"exit {rc}: {self._err_tail()}"))
+        if self._err_thread is not None:
+            self._err_thread.join(timeout=0.5)
+        self._cancel_timers()
+        with self._w:
+            end = self.end
+        status, detail = end or (("stopped", "") if self.cut else ("finished", "") if rc == 0
+                                 else ("failed", f"exit {rc}: {self._err_tail()}"))
         if self.cut and status != "finished":
             status, detail = "stopped", ""
         self._release()
@@ -221,8 +247,9 @@ class Run:
     def _event(self, ev):
         kind = ev[0]
         if kind == "session":
-            if self.end is not None and self.adapter.prompt_via == "stream":
-                self.end = None             # (a new turn in the same process: input the CLI had queued)
+            with self._w:
+                if self.end is not None and self.adapter.prompt_via == "stream":
+                    self.end = None         # (a new turn in the same process: input the CLI had queued)
             if self.session_id is None:
                 self.session_id = ev[1]
                 try:
@@ -237,7 +264,8 @@ class Run:
             self.tools += 1
             self.on_event(self, ev)
         elif kind == "end":
-            self.end = (ev[1], ev[2])
+            with self._w:
+                self.end = (ev[1], ev[2])
             if self.adapter.prompt_via == "stream":
                 self._close_later()         # (the turn is over: the process ends, unless the CLI starts what it queued)
         elif kind == "error" and self.end is None:

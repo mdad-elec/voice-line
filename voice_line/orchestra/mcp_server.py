@@ -8,11 +8,13 @@ It imports only the tool list (orchestrator.TOOLS) and the bridge client: no sto
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import sys
+import threading
 
 from . import bridge
-from .orchestrator import TOOLS
+from .tools_schema import TOOLS
 
 NAME = "sessions"
 PROTOCOL = "2025-06-18"
@@ -53,19 +55,43 @@ def answer(msg, ask):
 
 
 def serve(inp, out, ask):
-    for raw in inp:
-        if not raw.strip():
-            continue
+    write_lock = threading.Lock()
+
+    def emit(obj):
+        line = json.dumps(obj, ensure_ascii=False) + "\n"
+        with write_lock:
+            out.write(line)
+            out.flush()
+
+    def handle_call(msg):
         try:
-            msg = json.loads(raw)
-        except ValueError:
-            out.write(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}) + "\n")
-            out.flush()
-            continue
-        resp = answer(msg, ask) if isinstance(msg, dict) else None
+            resp = answer(msg, ask)
+        except Exception as x:  # noqa: BLE001
+            resp = {"jsonrpc": "2.0", "id": msg.get("id"),
+                    "error": {"code": -32603, "message": f"{type(x).__name__}: {x}"}}
         if resp is not None:
-            out.write(json.dumps(resp, ensure_ascii=False) + "\n")
-            out.flush()
+            emit(resp)
+
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="mcp-call") as pool:
+        futs = []
+        for raw in inp:
+            if not raw.strip():
+                continue
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                emit({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+                continue
+            if not isinstance(msg, dict):
+                continue
+            if msg.get("method") == "tools/call" and msg.get("id") is not None:
+                futs.append(pool.submit(handle_call, msg))
+            else:
+                resp = answer(msg, ask)
+                if resp is not None:
+                    emit(resp)
+        for fut in futs:
+            fut.result()
 
 
 def main(argv=None):

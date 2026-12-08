@@ -16,6 +16,7 @@ import os
 import pathlib
 import re
 import subprocess
+import threading
 import time
 
 from .. import door as doors
@@ -132,14 +133,18 @@ class _Cache:
 
     def __init__(self):
         self.d = {}
+        self._mu = threading.Lock()
 
     def get(self, path, st, make):
         key = str(path)
-        hit = self.d.get(key)
-        if hit and hit[0] == (st.st_size, st.st_mtime_ns):
-            return hit[1]
+        sig = (st.st_size, st.st_mtime_ns)
+        with self._mu:
+            hit = self.d.get(key)
+            if hit and hit[0] == sig:
+                return hit[1]
         val = make()
-        self.d[key] = ((st.st_size, st.st_mtime_ns), val)
+        with self._mu:
+            self.d[key] = (sig, val)
         return val
 
 
@@ -172,6 +177,9 @@ class ClaudeStore:
         self.projects = pathlib.Path(home) / ".claude/projects"
         self.registry = pathlib.Path(home) / ".claude/sessions"
         self.cache = _Cache()
+        self._path_by_id = {}
+        self._head_cache = {}
+        self._mu = threading.Lock()
 
     def available(self):
         return self.projects.is_dir()
@@ -190,17 +198,38 @@ class ClaudeStore:
                             out[sid] = (f.path, st)
         except OSError:
             pass
+        with self._mu:
+            self._path_by_id = {sid: p for sid, (p, _st) in out.items()}
         return out
 
-    def _meta(self, sid, path):
-        s = Session("claude", sid, path=path)
+    def _head_info(self, path, st=None):
+        """Immutable head metadata (folder, first prompt) cached by (path, inode)."""
+        try:
+            ino = st.st_ino if st is not None else os.stat(path).st_ino
+        except OSError:
+            ino = None
+        key = (str(path), ino)
+        with self._mu:
+            hit = self._head_cache.get(key)
+        if hit is not None:
+            return hit
+        folder, first = "", ""
         for row in head_rows(path):
-            if not s.folder and row.get("cwd"):
-                s.folder = row["cwd"]
-            if not s.first:
-                s.first = _claude_prompt(row)
-            if s.folder and s.first:
+            if not folder and row.get("cwd"):
+                folder = row["cwd"]
+            if not first:
+                first = _claude_prompt(row)
+            if folder and first:
                 break
+        res = (folder, first)
+        if ino is not None and (folder or first):
+            with self._mu:
+                self._head_cache[key] = res
+        return res
+
+    def _meta(self, sid, path, st=None):
+        s = Session("claude", sid, path=path)
+        s.folder, s.first = self._head_info(path, st)
         titles = {}
         for row in tail_rows(path, 512 << 10):
             t = row.get("type")
@@ -236,17 +265,26 @@ class ClaudeStore:
             if limit is not None and n >= limit:
                 s = Session("claude", sid, path=path)
             else:
-                s = self.cache.get(path, st, lambda: self._meta(sid, path))
+                s = self.cache.get(path, st, lambda p=path, st_=st, sid_=sid: self._meta(sid_, p, st_))
             s.last = st.st_mtime
             if not s.first.startswith(OWN_MARKS) and not s.sub:
                 out.append(s)
         return out
 
     def find(self, sid):
-        hit = self.paths().get(sid)
+        with self._mu:
+            cached_path = self._path_by_id.get(sid)
+        hit = None
+        if cached_path:
+            try:
+                hit = (cached_path, os.stat(cached_path))
+            except OSError:
+                hit = None
+        if hit is None:
+            hit = self.paths().get(sid)
         if not hit:
             return None
-        s = self.cache.get(hit[0], hit[1], lambda: self._meta(sid, hit[0]))
+        s = self.cache.get(hit[0], hit[1], lambda: self._meta(sid, hit[0], hit[1]))
         s.last = hit[1].st_mtime
         return s
 
@@ -322,6 +360,8 @@ class CodexStore:
         self.index = base / "session_index.jsonl"
         self.cache = _Cache()
         self._names, self._index_seen = {}, {}
+        self._path_by_id, self._head_cache = {}, {}
+        self._mu = threading.Lock()
 
     def available(self):
         return self.root.is_dir()
@@ -341,34 +381,55 @@ class CodexStore:
             except OSError:
                 pass
         walk(self.root)
+        with self._mu:
+            self._path_by_id = {sid: p for sid, (p, _st) in out.items()}
         return out
 
     def names(self):
         """id -> its last thread_name (read by byte offset: only what was appended since the last look)."""
-        def take(raw):
-            if raw is None:
-                self._names.clear()
-                return
-            try:
-                row = json.loads(raw)
-            except ValueError:
-                return
-            if isinstance(row, dict) and row.get("id") and isinstance(row.get("thread_name"), str) and row["thread_name"].strip():
-                self._names[row["id"]] = row["thread_name"].strip()
-        doors.scan_appended(self.index, self._index_seen, take)
-        return self._names
+        with self._mu:
+            def take(raw):
+                if raw is None:
+                    self._names.clear()
+                    return
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    return
+                if isinstance(row, dict) and row.get("id") and isinstance(row.get("thread_name"), str) and row["thread_name"].strip():
+                    self._names[row["id"]] = row["thread_name"].strip()
+            doors.scan_appended(self.index, self._index_seen, take)
+            return dict(self._names)
 
-    def _meta(self, sid, path):
-        s = Session("codex", sid, path=path)
+    def _head_info(self, path, st=None):
+        try:
+            ino = st.st_ino if st is not None else os.stat(path).st_ino
+        except OSError:
+            ino = None
+        key = (str(path), ino)
+        with self._mu:
+            hit = self._head_cache.get(key)
+        if hit is not None:
+            return hit
+        folder, first, sub = "", "", False
         for row in head_rows(path, 1 << 20):        # (its instructions come first and are long)
             p = row.get("payload") or {}
             if row.get("type") == "session_meta":
-                s.folder = p.get("cwd") or s.folder
-                s.sub = p.get("thread_source") == "subagent"
-            if not s.first:
-                s.first = _codex_prompt(row)
-            if s.folder and s.first:
+                folder = p.get("cwd") or folder
+                sub = p.get("thread_source") == "subagent"
+            if not first:
+                first = _codex_prompt(row)
+            if folder and first:
                 break
+        res = (folder, first, sub)
+        if ino is not None and (folder or first):
+            with self._mu:
+                self._head_cache[key] = res
+        return res
+
+    def _meta(self, sid, path, st=None):
+        s = Session("codex", sid, path=path)
+        s.folder, s.first, s.sub = self._head_info(path, st)
         for row in tail_rows(path, 512 << 10):
             p = row.get("payload") or {}
             t = row.get("type")
@@ -393,17 +454,26 @@ class CodexStore:
             if limit is not None and n >= limit:
                 s = Session("codex", sid, path=path)
             else:
-                s = self.cache.get(path, st, lambda: self._meta(sid, path))
+                s = self.cache.get(path, st, lambda p=path, st_=st, sid_=sid: self._meta(sid_, p, st_))
             s.last, s.title = st.st_mtime, names.get(sid, "")
             if not s.first.startswith(OWN_MARKS) and not s.sub:
                 out.append(s)
         return out
 
     def find(self, sid):
-        hit = self.paths().get(sid)
+        with self._mu:
+            cached_path = self._path_by_id.get(sid)
+        hit = None
+        if cached_path:
+            try:
+                hit = (cached_path, os.stat(cached_path))
+            except OSError:
+                hit = None
+        if hit is None:
+            hit = self.paths().get(sid)
         if not hit:
             return None
-        s = self.cache.get(hit[0], hit[1], lambda: self._meta(sid, hit[0]))
+        s = self.cache.get(hit[0], hit[1], lambda: self._meta(sid, hit[0], hit[1]))
         s.last, s.title = hit[1].st_mtime, self.names().get(sid, "")
         return s
 
@@ -608,7 +678,7 @@ class AgyStore:
             parent = f.parents[2].name
             if uris and isinstance(uris[0], str) and uris[0].startswith("file://"):
                 out.setdefault(parent, uris[0][len("file://"):])
-        for r in _lines(self.home / "history.jsonl", 0, 8 << 20):
+        for r in tail_rows(self.home / "history.jsonl", 8 << 20):
             sid, ws = r.get("conversationId"), r.get("workspace")
             if isinstance(sid, str) and isinstance(ws, str) and ws:
                 out[sid] = ws
@@ -634,12 +704,15 @@ class AgyStore:
             except ValueError:
                 last = 0.0
             title = "" if title.strip() == "(untitled)" else title.strip()
-            path = self.step_log(sid)
-            if path:
-                last = max(last, os.path.getmtime(path))
-            status[sid] = st
             if sid in subs:
                 continue                # (a subagent's conversation: part of its parent's work)
+            path = self.step_log(sid)
+            if path:
+                try:
+                    last = max(last, os.path.getmtime(path))
+                except OSError:
+                    pass
+            status[sid] = st
             out.append(Session("agy", sid, title=title, folder=folders.get(sid, ""), last=last, ended=(st == "idle"),
                                path=path))
         self._list, self._status, self._at = sorted(out, key=lambda s: s.last, reverse=True), status, time.monotonic()
@@ -657,7 +730,7 @@ class AgyStore:
             view["note"] = "Antigravity has no export command: only turns run from this line can be read."
         return view
 
-    def holder(self, sid):
+    def holder(self, sid, own=()):
         """The process that has the conversation open: it holds presence/<id>.lock open while it runs (None: unknown)."""
         lock = self.home / "presence" / f"{sid}.lock"
         if not lock.exists():
@@ -666,13 +739,30 @@ class AgyStore:
             r = subprocess.run(["lsof", "-t", str(lock)], capture_output=True, text=True, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             return None
-        pids = [int(x) for x in r.stdout.split() if x.isdigit()]
+        pids = [int(x) for x in r.stdout.split() if x.isdigit() and int(x) not in own]
         return pids[0] if pids else None
 
     def writers(self, own=()):
         self.list()
-        return {sid: Writer(self.holder(sid), "terminal", "active", "agy list + presence lock")
-                for sid, st in self._status.items() if st == "active"}
+        own_set = set(own or ())
+        out = {}
+        for sid, st in self._status.items():
+            if st != "active":
+                continue
+            lock = self.home / "presence" / f"{sid}.lock"
+            if lock.exists():
+                try:
+                    r = subprocess.run(["lsof", "-t", str(lock)], capture_output=True, text=True, timeout=5)
+                    raw_pids = [int(x) for x in r.stdout.split() if x.isdigit()]
+                except (OSError, subprocess.TimeoutExpired):
+                    raw_pids = []
+                if raw_pids and all(p in own_set for p in raw_pids):
+                    continue            # (only our own run holds this lock: not an external writer)
+                pid = next((p for p in raw_pids if p not in own_set), None)
+            else:
+                pid = None
+            out[sid] = Writer(pid, "terminal", "active", "agy list + presence lock")
+        return out
 
 
 STORES = {"claude": ClaudeStore, "codex": CodexStore, "opencode": OpenCodeStore, "agy": AgyStore}

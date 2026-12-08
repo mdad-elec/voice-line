@@ -92,14 +92,19 @@ class Server:
 def find(pid, sid):
     """-> Server | None: the server among the TUI's own ports, then every opencode process's, that holds `sid`."""
     seen = set()
-    groups = [ports(pid)] if pid else []
-    groups.append([p for op in _opencode_pids() if op != pid for p in ports(op, include_children=False)])
-    for group in groups:
-        for port in group:
+
+    def scan(port_list):
+        for port in port_list:
             if port in seen:
                 continue
             seen.add(port)
             s = Server(port)
             if s.holds(sid):
                 return s
-    return None
+        return None
+
+    if pid:
+        hit = scan(ports(pid))
+        if hit is not None:
+            return hit
+    return scan([p for op in _opencode_pids() if op != pid for p in ports(op, include_children=False)])

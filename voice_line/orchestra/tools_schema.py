@@ -1,0 +1,67 @@
+"""Lightweight, zero-dependency schema for the talker's MCP tools.
+
+Kept separate from orchestrator.py so `python3 -m voice_line.orchestra.mcp_server`
+starts fast without importing stores, transcript parsers, or subprocess helpers.
+"""
+from __future__ import annotations
+
+CLIS = ("claude", "codex", "opencode", "agy")
+
+TOOLS = {
+    "list_sessions": {
+        "description": "List coding-CLI sessions on this machine, newest first, beyond or within the index. Filter by CLI, words "
+                       "in the title or first prompt, or folder. older=true reaches sessions older than the index shows.",
+        "properties": {"cli": {"type": "string", "enum": list(CLIS)}, "query": {"type": "string"},
+                       "folder": {"type": "string"}, "limit": {"type": "integer"}, "older": {"type": "boolean"}}},
+    "read_session": {
+        "description": "Read a session's full transcript, a page at a time: its state, model, effort, permission mode, "
+                       "folder and running turn, then its exchanges (the user's prompts, its replies, tool calls counted; "
+                       "full=true lists each tool call and its result, cut; notice-only turns are counted, not shown) "
+                       "and background work; an active session is read in full by default (its last 12 exchanges with "
+                       "their tool calls), an idle one briefly. The last `turns` exchanges, or by time: since= / before= ('3h', '40m', "
+                       "'1d' or an ISO time); at=<a turn's time> gives that one turn whole.",
+        "properties": {"session": {"type": "string", "description": "handle (c3) or cli:id"},
+                       "turns": {"type": "integer"}, "since": {"type": "string"}, "before": {"type": "string"},
+                       "full": {"type": "boolean"}, "at": {"type": "string"}},
+        "required": ["session"]},
+    "start_session": {
+        "description": "Start a new session headless in a folder with a first prompt. Its replies come back as updates.",
+        "properties": {"cli": {"type": "string", "enum": list(CLIS)}, "folder": {"type": "string"},
+                       "prompt": {"type": "string"}, "model": {"type": "string"}, "effort": {"type": "string"},
+                       "permission": {"type": "string"}, "title": {"type": "string"}},
+        "required": ["cli", "folder", "prompt"]},
+    "send_message": {
+        "description": "Send a message to a session; it goes in at once, never held. when=queue (default): through the "
+                       "CLI's own queue (a running Claude Code turn takes it at its next step; Codex as its next turn). "
+                       "when=steer: urgent, the CLI's own steer (Claude Code: cuts the running step short and takes it now; "
+                       "where a CLI has none, its turn is interrupted and resumed with it). An idle session starts on it. "
+                       "(now = steer and after_turn = queue, the older names.) Its replies come back as updates.",
+        "properties": {"session": {"type": "string"}, "text": {"type": "string"},
+                       "when": {"type": "string", "enum": ["queue", "steer", "now", "after_turn"]}},
+        "required": ["session", "text"]},
+    "run_command": {
+        "description": "Run one of a session's own slash commands (the list per CLI is in my guide: compact, context, "
+                       "init, review, ...), the way that CLI takes it: headless for an idle session, after the running "
+                       "turn for one I run, typed into its terminal. args: the command's arguments.",
+        "properties": {"session": {"type": "string"}, "command": {"type": "string", "description": "e.g. compact"},
+                       "args": {"type": "string"}},
+        "required": ["session", "command"]},
+    "stop_session": {
+        "description": "Interrupt the session's running turn (and drop what was queued for it).",
+        "properties": {"session": {"type": "string"}}, "required": ["session"]},
+    "set_model": {
+        "description": "Change a session's model: at once on a running Claude Code turn, else from its next turn.",
+        "properties": {"session": {"type": "string"}, "model": {"type": "string"}}, "required": ["session", "model"]},
+    "set_effort": {
+        "description": "Change a session's reasoning effort, from its next turn.",
+        "properties": {"session": {"type": "string"}, "effort": {"type": "string"}}, "required": ["session", "effort"]},
+    "set_permission": {
+        "description": "Change a session's permission mode: at once on a running Claude Code turn, else from its next turn.",
+        "properties": {"session": {"type": "string"}, "permission": {"type": "string"}}, "required": ["session", "permission"]},
+    "fork_session": {
+        "description": "Start a new session from an existing one (the CLI's own fork) with a prompt; the original is untouched.",
+        "properties": {"session": {"type": "string"}, "prompt": {"type": "string"}}, "required": ["session", "prompt"]},
+    "list_models": {
+        "description": "The models a CLI accepts.",
+        "properties": {"cli": {"type": "string", "enum": list(CLIS)}}, "required": ["cli"]},
+}

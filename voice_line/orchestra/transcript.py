@@ -18,6 +18,7 @@ with `k` (its kind) and `at` (epoch seconds):
 from __future__ import annotations
 
 import calendar
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -27,9 +28,12 @@ from . import stores as S
 
 CHUNK = 4 << 20             # a record is read backwards this much at a time ...
 READ_CAP = 64 << 20         # ... at most this much in all
+_PROBE = 64 << 10           # small read window for binary-searching byte offsets
 _TAG = {k: re.compile(rf"<{k}>(.*?)</{k}>", re.S) for k in ("task-id", "status", "summary", "result")}
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path",
-              "edit": "filePath", "write": "filePath", "patch": "filePath", "write_file": "file_path"}
+              "edit": "filePath", "write": "filePath", "patch": "filePath",
+              "write_file": "file_path", "edit_file": "file_path", "write_to_file": "file_path",
+              "replace_file_content": "file_path", "multi_replace_file_content": "file_path"}
 AGENT_TOOLS = ("Agent", "Task", "spawn_agent", "task", "invoke_subagent")
 _CMD_KINDS = [  # (kind, pattern over a shell command), the first that matches
     ("pr", re.compile(r"\bgh\s+pr\s+(create|merge|close|ready)\b")),
@@ -49,11 +53,17 @@ def ts(text):
     if not isinstance(text, str) or len(text) < 19:
         return None
     try:
-        base = calendar.timegm(time.strptime(text[:19], "%Y-%m-%dT%H:%M:%S"))
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
     except ValueError:
-        return None
-    frac = re.match(r"\.(\d+)", text[19:])
-    return base + (float("0." + frac.group(1)) if frac else 0.0)
+        try:
+            base = calendar.timegm(time.strptime(text[:19], "%Y-%m-%dT%H:%M:%S"))
+        except ValueError:
+            return None
+        frac = re.match(r"\.(\d+)", text[19:])
+        return base + (float("0." + frac.group(1)) if frac else 0.0)
 
 
 def since_arg(value, now=None):
@@ -90,22 +100,71 @@ def row_at(r):
     return ts(r.get("timestamp") or r.get("created_at"))
 
 
+def _probe_first_ts(fh, offset, limit):
+    """Return the first timestamp found starting at or after `offset` (skipping a cut first line when offset > 0), or None."""
+    win = _PROBE
+    while offset < limit:
+        fh.seek(offset)
+        data = fh.read(min(win, limit - offset))
+        if not data:
+            return None
+        lines = data.split(b"\n")
+        if offset > 0 and len(lines) > 1:
+            lines = lines[1:]
+        if offset + len(data) < limit and lines:
+            lines = lines[:-1]
+        for raw in lines:
+            if not raw.strip():
+                continue
+            try:
+                r = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(r, dict):
+                at = row_at(r)
+                if at is not None:
+                    return at
+        if offset + len(data) >= limit or win >= CHUNK:
+            return None
+        win = min(win * 4, CHUNK)
+    return None
+
+
 def rows_since(path, since, chunk=CHUNK, cap=READ_CAP):
-    """The record's rows from about `since` on (read backwards by chunks until a row older than `since` is seen), and
-    the byte offset the read ended at (for a Follower)."""
+    """The record's rows from `since` on (binary-searched within the last `cap` bytes, then read and parsed once),
+    and the byte offset the read ended at (for a Follower)."""
     try:
         size = os.path.getsize(path)
     except OSError:
         return [], 0
-    start = size
-    while start > 0 and size - start < cap:
-        start = max(0, start - chunk)
-        rows = S._lines(path, start, size - start + 1)
-        first = next((row_at(r) for r in rows if row_at(r)), None)
-        if first is not None and first < since:
-            break
+    if size == 0:
+        return [], 0
+    floor_pos = max(0, size - cap)
+    start = floor_pos
+    if size - floor_pos > chunk:
+        try:
+            with open(path, "rb") as fh:
+                lo, hi = floor_pos, size
+                while hi - lo > chunk:
+                    mid = (lo + hi) // 2
+                    t = _probe_first_ts(fh, mid, hi)
+                    if t is None:
+                        # No timestamped line in [mid, hi]: widen backward from lo
+                        break
+                    if t < since:
+                        lo = mid
+                    else:
+                        hi = mid
+                start = max(floor_pos, lo)
+        except OSError:
+            start = floor_pos
     rows = S._lines(path, start, size - start + 1)
-    return [r for r in rows if (row_at(r) or since) >= since], size
+    out = []
+    for r in rows:
+        at = row_at(r)
+        if (at if at is not None else since) >= since:
+            out.append(r)
+    return out, size
 
 
 def consequence(name, cmd, path):
@@ -353,6 +412,7 @@ class Follower:
 
     def __init__(self, cli, path, since):
         self.cli, self.path = cli, str(path)
+        self._floor = since
         self.parser = _parser(cli) or _Codex()
         rows, self.offset = rows_since(path, since)
         self.events = self.parser.rows(rows)
@@ -367,8 +427,12 @@ class Follower:
             st = os.stat(self.path)
         except OSError:
             return []
-        if st.st_ino != self.inode or st.st_size < self.offset:     # (replaced or cut: read again from its start)
-            self.inode, self.offset, self.events = st.st_ino, 0, []
+        if st.st_ino != self.inode or st.st_size < self.offset:     # (replaced or cut: re-read bounded by floor/cap)
+            self.inode = st.st_ino
+            self.parser = _parser(self.cli) or _Codex()
+            rows, self.offset = rows_since(self.path, self._floor)
+            self.events = self.parser.rows(rows)
+            return list(self.events)
         if st.st_size <= self.offset:
             return []
         with open(self.path, "rb") as f:
@@ -393,6 +457,7 @@ class Follower:
         return new
 
     def trim(self, keep_since):
+        self._floor = keep_since
         self.events = [e for e in self.events if e["at"] >= keep_since]
 
 

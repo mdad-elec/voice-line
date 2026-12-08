@@ -86,6 +86,10 @@ class Adapter:
     def fork_argv(self, session, prompt, settings, folder=None):
         return None
 
+    def new_parser(self):
+        """A per-Run parser callable so concurrent runs of stateful adapters never share parse state."""
+        return self.parse
+
 
 # --------------------------------------------------------------------------------------------------- Claude Code
 class Claude(Adapter):
@@ -259,6 +263,29 @@ class OpenCode(Adapter):
         return [self.binary, "run", *self._conf(settings), "--session", session, "--command", name] + \
             (["--dir", str(folder)] if folder else []) + (["--", args] if args else [])
 
+    def new_parser(self):
+        seen = [None]
+
+        def _parse(line):
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                return []
+            out, part = [], ev.get("part") or {}
+            if ev.get("sessionID") and ev["sessionID"] != seen[0]:
+                seen[0] = ev["sessionID"]
+                out.append(("session", ev["sessionID"]))
+            t = ev.get("type")
+            if t == "text" and part.get("text", "").strip():
+                out.append(("text", part["text"].strip()))
+            elif t == "tool_use":
+                out.append(("tool", part.get("tool") or "tool", (part.get("state") or {}).get("input") or {}))
+            elif t == "error":
+                err = ev.get("error") or {}
+                out.append(("end", "failed", str((err.get("data") or {}).get("message") or err.get("name") or "error")[:300]))
+            return out
+        return _parse
+
     def parse(self, line):
         try:
             ev = json.loads(line)
@@ -316,6 +343,36 @@ class Agy(Adapter):
 
     def command_argv(self, session, name, args, settings, folder=None):
         return self.resume_argv(session, self.command_line(name, args), settings, folder)
+
+    def new_parser(self):
+        steps = {}
+
+        def _parse(line):
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                return []
+            kind, out = ev.get("event"), []
+            if kind == "init" and ev.get("conversation_id"):
+                out.append(("session", ev["conversation_id"]))
+            elif kind == "step_update":
+                s = ev.get("step_update") or {}
+                if s.get("step_type") == "agent_response":
+                    key = s.get("step_index")
+                    steps[key] = steps.get(key, "") + (s.get("text_delta") or "")
+                    if s.get("state") == "DONE":
+                        text = steps.pop(key, "").strip()
+                        if text:
+                            out.append(("text", text))
+                elif s.get("step_type") == "tool" and s.get("state") == "DONE":
+                    out.append(("tool", s.get("tool_name") or "tool", (s.get("tool_info") or {}).get("parameters") or {}))
+            elif kind == "result":
+                r = ev.get("result") or {}
+                status = r.get("status") or ""
+                mapped = {"SUCCESS": "finished", "INTERRUPTED": "stopped", "CANCELED": "stopped"}.get(status, "failed")
+                out.append(("end", mapped, "" if mapped != "failed" else str(r.get("error") or status)[:300]))
+            return out
+        return _parse
 
     def parse(self, line):
         try:

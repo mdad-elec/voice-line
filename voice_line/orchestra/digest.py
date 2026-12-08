@@ -23,6 +23,7 @@ PER_SESSION = 8             # a session's newest consequential lines in its dige
 BIG = ("pr", "commit", "push", "merge", "deploy")
 RESULT_CUT = 300            # a tool result in a page of read_session
 TURN_CUT = 4000             # ... in one whole turn (at=)
+READ_MAX_CHARS = 16000      # hard character budget for a multi-turn read_session page (~4k tokens)
 
 
 def _short(path):
@@ -162,7 +163,7 @@ class Digester:
             return None
 
     # ------------------------------------------------------------------------------------------- the seed's digests
-    def digest(self, key, since, now):
+    def digest(self, key, since, now, writers=None):
         """-> (weight, last activity, lines) or None when nothing happened in it since `since` and it is not running."""
         all_evs = self.events(key)
         evs = [e for e in all_evs if e["at"] >= since]
@@ -172,7 +173,8 @@ class Digester:
         cli, sid = key
         s = self.meta(key)
         h = self.orch.handle(cli, sid)
-        state, w = self.orch.state_of(cli, sid, meta=s)
+        wmap = writers.get(cli) if writers is not None else None
+        state, w = self.orch.state_of(cli, sid, writers=wmap, meta=s)
         where = {"running": "running here", "running-terminal": "running in a terminal or app",
                  "open-terminal": "open in a terminal or app", "running?": "seems busy"}.get(state, "")
         title = s.name() if s else sid
@@ -188,9 +190,10 @@ class Digester:
         c, said = counts(evs, X.turns(evs))
         lines.append(f"  since {X.hm(since)}: {said}")
         known = {e["id"]: e for e in all_evs if e["k"] == "tool"}
-        its = sorted(items(evs, known), key=lambda i: (-i[1], -i[0]))[:PER_SESSION]
+        all_its = items(evs, known)
+        its = sorted(all_its, key=lambda i: (-i[1], -i[0]))[:PER_SESSION]
         lines += [f"  [{X.hm(at)}] {text}" for at, _w, text in sorted(its, key=lambda i: -i[0])]
-        if len(items(evs, known)) > PER_SESSION:
+        if len(all_its) > PER_SESSION:
             lines.append(f"  … more: read_session {h} since={X.iso(since)}")
         last = max([e["at"] for e in evs] or [s.last if s else 0])
         if run or now - last < ACTIVE_S:
@@ -228,7 +231,10 @@ class Digester:
     def render(self, since, budget_tokens=4000, now=None):
         now = self.orch.clock() if now is None else now
         with self.mu:
-            ds = [d for d in (self.digest(k, since, now) for k in self.keys()) if d]
+            ks = self.keys()
+            clis = {k[0] for k in ks}
+            writers = {c: self.orch._writers(c) for c in clis}
+            ds = [d for d in (self.digest(k, since, now, writers=writers) for k in ks) if d]
         ds.sort(key=lambda d: (-d[0], -d[1]))
         out = [f"## Active and recent sessions: what each did since the last call ({X.hm(since)}; now {X.hm(now)})",
                "From each session's own transcript, running and most consequential first. read_session for the whole "
@@ -260,9 +266,16 @@ class Digester:
     def driven_tools(self):
         """The new tool calls of the terminal sessions the talker drives on this call (it sent to them), read now from
         their transcripts, as (name, input) for the call page; what is read also waits for watch()."""
+        tools, _urgent = self.poll_driven()
+        return tools
+
+    def poll_driven(self):
+        """Poll driven terminal sessions once: -> ([(name, input)], has_urgent_update).
+        Urgent updates are replies (`said`), background completions (`bg`), tool errors, or turn ends (`end`),
+        so Warm can deliver them right away instead of waiting up to `watch_s`."""
         with self.orch.mu:
             keys = [k for k in self.orch.driven if k not in self.orch.runs]   # (its own runs report their tools)
-        out = []
+        out, urgent = [], False
         with self.mu:
             for key in keys:
                 f = self.followers.get(key)
@@ -274,8 +287,10 @@ class Digester:
                     continue
                 if new:
                     self.unseen.setdefault(key, []).extend(new)
+                    if any(e["k"] in ("said", "bg", "end") or (e["k"] == "result" and e.get("error")) for e in new):
+                        urgent = True
                 out += [page_input(e) for e in new if e["k"] == "tool"]
-        return out
+        return out, urgent
 
     def start_call(self):
         """A call starts: what is queued for watch() is in the seed already."""
@@ -283,9 +298,10 @@ class Digester:
             self.unseen.clear()
 
     # ------------------------------------------------------------------------------------------- during a call
-    def watch(self):
+    def watch(self, refresh=True):
         """-> update lines for what the sessions (not those the line runs: their runs report) did since the last look."""
-        self.refresh()
+        if refresh:
+            self.refresh()
         with self.mu:
             unseen, self.unseen = self.unseen, {}
         with self.orch.mu:
@@ -319,17 +335,17 @@ def page_input(e):
 READ_WINDOWS = (2 * 86400, 14 * 86400)      # a read by turns looks back this far, then this far for too few
 
 
-def session_events(orch, cli, sid, since):
+def session_events(orch, cli, sid, since, meta=None):
     if cli == "opencode":
         exp = orch.stores["opencode"].export(sid)
         return [e for e in X.opencode_events(exp) if e["at"] >= since] if isinstance(exp, dict) else None
-    s = orch.stores[cli].find(sid)
+    s = meta if meta is not None else orch.stores[cli].find(sid)
     if s is None or not s.path:
         return None
     return X.events(cli, s.path, since)
 
 
-def read(orch, cli, sid, turns=6, since=None, before=None, full=False, at=None):
+def read(orch, cli, sid, turns=6, since=None, before=None, full=False, at=None, meta=None, max_chars=READ_MAX_CHARS):
     now = orch.clock()
     start = X.since_arg(since, now) if since else None
     end = X.since_arg(before, now) if before else None
@@ -337,9 +353,11 @@ def read(orch, cli, sid, turns=6, since=None, before=None, full=False, at=None):
     for name, val, raw in (("since", start, since), ("before", end, before), ("at", one, at)):
         if raw and val is None:
             raise LookupError(f"{name} must be like 3h, 40m, 1d or an ISO time, not «{raw}»")
+    if meta is None and cli != "opencode":
+        meta = orch.stores[cli].find(sid)
     windows = [start] if start is not None else [one - 60] if one is not None else [now - w for w in READ_WINDOWS]
     for w in windows:
-        evs = session_events(orch, cli, sid, w)
+        evs = session_events(orch, cli, sid, w, meta=meta)
         if evs is None:
             raise LookupError(f"{cli}:{sid} has no transcript in {orch.adapters[cli].label}'s store")
         ex = [t for t in X.turns(evs) if X.is_exchange(t) and (end is None or t["at"] < end)]
@@ -358,13 +376,25 @@ def read(orch, cli, sid, turns=6, since=None, before=None, full=False, at=None):
     ex = [t for t in all_turns if X.is_exchange(t) and (end is None or t["at"] < end)]
     total = len(ex)
     page = ex if start is not None and end is None and len(ex) <= turns * 4 else ex[-turns:]
-    quiet = sum(1 for t in all_turns if not X.is_exchange(t) and (not page or t["at"] >= page[0]["at"]))
-    out.append(f"{len(page)} of {total} exchanges in this window" + (f"; {quiet} turns of notices only, not shown" if quiet
-                                                                      else ""))
-    for t in page:
-        out += _turn(t, full=full, cut=RESULT_CUT)
-    if page and (total > len(page) or start is None):
-        out.append(f"earlier: read_session before={X.iso(page[0]['at'])}; one turn whole: at=<its time>; "
+    blocks, used = [], 0
+    for t in reversed(page):
+        block = _turn(t, full=full, cut=RESULT_CUT)
+        bchars = sum(len(ln) + 1 for ln in block)
+        if blocks and max_chars and used + bchars > max_chars:
+            break
+        blocks.append((t, block))
+        used += bchars
+    blocks.reverse()
+    shown_turns = [t for t, _b in blocks]
+    quiet = sum(1 for t in all_turns if not X.is_exchange(t) and (not shown_turns or t["at"] >= shown_turns[0]["at"]))
+    clipped = len(shown_turns) < len(page)
+    out.append(f"{len(shown_turns)} of {total} exchanges in this window"
+               + (f"; {quiet} turns of notices only, not shown" if quiet else "")
+               + ("; trimmed to size budget" if clipped else ""))
+    for _t, block in blocks:
+        out += block
+    if shown_turns and (total > len(shown_turns) or start is None):
+        out.append(f"earlier: read_session before={X.iso(shown_turns[0]['at'])}; one turn whole: at=<its time>; "
                    "tool calls and results: full=true")
     return out
 
@@ -408,10 +438,15 @@ class Warm:
             while not self._stop.wait(0.5):
                 now = time.monotonic()
                 try:
-                    if self.in_call() and self.on_tool is not None and now - tools >= self.tools_s:
+                    if self.in_call() and now - tools >= self.tools_s:
                         tools = now
-                        for name, inp in self.d.driven_tools():
-                            self.on_tool(name, inp)
+                        tool_rows, urgent = self.d.poll_driven()
+                        if self.on_tool is not None:
+                            for name, inp in tool_rows:
+                                self.on_tool(name, inp)
+                        if urgent:
+                            for line in self.d.watch(refresh=False):
+                                self.on_update(line)
                     if self.in_call():
                         if now - last >= self.watch_s:
                             last = now
