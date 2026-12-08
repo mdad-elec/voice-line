@@ -31,7 +31,8 @@ READ_CAP = 64 << 20         # ... at most this much in all
 _PROBE = 64 << 10           # small read window for binary-searching byte offsets
 _TAG = {k: re.compile(rf"<{k}>(.*?)</{k}>", re.S) for k in ("task-id", "status", "summary", "result")}
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path",
-              "edit": "filePath", "write": "filePath", "patch": "filePath",
+              "edit": "filePath", "write": "filePath", "patch": "filePath", "replace": "file_path",
+              "replace_in_file": "file_path",
               "write_file": "file_path", "edit_file": "file_path", "write_to_file": "file_path",
               "replace_file_content": "file_path", "multi_replace_file_content": "file_path"}
 AGENT_TOOLS = ("Agent", "Task", "spawn_agent", "task", "invoke_subagent")
@@ -368,11 +369,53 @@ class _Agy:
         return out
 
 
+def gemini_events(path, since=0.0):
+    """A Gemini CLI session JSON file -> events."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    out, last = [], ts(data.get("startTime")) or 0.0
+    for m in data.get("messages") or []:
+        if not isinstance(m, dict):
+            continue
+        at = ts(m.get("timestamp"))
+        at = last = at if at is not None else last
+        if at < since:
+            continue
+        t = m.get("type")
+        if t == "user":
+            c = m.get("content")
+            text = c if isinstance(c, str) else "\n".join(b.get("text", "") for b in (c or []) if isinstance(b, dict))
+            if text.strip():
+                out.append({"k": "user", "at": at, "text": text.strip()})
+        elif t == "gemini":
+            for tc in m.get("toolCalls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                tid = str(tc.get("id") or "")
+                out.append(_tool(at, tid, tc.get("name"), tc.get("args") or {}))
+                if tc.get("result") is not None or tc.get("status") in ("success", "error"):
+                    out.append({"k": "result", "at": at, "id": tid, "text": _result_text(tc.get("result")),
+                                "error": tc.get("status") == "error"})
+            c = m.get("content")
+            text = c if isinstance(c, str) else "\n".join(b.get("text", "") for b in (c or []) if isinstance(b, dict))
+            if text.strip():
+                out.append({"k": "said", "at": at, "text": text.strip()})
+            out.append({"k": "end", "at": at})
+    return out
+
+
 def _parser(cli):
     return _Claude() if cli == "claude" else _Codex() if cli == "codex" else _Agy() if cli == "agy" else None
 
 
 def events(cli, path, since):
+    if cli == "gemini":
+        return gemini_events(path, since)
     rows, _ = rows_since(path, since)
     p = _parser(cli)
     return p.rows(rows) if p else []
@@ -413,7 +456,17 @@ class Follower:
     def __init__(self, cli, path, since):
         self.cli, self.path = cli, str(path)
         self._floor = since
+        self._sig = None
         self.parser = _parser(cli) or _Codex()
+        if cli == "gemini":
+            self.events = gemini_events(path, since)
+            self.offset = 0
+            try:
+                st = os.stat(path)
+                self.inode, self._sig = st.st_ino, (st.st_size, st.st_mtime_ns)
+            except OSError:
+                self.inode = None
+            return
         rows, self.offset = rows_since(path, since)
         self.events = self.parser.rows(rows)
         try:
@@ -427,6 +480,15 @@ class Follower:
             st = os.stat(self.path)
         except OSError:
             return []
+        if self.cli == "gemini":
+            sig = (st.st_size, st.st_mtime_ns)
+            if sig == self._sig:
+                return []
+            self._sig = sig
+            evs = gemini_events(self.path, self._floor)
+            new = evs[len(self.events):] if len(evs) >= len(self.events) else evs
+            self.events = evs
+            return new
         if st.st_ino != self.inode or st.st_size < self.offset:     # (replaced or cut: re-read bounded by floor/cap)
             self.inode = st.st_ino
             self.parser = _parser(self.cli) or _Codex()

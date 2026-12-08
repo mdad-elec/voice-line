@@ -729,7 +729,7 @@ class Orchestrator:
             srv = self.oc_find(run.pid, sid) if cli == "opencode" else None
             if srv is not None and srv.command(sid, name, args)[0]:
                 return f"sent /{name} to {h}."
-            if cli == "agy":                # (agy -p expands a slash command: its next turn)
+            if cli in ("agy", "gemini"):    # (-p expands a slash command: its next turn)
                 with self.mu:
                     self.queue.setdefault(key, []).append(line)
                 self._save_pending()

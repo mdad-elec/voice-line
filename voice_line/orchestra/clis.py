@@ -27,7 +27,7 @@ import time
 
 from .. import system
 
-CLIS = ("claude", "codex", "opencode", "agy")
+CLIS = ("claude", "codex", "opencode", "agy", "gemini")
 
 
 @dc.dataclass
@@ -404,7 +404,91 @@ class Agy(Adapter):
         return [self.binary, "models"]
 
 
-ADAPTERS = {"claude": Claude, "codex": Codex, "opencode": OpenCode, "agy": Agy}
+# --------------------------------------------------------------------------------------------------- Gemini CLI
+class Gemini(Adapter):
+    """`gemini -p <prompt> -o stream-json` (v0.72+): emits JSONL events `init`, `message`, `tool_use`, `tool_result`,
+    `error`, and `result`. Resume: `--resume <session_id>`. Models: `gemini --list-models`."""
+    name, label, letter, binary = "gemini", "Gemini CLI", "g", "gemini"
+    can_fork = False
+    efforts = ()
+    permissions = ("default", "auto_edit", "yolo", "plan")
+
+    def _conf(self, settings):
+        cmd = ["-o", "stream-json"]
+        if settings.model:
+            cmd += ["--model", settings.model]
+        if settings.permission and settings.permission != "default":
+            cmd += ["--approval-mode", settings.permission]
+        return cmd
+
+    def start_argv(self, folder, prompt, settings, title=None, new_id=None):
+        cmd = [self.binary, "-p", prompt, *self._conf(settings)]
+        if new_id:
+            cmd += ["--session-id", new_id]
+        return cmd
+
+    def resume_argv(self, session, text, settings, folder=None):
+        return [self.binary, "-p", text, "--resume", session, *self._conf(settings)]
+
+    def command_argv(self, session, name, args, settings, folder=None):
+        return self.resume_argv(session, self.command_line(name, args), settings, folder)
+
+    def models_argv(self):
+        return [self.binary, "--list-models"]
+
+    def new_parser(self):
+        buf = []
+
+        def flush(out):
+            if buf:
+                txt = "".join(buf).strip()
+                buf.clear()
+                if txt:
+                    out.append(("text", txt))
+
+        def _parse(line):
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                return []
+            if not isinstance(ev, dict):
+                return []
+            t, out = ev.get("type"), []
+            if t == "init" and ev.get("session_id"):
+                out.append(("session", ev["session_id"]))
+            elif t == "message" and ev.get("role") == "assistant":
+                content = ev.get("content") or ""
+                if ev.get("delta"):
+                    buf.append(content)
+                else:
+                    flush(out)
+                    if content.strip():
+                        out.append(("text", content.strip()))
+            elif t == "tool_use":
+                flush(out)
+                out.append(("tool", ev.get("tool_name") or ev.get("name") or "tool", ev.get("parameters") or {}))
+            elif t == "error":
+                msg = ev.get("message") or (ev.get("error") or {}).get("message") or "error"
+                out.append(("error", str(msg)[:300]))
+            elif t == "result":
+                flush(out)
+                status = ev.get("status") or "success"
+                if status == "success":
+                    out.append(("end", "finished", ""))
+                else:
+                    err = ev.get("error") or {}
+                    msg = err.get("message") if isinstance(err, dict) else str(err or status)
+                    out.append(("end", "failed", str(msg or status)[:300]))
+            return out
+        return _parse
+
+    def parse(self, line):
+        if not hasattr(self, "_gemini_parser"):
+            self._gemini_parser = self.new_parser()
+        return self._gemini_parser(line)
+
+
+ADAPTERS = {"claude": Claude, "codex": Codex, "opencode": OpenCode, "agy": Agy, "gemini": Gemini}
 BY_LETTER = {cls.letter: name for name, cls in ADAPTERS.items()}
 
 

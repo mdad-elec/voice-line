@@ -17,8 +17,8 @@ import urllib.request
 
 from . import system
 
-CLIS = ("claude", "codex", "opencode", "agy")
-LABELS = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "agy": "Antigravity"}
+CLIS = ("claude", "codex", "opencode", "agy", "gemini")
+LABELS = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "agy": "Antigravity", "gemini": "Gemini CLI"}
 
 
 class Machine:

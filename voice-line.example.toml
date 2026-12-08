@@ -88,7 +88,7 @@ model = ""
 # its model. Variable: VOICE_LINE_ORCHESTRA_ON.
 #on = false
 # The CLIs whose sessions the talker sees and runs. Variable: VOICE_LINE_ORCHESTRA_CLIS.
-#clis = ["claude", "codex", "opencode", "agy"]
+#clis = ["claude", "codex", "opencode", "agy", "gemini"]
 # The session index's budget in the talker's seed (counted as characters / 4). Unit: tokens. Variable:
 # VOICE_LINE_ORCHESTRA_INDEX_TOKENS.
 #index_tokens = 2500

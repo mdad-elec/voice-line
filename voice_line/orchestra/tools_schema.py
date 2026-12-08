@@ -5,7 +5,7 @@ starts fast without importing stores, transcript parsers, or subprocess helpers.
 """
 from __future__ import annotations
 
-CLIS = ("claude", "codex", "opencode", "agy")
+CLIS = ("claude", "codex", "opencode", "agy", "gemini")
 
 TOOLS = {
     "list_sessions": {

@@ -102,7 +102,7 @@ SCHEMA = [
         "on": S(False, "bool", "", "The talker starts fresh on each call, seeded with how the CLIs work and an index of "
                 "their sessions, and runs them with its tools. session.id is then not used; session.provider is the CLI "
                 "the talker itself runs on and copy.model its model."),
-        "clis": S(["claude", "codex", "opencode", "agy"], "list", "", "The CLIs whose sessions the talker sees and runs."),
+        "clis": S(["claude", "codex", "opencode", "agy", "gemini"], "list", "", "The CLIs whose sessions the talker sees and runs."),
         "index_tokens": S(2500, "int", "tokens", "The session index's budget in the talker's seed (counted as characters "
                           "/ 4)."),
         "recent_days": S(7.0, "float", "days", "Sessions active within this many days come first in the index; older "

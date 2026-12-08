@@ -214,7 +214,7 @@ def session_line(tool, inp, title_of=None):
     return None
 
 
-_CLI_NAMES = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "agy": "Antigravity"}
+_CLI_NAMES = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "agy": "Antigravity", "gemini": "Gemini CLI"}
 
 
 def _cli_name(cli):

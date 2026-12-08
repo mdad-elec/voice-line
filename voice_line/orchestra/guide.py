@@ -73,9 +73,17 @@ COMMANDS = {
         "btw": (None, None), "model": (None, None), "config": (None, None), "permissions": (None, None),
         "agents": (None, None), "context": (None, None), "diff": (None, None), "help": (None, None),
     },
+    # Gemini CLI: `gemini -p` takes slash commands headless or typed in a terminal.
+    "gemini": {
+        "compress": ("summarize and compact the conversation", "any"),
+        "clear": ("clear the conversation context", "terminal"),
+        "memory": ("manage Gemini memory", "terminal"),
+        "stats": ("show session token stats", "terminal"),
+        "models": (None, None), "help": (None, None), "settings": (None, None), "auth": (None, None),
+    },
 }
 
-OPEN_ENDED = {"claude", "opencode", "agy"}     # (a name not listed may still be the session's own: passed on as it is)
+OPEN_ENDED = {"claude", "opencode", "agy", "gemini"}     # (a name not listed may still be the session's own: passed on as it is)
 
 NOTES = {
     "claude": ("Claude Code: a message goes into a running turn at once (send_message, queue: it takes it at its next "
@@ -95,9 +103,11 @@ NOTES = {
                  "Model is provider/model (list_models); effort is the model's variant (for example minimal, high, "
                  "max). A TUI with no port and no tmux: nothing can be handed to it from here."),
     "agy": ("Antigravity: one process per turn; it has no steer and no queue from outside: queue goes in as its next "
-            "turn, steer interrupts and resumes. No fork. Its saved conversations have no folder and no export: "
-            "read_session shows only turns run from this call. Open in a terminal: typed in when it runs in tmux, "
+            "turn, steer interrupts and resumes. No fork. Open in a terminal: typed in when it runs in tmux, "
             "else nothing can be handed to it from here."),
+    "gemini": ("Gemini CLI: one process per turn; queue goes in as its next turn, steer interrupts and resumes. "
+               "No fork. Permission modes: default, auto_edit, yolo, plan. Open in a terminal: typed in when it "
+               "runs in tmux, else nothing can be handed to it from here."),
 }
 
 

@@ -96,8 +96,8 @@ class Digester:
         floor = self.floor(now)
         with self.mu:
             live = set()
-            for cli in ("claude", "codex", "agy"):
-                if cli not in self.orch.clis:
+            for cli in ("claude", "codex", "agy", "gemini"):
+                if cli not in self.orch.clis or cli not in self.orch.stores:
                     continue
                 st = self.orch.stores[cli]
                 try:
