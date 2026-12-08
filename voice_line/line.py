@@ -319,6 +319,8 @@ class Line:
                 cfg.wake()
         def tool(name, inp):
             self.from_fork.put(("tool", (name, inp, self.clock())))   # (timed as it arrives: a look-up before my first word)
+            if cfg.wake:
+                cfg.wake()              # (at once: its line under the orb and its sound as it starts, not with my first word)
 
         def tag(inner):
             self.from_fork.put(("tag", inner))
