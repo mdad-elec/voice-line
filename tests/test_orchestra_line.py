@@ -162,6 +162,18 @@ class LineDelivers(unittest.TestCase):
         self.assertEqual([t["kind"] for t in self.line.tools], ["shell", "read"])
         self.assertGreaterEqual(self.line.tool_starts, 2)
 
+    def test_the_talkers_own_tool_call_wakes_the_line_as_it_happens(self):
+        # (8 Dec: the talker's tool calls waited in the queue until its first sentence woke the line, so the lines under
+        # the orb and the tool sound came with the answer instead of while it looked things up)
+        wakes = []
+        self.line.talker.wake = lambda: wakes.append(1)
+        self.line.feed(C.CallStart("c1"))
+        before = len(wakes)
+        self.line.fork.on_tool("Read", {"file_path": "/w/app/auth.py"})
+        self.assertGreater(len(wakes), before)
+        self.line.pump()
+        self.assertEqual([t["kind"] for t in self.line.tools][-1:], ["read"])
+
     def test_updates_go_to_the_talker_in_a_call_and_are_dropped_outside(self):
         self.line.add_update("x1 wrote: before the call")
         self.look()
