@@ -34,6 +34,16 @@ OpenCode and Antigravity session on your machine, with speech handled entirely o
   <img alt="Replies cut by its own echo: 0 of 10 (LiveKit Agents and Pipecat: 10 of 10). To stop when talked over: 0.47 s (rivals 0.66 s and 0.48 s). Short-turn answer gap: 1.90 s (rivals 1.92 s). About $0.04 per spoken answer, 97 % of context from cache." src="docs/assets/tiles.svg" width="800">
 </picture>
 
+## Try it in 2 minutes
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mdad-elec/voice-line/main/install.sh | sh
+```
+
+One line installs the `voice-line` command and starts `voice-line setup`. The wizard finds the coding CLIs you already
+have signed in, downloads the CPU speech models and prints an address and a QR code. Open it, and your first call picks
+up and tells you what each session did since your last call. Everything after this is detail.
+
 ## Quick start
 
 You need Python 3.12 or later, a few free CPU cores and about 3 GB of disk, and at least one coding CLI installed and
@@ -50,11 +60,7 @@ That installs the `voice-line` command (with [uv](https://docs.astral.sh/uv/), o
 `voice-line setup`. **Run the same line again to update**: it installs the latest `main` and restarts the line's services
 if they run; your configuration stays as it is. `VOICE_LINE_REF=v0.2.0` picks a branch, tag or commit,
 `VOICE_LINE_SETUP=no` skips the wizard. It reads the repository over HTTPS, or over SSH with your key when HTTPS is
-refused. While the repository is private, fetch the script itself with your GitHub sign-in:
-
-```sh
-gh api repos/mdad-elec/voice-line/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
-```
+refused.
 
 From a checkout instead: `pipx install .` (on Linux add
 `--pip-args="--extra-index-url https://download.pytorch.org/whl/cpu"` for PyTorch's small CPU build), `uv tool install .`,
