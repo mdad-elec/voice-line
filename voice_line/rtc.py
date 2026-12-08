@@ -14,6 +14,7 @@ Its settings are the [rtc] section of the configuration, with line.port and line
 - live: any ICE candidate, your own TURN relay with short-lived credentials (rtc.turn_urls, the secret read once into memory
   from rtc.turn_secret_command or rtc.turn_secret_file, never logged)."""
 import asyncio
+import collections
 import fractions
 import json
 import os
@@ -138,8 +139,9 @@ class Voice(MediaStreamTrack):
         super().__init__()
         self.leg = leg
         self.authorized = authorized
-        self.buf = []               # [(pid, last, int16 array at 48 kHz)]
+        self.buf = collections.deque()  # [(pid, last, int16 array at 48 kHz, seq)]
         self.pos = 0
+        self.queued_samples = 0
         self.t = 0
         self.t0 = None
         self.clock_started = asyncio.Event()
@@ -168,10 +170,12 @@ class Voice(MediaStreamTrack):
         self.working.hush()
         if last:
             self.lasts.add(pid)
-        queued = sum(len(x[2]) for x in self.buf) - self.pos
+        queued = self.queued_samples - self.pos
         at_ms = max(self.clock_ms(), self.t * 1000 / OUT_RATE) + max(0, queued) / OUT_RATE * 1000
         self.buf.append((pid, last, a, seq))
-        self.leg.send({"type": "sched", "pid": pid, "seq": seq, "at": round(at_ms, 2)})
+        self.queued_samples += len(a)
+        if not self.paused:
+            self.leg.send({"type": "sched", "pid": pid, "seq": seq, "at": round(at_ms, 2)})
 
     def pause(self):
         """Round 8: hold the voice where it is: silence from now, the buffer kept; the line's reference after now cleared."""
@@ -195,7 +199,8 @@ class Voice(MediaStreamTrack):
     def cut(self):
         self.cue, self.cue_pos = None, 0
         self.working.hush()
-        self.buf, self.pos = [], 0
+        self.buf, self.pos = collections.deque(), 0
+        self.queued_samples = 0
         self.played.clear()
         self.lasts.clear()
         self.started.clear()
@@ -207,7 +212,8 @@ class Voice(MediaStreamTrack):
         self.failed.add(pid)
         if self.buf and self.buf[0][0] == pid:
             self.pos = 0
-        self.buf = [chunk for chunk in self.buf if chunk[0] != pid]
+        self.buf = collections.deque(chunk for chunk in self.buf if chunk[0] != pid)
+        self.queued_samples = sum(len(x[2]) for x in self.buf)
         self.started.discard(pid)
 
     def duck(self, gain):
@@ -236,11 +242,16 @@ class Voice(MediaStreamTrack):
             self.t0 = time.monotonic()
             self.clock_started.set()
         n = RTC_CUE_FRAME
+        now = time.monotonic()
         due = self.t0 + self.t / OUT_RATE
-        await asyncio.sleep(max(0.0, due - time.monotonic()))
+        if now - due > 0.15:
+            # Re-anchor after a scheduler stall to avoid a burst flood into the peer jitter buffer
+            self.t0 = now - self.t / OUT_RATE
+            due = now
+        await asyncio.sleep(max(0.0, due - now))
         if self.authorized is not None and not self.authorized():
             self.stop_cue()
-            self.buf, self.pos = [], 0
+            self.buf, self.pos, self.queued_samples = collections.deque(), 0, 0
         out = np.zeros(n, np.int16)
         k = 0
         touched, done = [], []
@@ -250,7 +261,8 @@ class Voice(MediaStreamTrack):
             if take > 0 and pid not in self.started and pid != BC_PID:
                 self.started.add(pid)
                 self.leg.send({"type": "playing", "pid": pid})
-            out[k:k + take] = a[self.pos:self.pos + take] * self.gain
+            seg = a[self.pos:self.pos + take]
+            out[k:k + take] = seg if self.gain == 1.0 else (seg * self.gain).astype(np.int16)
             k += take
             self.pos += take
             if take > 0 and pid != BC_PID:
@@ -261,7 +273,8 @@ class Voice(MediaStreamTrack):
                 if pid not in touched:
                     touched.append(pid)
             if self.pos >= len(a):
-                self.buf.pop(0)
+                self.buf.popleft()
+                self.queued_samples = max(0, self.queued_samples - len(a))
                 self.pos = 0
                 if last and pid in self.started and not any(x[0] == pid for x in self.buf):
                     self.leg.send({"type": "played", "pid": pid})
@@ -301,11 +314,14 @@ class Leg:
         self.before = 0
         self.ended = False
         self.got_frames = 0
-        self.events = []
+        self.events = collections.deque(maxlen=64)
+        self.said_events = collections.deque(maxlen=20)
         self.muted = False
         self.paused = False
         self.dc = None
         self.tasks = []
+        self._send_q = None
+        self._on_close = None
         self.line_ready = asyncio.get_running_loop().create_future()
         self.call_identity = None
         self.ua = "webrtc-leg"
@@ -322,7 +338,30 @@ class Leg:
 
     def send(self, obj):
         if self.ws is not None and not self.ended and self.authorized():
-            asyncio.ensure_future(self._send(json.dumps(obj)))
+            data = json.dumps(obj)
+            if self._send_q is not None:
+                try:
+                    self._send_q.put_nowait(data)
+                    return
+                except asyncio.QueueFull:
+                    return
+            asyncio.ensure_future(self._send(data))
+
+    async def _send_raw(self, data):
+        if self._send_q is not None and not self.ended:
+            await self._send_q.put(data)
+            return
+        await self.ws.send(data)
+
+    async def _ws_pump(self):
+        while not self.ended:
+            data = await self._send_q.get()
+            if data is None or self.ws is None:
+                return
+            try:
+                await self.ws.send(data)
+            except Exception:  # noqa: BLE001
+                return
 
     async def _send(self, data):
         try:
@@ -333,17 +372,18 @@ class Leg:
     async def open_line(self):
         if not self.authorized():
             raise RuntimeError("RTC attachment changed")
-        key = read_token(self.token)
-        self.ws = await websockets.connect(f"ws://127.0.0.1:{self.line_port}/ws?{urlencode({'k': key})}",
+        key_val = the_key(self.token)
+        self.ws = await websockets.connect(f"ws://127.0.0.1:{self.line_port}/ws?{urlencode({'k': key_val})}",
                                            max_size=512 * 1024, proxy=None)
         if not self.authorized():
             raise RuntimeError("RTC attachment changed")
+        self._send_q = asyncio.Queue(maxsize=2048)
         # (media pending: the line makes no record and no copy for this call until its sound connects)
         await self.ws.send(json.dumps({"type": "call_start", "ua": f"webrtc-leg ({self.ua[:160]})", "ctx_rate": OUT_RATE, "capture": "worklet", "mode": "default",
                                        "out": RTC_CUE_OUT, "track": {"label": "webrtc leg (aiortc)", "sampleRate": 16000},
                                        "media": "pending"}))
-        self.tasks.extend([asyncio.create_task(self._from_line()), asyncio.create_task(self._keep_mic()),
-                           asyncio.create_task(self._net())])
+        self.tasks.extend([asyncio.create_task(self._ws_pump()), asyncio.create_task(self._from_line()),
+                           asyncio.create_task(self._keep_mic()), asyncio.create_task(self._net())])
         started = time.monotonic()
         try:
             ready = await asyncio.wait_for(self.line_ready, timeout=LINE_START_TIMEOUT_S)
@@ -378,7 +418,9 @@ class Leg:
                         self.voice.working.hush()   # (a sentence of mine is on its way)
                     if j["type"] == "cue_stop":
                         continue
-                self.events.append(j)
+                self.events.append(j.get("type"))
+                if j.get("type") == "say" and j.get("text"):
+                    self.said_events.append(j.get("text"))
                 if j.get("type") != "hello":
                     self.to_page(m)
                 if j.get("type") == "cut":
@@ -405,6 +447,8 @@ class Leg:
             if not self.line_ready.done():
                 self.line_ready.set_result(False)
             self.voice.cut()
+            if not self.ended:
+                asyncio.ensure_future(self.close())
 
     def mic_frame(self, pcm16k, at_ms=None):
         """`at_ms`: where these samples sit on the voice track's clock. Phone frames carry their MEDIA time (their RTP timestamps,
@@ -467,8 +511,8 @@ class Leg:
                 self.media_anchor = None        # (the phone went quiet: its next frame is anchored afresh to the track clock)
                 self.kept_quiet = True          # (and the stretch this silence covered is not filled again from its timestamps)
                 try:
-                    await self.ws.send(self.mic_frame(bytes(FRAME_16K * 2)))
-                except websockets.ConnectionClosed:
+                    await self._send_raw(self.mic_frame(bytes(FRAME_16K * 2)))
+                except (websockets.ConnectionClosed, OSError):
                     return
 
     async def from_phone(self, track):
@@ -497,7 +541,7 @@ class Leg:
             elif gap is not None and 320 < gap <= 32000:
                 # (the phone sent nothing for that stretch: Safari's DTX in quiet moments, or a lost packet. Filled with near-silent
                 # noise, never exact zeros, so the line sees continuous audio on the phone's own timeline and no false holes)
-                pend = np.concatenate([pend, np.random.randint(-4, 5, gap).astype(np.int16)])
+                pend = np.concatenate([pend, np.random.randint(-4, 5, gap, dtype=np.int16)])
                 self.gap_filled_ms = getattr(self, "gap_filled_ms", 0) + gap / 16
             elif gap is not None and (gap > 32000 or gap < -320):
                 pend, pend_at = np.zeros(0, np.int16), start      # (a timestamp jump: the partial block is dropped, re-anchored)
@@ -521,7 +565,7 @@ class Leg:
                 self.got_frames += 1
                 self.last_frame = time.monotonic()
                 try:
-                    await self.ws.send(self.mic_frame(blk.tobytes(), at_ms))
+                    await self._send_raw(self.mic_frame(blk.tobytes(), at_ms))
                 except Exception:  # noqa: BLE001
                     return
 
@@ -529,13 +573,21 @@ class Leg:
         if self.ended:
             return
         self.ended = True
+        if self._on_close is not None:
+            try:
+                self._on_close()
+            except Exception:  # noqa: BLE001
+                pass
         self.voice.stop()
         try:
             if self.ws is not None:
-                async with asyncio.timeout(1):
-                    if self.authorized():
-                        await self._send(json.dumps({"type": "call_end"}))
-                    await self.ws.close()
+                try:
+                    async with asyncio.timeout(1):
+                        if self.authorized():
+                            await self._send(json.dumps({"type": "call_end"}))
+                        await self.ws.close()
+                except Exception:  # noqa: BLE001
+                    pass
         finally:
             me = asyncio.current_task()
             others = [t for t in self.tasks if t is not me]      # (close() may run inside one of its own tasks: never await itself)
@@ -543,7 +595,11 @@ class Leg:
                 task.cancel()
             await asyncio.gather(*others, return_exceptions=True)
             if self.pc is not None:
-                await self.pc.close()
+                try:
+                    async with asyncio.timeout(3):
+                        await self.pc.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
 
 def ice_summary(pc):
@@ -621,8 +677,23 @@ STAGED = web.AppKey("staged", tuple)
 
 
 async def offer(request):
-    body = await request.json()
-    log(f"rtcdiag offer: from {request_family(request)}; {offer_diag(body.get('sdp') if isinstance(body, dict) else None)}")
+    try:
+        body = await request.json()
+    except (ValueError, TypeError):
+        raise web.HTTPBadRequest(text="JSON offer body required") from None
+    if not isinstance(body, dict):
+        raise web.HTTPBadRequest(text="JSON object required")
+    # ICE restart renegotiation on an existing live leg (e.g. mobile Wi-Fi <-> 5G switch)
+    existing_lid = str((getattr(request, "query", None) or {}).get("leg") or "")
+    if existing_lid and existing_lid in LEGS:
+        leg = LEGS[existing_lid]
+        if leg.ended or leg.pc is None or body.get("type") != "offer" or not isinstance(body.get("sdp"), str):
+            raise web.HTTPBadRequest(text="cannot renegotiate ended leg")
+        log(f"rtcdiag ice-restart offer for leg {existing_lid}: {offer_diag(body.get('sdp'))}")
+        await leg.pc.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"], type=body["type"]))
+        await leg.pc.setLocalDescription(await leg.pc.createAnswer())
+        return web.json_response({"sdp": leg.pc.localDescription.sdp, "type": leg.pc.localDescription.type, "leg": existing_lid})
+    log(f"rtcdiag offer: from {request_family(request)}; {offer_diag(body.get('sdp'))}")
     if isinstance(body, dict) and body.get("diag"):
         log(f"rtcdiag page: {page_diag(body.get('diag'))}")
     if LIVE:
@@ -645,6 +716,7 @@ async def offer(request):
     leg.pc = pc
     lid = f"{int(time.time() * 1000) % 10 ** 9:09d}"
     LEGS[lid] = leg
+    leg._on_close = lambda lid_=lid: LEGS.pop(lid_, None)
 
     @pc.on("track")
     def on_track(track):
@@ -726,8 +798,8 @@ async def offer(request):
 
 
 async def stats(request):
-    return web.json_response({lid: {"frames_to_line": leg.got_frames, "gap_filled_ms": round(getattr(leg, "gap_filled_ms", 0)), "ended": leg.ended, "events": [e.get("type") for e in leg.events][-30:],
-                                    "said": [e.get("text") for e in leg.events if e.get("type") == "say"][-10:]} for lid, leg in LEGS.items()})
+    return web.json_response({lid: {"frames_to_line": leg.got_frames, "gap_filled_ms": round(getattr(leg, "gap_filled_ms", 0)), "ended": leg.ended, "events": list(leg.events)[-30:],
+                                    "said": list(leg.said_events)[-10:]} for lid, leg in LEGS.items()})
 
 
 async def hangup(request):
@@ -799,6 +871,12 @@ def make_app(stage):
         app.router.add_get(base + "/stats", stats)
         app.router.add_post(base + "/hangup", hangup)
         app.router.add_get(base + "/ice", ice)
+    async def _shutdown(_app):
+        legs = list(LEGS.values())
+        LEGS.clear()
+        await asyncio.gather(*(leg.close() for leg in legs), return_exceptions=True)
+
+    app.on_shutdown.append(_shutdown)
     return app
 
 

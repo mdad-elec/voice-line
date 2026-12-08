@@ -113,6 +113,17 @@ class Echo:
         n = len(x) - len(x) % 160
         est = int(ctx_ms * 16) - len(x)
         if self.pos is None or est > self.pos + 1600 or est < self.pos - 16000:
+            if self.pos is not None and est > self.pos:
+                skip = min(est - self.pos, self.N)
+                if skip >= self.N:
+                    self.far[:] = 0
+                else:
+                    a = self.pos % self.N
+                    if a + skip <= self.N:
+                        self.far[a:a + skip] = 0
+                    else:
+                        self.far[a:] = 0
+                        self.far[:skip - (self.N - a)] = 0
             self.pos = est          # first frame, a hole, or the clock was reset
         out = x.copy()
         for k in range(0, n, 160):

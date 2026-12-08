@@ -15,10 +15,13 @@ import asyncio
 import json
 import collections
 from dataclasses import dataclass
+import math
 import os
+import re
 import struct
 import threading
 import time
+import zlib
 
 import numpy as np
 
@@ -97,9 +100,13 @@ def rewarm(log=lambda *a: None):
     silence = b"\0\0" * 16000
     try:
         second_reading(silence)
-        EARS.load().transcribe(np.zeros(16000, dtype=np.float32))
+        if E.ENGINE == "whisper":
+            segs, _ = EARS.load().transcribe(np.zeros(16000, dtype=np.float32), language="en", beam_size=1)
+            list(segs)
+        else:
+            EARS.load().transcribe(np.zeros(16000, dtype=np.float32))
         SMART.complete(silence)
-        if PARTIAL_EVERY_S > 0:
+        if PARTIAL_EVERY_S > 0 and E.ENGINE != "moonshine":
             partial_reading(silence)
     except Exception as x:  # noqa: BLE001
         log(f"rewarm at call start: {type(x).__name__}")
@@ -137,7 +144,7 @@ def first_reading(pcm, speech_secs):
 
 PARTIAL_EVERY_S = CFG.hearing.partial_every_s   # a reading of the caller's open turn for the page this often
 PARTIAL_SEG_S = 4.0                 # round 6: the turn is read in segments this long; a closed segment's words never change
-PARTIAL_PAUSE_S = 0.25              # no partial reading starts once the caller has been silent this long (0 every-s = partials off)
+PARTIAL_PAUSE_S = 0.14              # <= early_read_s so partials never contend with early_read on Moonshine's 6-thread session
 PARTIAL_MAX_S = 10.0                # of the last this many seconds (a long turn's page line shows its latest part)
 
 
@@ -213,9 +220,26 @@ def first_candidate(pcm, speech_secs):
     return K.Reading(EARS.model_name, text, conf, h.verdict, h.why)
 
 
-def second_candidate(pcm):
+PARAKEET_MIN_LOGPROB = -1.25
+
+
+def second_candidate(pcm, speech_secs=None):
     text, conf = second_reading(pcm)
-    return K.Reading("parakeet tdt int8", text, conf, "read" if text else "nothing")
+    if not text:
+        return K.Reading("parakeet tdt int8", "", conf, "nothing")
+    n_words = len(re.findall(r"[\w']+", text))
+    raw = text.encode()
+    comp = len(raw) / max(1, len(zlib.compress(raw)))
+    secs = speech_secs if speech_secs is not None else (len(pcm) / 32000.0 if pcm else None)
+    if E._STOCK.match(text) and ((secs is not None and secs < 0.6) or (conf is not None and conf < -0.5)):
+        return K.Reading("parakeet tdt int8", text, conf, "nothing", "a stock caption on very little speech")
+    if conf is not None and conf < PARAKEET_MIN_LOGPROB:
+        return K.Reading("parakeet tdt int8", text, conf, "unsure", f"low confidence ({conf:.2f} < {PARAKEET_MIN_LOGPROB})")
+    if comp > E.MAX_COMPRESSION or K._is_looping_hallucination(text):
+        return K.Reading("parakeet tdt int8", text, conf, "unsure", f"repeating text (compression ratio {comp:.1f})")
+    if speech_secs is not None and speech_secs > 0 and n_words > max(3.0, speech_secs * 6.5):
+        return K.Reading("parakeet tdt int8", text, conf, "unsure", f"{n_words} words in {speech_secs:.1f} s of speech")
+    return K.Reading("parakeet tdt int8", text, conf, "read")
 
 
 @dataclass(frozen=True)
@@ -226,6 +250,8 @@ class SoundWindow:
     reference_active: bool
     at: float
     near: bool = False                  # round 5: a voice on the mic after the echo canceller (near_end)
+    conf_raw: float | None = None
+    conf_can: float | None = None
 
 
 class Hearing:
@@ -238,6 +264,9 @@ class Hearing:
         self.gate = G.BargeGate()
         # Keep only window identity / scheduled energy presence, never PCM.
         self.reference_history = collections.deque(maxlen=self.gate.log.maxlen)
+        # Per-window acoustic summary: (n, e_raw, conf_raw) + adaptive idle room noise floor
+        self.acoustic_history = collections.deque(maxlen=self.gate.log.maxlen)
+        self.noise_e = 1e-6
         self.vad_raw, self.vad_can = (SileroVADAnalyzer(sample_rate=16000) for _ in range(2))
         for v in (self.vad_raw, self.vad_can):
             v.set_sample_rate(16000)
@@ -317,7 +346,12 @@ class Hearing:
             near = near_end(cc, er, ec)
             n, ref_active, _, _ = self.gate.log[-1]
             self.reference_history.append((n, ef > G.REF_ON))
-            yield SoundWindow(r, c, action, ref_active, at - (count - 1 - i) * E.WIN_SECS, near)
+            if hasattr(self, "acoustic_history"):
+                if not ref_active and cr < 0.2 and er > 0:
+                    # Slow adaptive room noise floor on quiet idle windows
+                    self.noise_e = getattr(self, "noise_e", 1e-6) * 0.97 + er * 0.03
+                self.acoustic_history.append((n, er, cr))
+            yield SoundWindow(r, c, action, ref_active, at - (count - 1 - i) * E.WIN_SECS, near, cr, cc)
         k = count * W
         self.raw, self.can = self.raw[k:], self.can[k:]
         rest = farcat[k // 2:]
@@ -329,10 +363,13 @@ class Audio:
 
     def __init__(self, post, emit, info, log=lambda *a: None):
         self.post, self.emit, self.info, self.log = post, emit, info, log
-        self.rx = A.CaptureReceiver()
-        self.det = E.TurnDetector()
-        self.det.vad_on_voice = 1.01        # while my voice sounds, the detector never opens the caller's turn by itself: the gate does
+        self.rx = A.CaptureReceiver(keep_secs=0)
         self.hearing = Hearing()
+        # Reuse Hearing's Silero VAD instance instead of loading a 3rd ONNX session per call
+        self.det = E.TurnDetector(vad=self.hearing.vad_raw)
+        self.det.vad_on_voice = 1.01        # while my voice sounds, the detector never opens the caller's turn by itself: the gate does
+        self._smart_gen = 0
+        self._smart_task = None
         self.by_gate = None                 # the caller's open sound was opened by the gate over my voice: {"confirmed", "cut"}
         self.candidate = None               # acoustic evidence starts before recognition
         self.q = []                         # my sentences in the mouth: {"pid", "turn", "text", "sent"}, until the page says played
@@ -424,8 +461,11 @@ class Audio:
             elif act == "release":
                 self._released()
             self.det.voice_playing = self._detector_waits_for_gate(audible)
-            ears = window.raw if h.gate.ears_clean() else window.cancelled
-            for ev in self.det.feed(ears, window.at):
+            clean = h.gate.ears_clean()
+            ears = window.raw if clean else window.cancelled
+            win_conf = (window.conf_raw if clean else window.conf_can) if isinstance(self.det, E.TurnDetector) else None
+            events = self.det.feed(ears, window.at, conf=win_conf) if win_conf is not None else self.det.feed(ears, window.at)
+            for ev in events:
                 await self._vad(ev)
             self.last_window_at = time.monotonic()
             if self.det.conf >= E.VAD_ON:
@@ -506,7 +546,9 @@ class Audio:
         """Round 4: the caller's words on the page while the caller speaks. Every PARTIAL_EVERY_S of new turn audio (from 0.4 s of voice), one
         reading at a time, never while the final readings run, never of a sound the gate has not confirmed over my voice."""
         d = self.det
-        if PARTIAL_EVERY_S <= 0 or not d.open or d.turn is None or self.reader_busy:
+        early = getattr(self, "early", None)
+        early_running = bool(early is not None and early.job is not None and not early.job.done())
+        if PARTIAL_EVERY_S <= 0 or not d.open or d.turn is None or self.reader_busy or early_running:
             return
         if (self.partial_job is not None and not self.partial_job.done()) or getattr(d, "silence", 0.0) >= PARTIAL_PAUSE_S:
             return                          # (round 5: never in a pause that may be the caller's turn's end: the final reading goes first)
@@ -596,6 +638,15 @@ class Audio:
         # Missing attribution or reference history is not clean sound.
         measured = len(windows) == g.n - c["first"] + 1 == len(history)
         clean = (sum(bool(w[3] and not w[1] and w[0] not in direct) for w in windows) * E.WIN_SECS) if measured else None
+        ac_hist = [x for x in getattr(self.hearing, "acoustic_history", ()) if c["first"] <= x[0] <= g.n]
+        voiced_rms_db = snr_db = vad_max = None
+        if ac_hist:
+            vad_max = round(max(x[2] for x in ac_hist), 3)
+            voiced_es = [x[1] for x in ac_hist if x[2] >= E.VAD_ON] or [x[1] for x in ac_hist]
+            mean_e = sum(voiced_es) / len(voiced_es)
+            voiced_rms_db = round(10.0 * math.log10(max(mean_e, 1e-12)), 1)
+            noise_e = max(getattr(self.hearing, "noise_e", 1e-6), 1e-12)
+            snr_db = round(10.0 * math.log10(max(mean_e, 1e-12) / noise_e), 1)
         return K.AcousticEvidence(
             c["origin"], bool(self.by_gate and self.by_gate["confirmed"]), c["first"], g.n,
             sum(bool(w[3]) for w in windows), sum(bool(w[1]) for w in windows),
@@ -604,6 +655,7 @@ class Audio:
             len(self.rx.restarts) - c["restarts"], round(self.rx.hole_ms - c["hole"], 3),
             K.reference_diagnostics(c["first"], g.n, windows, getattr(self.hearing, "reference_history", ())),
             round(clean, 3) if clean is not None else None,
+            voiced_rms_db, snr_db, vad_max,
         )
 
     def _own_words(self, text, acoustic):
@@ -680,6 +732,10 @@ class Audio:
                                              more=more))
                 return
             if not result.accepted:
+                if result.evidence.get("clarify") is False and "noise read as words" in str(result.evidence.get("reason", "")):
+                    self.log(f"hearing not admitted: {result.evidence['reason']}")
+                    self.emit(C.HearingUncertain(result.evidence, more=more))
+                    return
                 other = texts[1].text if len(texts) > 1 else ""
                 differ = bool(other) and K.agreement_tokens(other) != K.agreement_tokens(texts[0].text)
                 self.emit(C.CallerTurnEnd(texts[0].text, other if differ else "", texts[0].confidence, None,
@@ -737,8 +793,30 @@ class Audio:
         self.post({"type": "vad", "speaking": False})
         self._emit_hearing(evidence)
 
+    def _cancel_smart(self):
+        self._smart_gen = getattr(self, "_smart_gen", 0) + 1
+        t = getattr(self, "_smart_task", None)
+        if t is not None and not t.done():
+            t.cancel()
+        self._smart_task = None
+
+    async def _run_smart(self, gen, pcm_tail):
+        try:
+            done, prob = await E.in_thread(SMART.complete, pcm_tail)
+        except asyncio.CancelledError:
+            return
+        except Exception as x:  # noqa: BLE001
+            self.log(f"smart turn failed: {type(x).__name__}")
+            return
+        if gen != getattr(self, "_smart_gen", 0) or getattr(self, "ended", False):
+            return
+        end = self.det.pause_verdict(done, prob)
+        if end:
+            await self._vad(end)
+
     async def _vad(self, ev):
         if ev[0] == "start":
+            self._cancel_smart()
             self.by_gate = None
             self._begin_candidate("clean_vad", self.det.speech_wins)
             self._partials_reset()
@@ -751,11 +829,14 @@ class Audio:
                 if self.by_gate is not None and not self.by_gate["confirmed"]:
                     return                      # (a sound over my voice not confirmed as the caller's never ends early)
                 self._early_step()              # (the reading starts before the model is asked: they run together)
-            done, prob = await E.in_thread(SMART.complete, ev[1][-16000 * 2 * 8:])
-            end = self.det.pause_verdict(done, prob)
-            if end:
-                await self._vad(end)
+            self._cancel_smart()
+            gen = self._smart_gen
+            task = asyncio.create_task(self._run_smart(gen, ev[1][-16000 * 2 * 8:]))
+            self._smart_task = task
+            # Allow fast/stubbed turns to finish inline without stalling live mic ingest on slow ONNX inference
+            await asyncio.wait({task}, timeout=0.015)
         elif ev[0] == "end":
+            self._cancel_smart()
             _, audio, speech_secs, t_end, why = ev
             self.log(f"the caller's sound ended ({why}): {speech_secs:.2f} s of voice in {len(audio) / 32000:.2f} s")
             # Capture the actual attribution BEFORE resetting the gate.
@@ -1066,6 +1147,12 @@ class Audio:
                     o = to_out.resample_chunk(x, last=False) if to_out is not None else x
                     r = to_ref.resample_chunk(x, last=False)
                     loop.call_soon_threadsafe(q_out.put_nowait, ((np.clip(o, -1, 1) * 32767).astype("<i2").tobytes(), np.asarray(r, dtype=np.float32), len(x) / st.rate))
+                if last and not st.stop.is_set():
+                    empty = np.zeros(0, dtype=np.float32)
+                    o = to_out.resample_chunk(empty, last=True) if to_out is not None else empty
+                    r = to_ref.resample_chunk(empty, last=True)
+                    if len(o) or len(r):
+                        loop.call_soon_threadsafe(q_out.put_nowait, ((np.clip(o, -1, 1) * 32767).astype("<i2").tobytes(), np.asarray(r, dtype=np.float32), 0.0))
                 loop.call_soon_threadsafe(q_out.put_nowait, None)
             except Exception as e:  # noqa: BLE001
                 loop.call_soon_threadsafe(q_out.put_nowait, e)
@@ -1124,8 +1211,11 @@ class Audio:
                 last = p["turn"] in self.closed and not any(not q["sent"] and q["turn"] == p["turn"] for q in self.q)
                 if uv["stream"] is None or uv["stream"].secs > STREAM_SECS - 10:
                     uv["stream"] = await self._take_voice()
-                elif time.monotonic() > uv["play_end"]:
-                    uv["stream"].gap()
+                else:
+                    if uv["stream"].secs > STREAM_SECS - 18:
+                        self.prepare_voice()        # pre-warm rollover stream before hitting STREAM_SECS - 10
+                    if time.monotonic() > uv["play_end"]:
+                        uv["stream"].gap()
             except Exception as exc:  # noqa: BLE001
                 self.log(f"voice failed to initialize: {type(exc).__name__}")
                 if uv is not None and uv["stream"] is not None:

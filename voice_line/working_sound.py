@@ -285,11 +285,13 @@ def length_s(name, rate=RATE):
     return len(sample(name, rate)) / rate
 
 
-def voice_confidence(pcm16k):
+def voice_confidence(pcm16k, vad=None):
     """The highest voice confidence the line's own detector (Silero, through its turn detector) gives a sound, and whether
     a turn of the caller's would open on it."""
     from . import ears as E
-    det = E.TurnDetector()
+    if vad is not None and hasattr(vad, "reset_states"):
+        vad.reset_states()
+    det = E.TurnDetector(vad=vad)
     top, opened = 0.0, False
     x = np.concatenate([pcm16k, pcm16k])            # (twice: the detector's state carries over from one play to the next)
     for i in range(0, len(x) - 640 + 1, 640):
@@ -298,11 +300,11 @@ def voice_confidence(pcm16k):
     return top, opened
 
 
-def check_not_speech(name):
+def check_not_speech(name, vad=None):
     """At the line's start: a sound at its level must not be taken for the caller's voice. -> its top confidence, or SoundError."""
     from . import ears as E
     s = plan().sounds[name]
-    top, opened = voice_confidence(sample(name, 16000))
+    top, opened = voice_confidence(sample(name, 16000), vad=vad)
     if opened or top >= E.VAD_ON:
         level = s.keys()[1]
         raise SoundError(f"{level} = {s.level_db}: at this level the line's voice detector takes the sound for speech "
@@ -313,7 +315,12 @@ def check_not_speech(name):
 def load(check=True):
     """At the start of the line (check=True) or the leg: every configured sound decoded and, for the line, checked. ->
     {name: top voice confidence (None unchecked)}. Raises SoundError."""
-    return {n: (check_not_speech(n) if check else (sample(n), None)[1]) for n in plan().sounds}
+    vad = None
+    if check:
+        from pipecat.audio.vad.silero import SileroVADAnalyzer
+        vad = SileroVADAnalyzer(sample_rate=16000)
+        vad.set_sample_rate(16000)
+    return {n: (check_not_speech(n, vad=vad) if check else (sample(n), None)[1]) for n in plan().sounds}
 
 
 def allowed(*, floor_open, speaking, caller_open, caller_quiet_s, caller_hold_s=None):
