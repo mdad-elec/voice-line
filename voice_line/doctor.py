@@ -9,6 +9,7 @@ page, the speech models, the page key. --fix adds the missing settings with thei
 Read only otherwise. Exit status 1 when a check failed, else 0. Secrets are never printed."""
 from __future__ import annotations
 
+import calendar
 import dataclasses as dc
 import json
 import os
@@ -65,7 +66,7 @@ def _held(record, now, hours=HELD_HOURS, tail=1 << 20):
             continue
         at = row.get("timestamp") or ""
         try:
-            t = time.mktime(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+            t = calendar.timegm(time.strptime(at[:19], "%Y-%m-%dT%H:%M:%S"))
         except ValueError:
             t = now
         if now - t <= hours * 3600:
@@ -184,8 +185,9 @@ def _services(cfg, machine, add):
         add("fail", f"no page key in {cfg.line.key_file}: `voice-line make-key`")
     if key and state and any(state.values()):
         url = f"http://127.0.0.1:{cfg.line.port}/api/state?k={quote(key)}"
-        add("ok" if machine.http_ok(url) else "warn", f"the page answers on port {cfg.line.port}"
-            if machine.http_ok(url) else f"the line does not answer on port {cfg.line.port} (starting, or see its log)")
+        up = machine.http_ok(url)
+        add("ok" if up else "warn", f"the page answers on port {cfg.line.port}"
+            if up else f"the line does not answer on port {cfg.line.port} (starting, or see its log)")
 
 
 def _models(cfg, add):

@@ -24,7 +24,7 @@ from .. import system
 from .. import config
 
 HERE = pathlib.Path(__file__).resolve().parent
-_END = re.compile(r"([.!?])(\s+|$)")
+_END = re.compile(r"([.!?])\s+")
 SILENT = "[silent]"         # the talker's way to say nothing; never spoken, wherever it appears
 _WORD = re.compile(r"\w")
 _BRACKET = re.compile(r"[\[\]]")
@@ -158,8 +158,11 @@ class ForkTalker:
         self.p = None
         self.speech = Speech(on_sentence, on_tag)
         self.in_turn = self.turn_started = False
+        self._pending_turns = 0
+        self._write_lock = threading.Lock()
         self.ready_at = None
-        self.session_id = None          # the fork's own new session id (its init message): its transcript can be removed        self.started_at = None
+        self.session_id = None          # the fork's own new session id (its init message): its transcript can be removed
+        self.started_at = None
         self.trace = []                 # (seconds since start, event type, short detail): for the record and for tests
 
     def start(self):
@@ -205,10 +208,11 @@ class ForkTalker:
                 self.p.kill()
 
     def _write(self, obj):
-        if not self.alive:
-            raise RuntimeError("the talker is not running")
-        self.p.stdin.write(json.dumps(obj) + "\n")
-        self.p.stdin.flush()
+        with self._write_lock:
+            if not self.alive:
+                raise RuntimeError("the talker is not running")
+            self.p.stdin.write(json.dumps(obj) + "\n")
+            self.p.stdin.flush()
 
     def _read(self):
         try:

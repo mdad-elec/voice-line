@@ -41,9 +41,14 @@ def toml_value(v):
 
 
 def _balanced(s):
-    """The brackets of a value closed (strings skipped): a multi-line array ends on the line that balances them."""
-    depth, quote, esc = 0, None, False
+    """The brackets of a value closed (strings and line comments skipped): a multi-line array ends on the line that
+    balances them."""
+    depth, quote, esc, in_comment = 0, None, False, False
     for c in s:
+        if in_comment:
+            if c == "\n":
+                in_comment = False
+            continue
         if quote:
             if esc:
                 esc = False
@@ -54,7 +59,7 @@ def _balanced(s):
         elif c in "\"'":
             quote = c
         elif c == "#":
-            break
+            in_comment = True
         elif c in "[{":
             depth += 1
         elif c in "]}":
@@ -78,7 +83,7 @@ def set_value(text, section, key, value):
                 start = i
         elif current == section and key_re.match(lines[i]) and found is None:
             j = i
-            while not _balanced(lines[i].split("=", 1)[1] + "".join(lines[i + 1:j + 1])) and j + 1 < len(lines):
+            while not _balanced("\n".join([lines[i].split("=", 1)[1], *lines[i + 1:j + 1]])) and j + 1 < len(lines):
                 j += 1
             found = (i, j)
             i = j

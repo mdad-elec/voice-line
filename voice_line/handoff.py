@@ -191,7 +191,9 @@ class _Runner:
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                              cwd=cwd, env=env, **self.platform.child_options())
         err = []
-        threading.Thread(target=lambda: err.extend(p.stderr), daemon=True).start()
+        t = threading.Thread(target=lambda: err.extend(p.stderr), daemon=True)
+        t.start()
+        p._err_thread = t
         if stdin_text is not None:
             try:
                 p.stdin.write(stdin_text)
@@ -235,7 +237,7 @@ class HeadlessDriver(_Runner):
     def argv(self, text):
         if self.harness == "claude":
             return self.bin + ["-p", "--resume", self.session, "--output-format", "stream-json", "--verbose"] + self.extra
-        return self.bin + ["exec", "resume", self.session, "--json"] + self.extra + [text]
+        return self.bin + ["exec", "resume", self.session, "--json"] + self.extra + ["--", text]
 
     def _run(self, hids, text):
         why = self.why_unavailable()
@@ -317,7 +319,9 @@ class HeadlessDriver(_Runner):
                     ended = True
                     self._emit("done", hids)
         rc = p.wait()
-        time.sleep(0.05)                    # (the stderr reader's last lines)
+        et = getattr(p, "_err_thread", None)
+        if et is not None:
+            et.join(timeout=1.0)
         if not ended:
             said = _tail(err)
             name = pathlib.Path(self.bin[-1]).name if self.bin[0] != self.harness else self.harness
@@ -347,7 +351,9 @@ class CommandDriver(_Runner):
         self._emit("launched", hids)
         out = p.stdout.read()
         rc = p.wait()
-        time.sleep(0.05)
+        et = getattr(p, "_err_thread", None)
+        if et is not None:
+            et.join(timeout=1.0)
         if rc != 0:
             said = _tail(err) or _tail(out.splitlines())
             self._emit("failed", hids, f"the hand-off command failed (exit status {rc})" + (f": {said}" if said else ""))
@@ -515,7 +521,7 @@ class Handoffs:
             if h["state"] == "sent" and h["deadline"] is not None and now >= h["deadline"]:
                 h["state"] = "timed_out"
                 out.append(self._ev("failed", hid, f"no turn started on it within {self.watch_s:g} s"))
-        for hid in [k for k, h in self.open.items() if h["state"] in ("done", "failed")
+        for hid in [k for k, h in self.open.items() if h["state"] in ("done", "failed", "timed_out", "held")
                     and now - h["sent_at"] > REFUSE_WINDOW_S]:
             del self.open[hid]
         return out

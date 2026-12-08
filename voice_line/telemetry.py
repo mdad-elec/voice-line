@@ -48,7 +48,7 @@ def net_reading(stats, keep):
     if inbound is not None:
         lost, got = int(inbound.packetsLost or 0), int(inbound.packetsReceived or 0)
         if keep and "lost" in keep:
-            dl, dg = lost - keep["lost"], got - keep["got"]
+            dl, dg = max(0, lost - keep["lost"]), max(0, got - keep["got"])
             r["loss_in_pct"] = _r(100.0 * dl / (dl + dg), 1) if dl + dg > 0 else None
         elif lost + got > 0:
             r["loss_in_pct"] = _r(100.0 * lost / (lost + got), 1)
@@ -251,6 +251,8 @@ class Telemetry:
         t.closed = True
         if t in self.open:
             self.open.remove(t)
+        for pid in [k for k, ft in self.pid_turn.items() if ft == t.fork_turn]:
+            self.pid_turn.pop(pid, None)
         p = t.parts()
         p["why"] = why if t.first_sound is None else None
         self.last = p

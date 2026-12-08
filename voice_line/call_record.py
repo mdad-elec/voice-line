@@ -17,16 +17,24 @@ class CallRecord:
     def __init__(self, path):
         self.path = pathlib.Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.lines = sum(1 for _ in self.path.open()) if self.path.exists() else 0
+        if self.path.exists():
+            with self.path.open(encoding="utf-8", errors="replace") as fh:
+                self.lines = sum(1 for _ in fh)
+        else:
+            self.lines = 0
 
     def add(self, what, text=""):
         """-> the line number (1-based) of the new line."""
         t = time.time()
         stamp = time.strftime("%H:%M:%S", time.gmtime(t)) + f".{int(t * 1000) % 1000:03d}Z"
         body = " ".join(str(text).split())          # (one event, one line)
+        raw = f"{stamp}  {what}: {body}\n".encode()
         fd = os.open(str(self.path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            os.write(fd, f"{stamp}  {what}: {body}\n".encode())
+            view = memoryview(raw)
+            written = 0
+            while written < len(raw):
+                written += os.write(fd, view[written:])
         finally:
             os.close(fd)
         self.lines += 1

@@ -537,11 +537,19 @@ class Line:
         return notes
 
     def _send_fork(self, text, kind, uids=()):
+        saved_notes, saved_never = list(self.notes), list(self.never)
         notes = self._owed_notes()
         if notes:
             text = "\n".join(notes) + "\n" + text
-        if self.call_rec is not None and self.call_rec.path.exists():
-            self.told_upto = len(self.call_rec.path.read_text().splitlines())
+        try:
+            self.fork.send(text)
+        except Exception:
+            # Restore owed notes on write failure and never leave turn_open wedged
+            self.notes[:0] = saved_notes
+            self.never[:0] = saved_never
+            raise
+        if self.call_rec is not None:
+            self.told_upto = self.call_rec.lines
         self.fork_turn += 1
         self.fork_kind = kind
         self.turn_uids, self.turn_said, self.turn_open = list(uids), 0, True
@@ -549,7 +557,6 @@ class Line:
         if kind == "caller":
             words = [w for w in text.split("(phone rule:")[0].strip().splitlines() if not w.startswith("(call note")]
             self.last_caller = (self.fork_turn, " ".join(words[1:]) or " ".join(words))
-        self.fork.send(text)
         self.unended.append(self.fork_turn)
 
     def _owner(self):
@@ -738,8 +745,9 @@ class Line:
             uids, self.waiting_uids = self.waiting_uids, []
             try:
                 self._send_fork(text, "caller", uids=uids)
-            except (RuntimeError, OSError):
-                pass
+            except (RuntimeError, OSError) as err:
+                for uid in uids:
+                    self.feed(C.Lost(uid, f"the talker: {type(err).__name__}"))
         if self.call_rec is not None:
             self._fork_ready()
             self._deliver_updates()

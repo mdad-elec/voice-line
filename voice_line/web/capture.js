@@ -138,14 +138,22 @@ class LabECapture {
   }
   async _startWorklet() {
     const ctx = this.ctx;
-    const src = `const core=(${voiceLineCaptureCore.toString()})();
+    if (!LabECapture._loadedContexts) LabECapture._loadedContexts = new WeakSet();
+    if (!LabECapture._loadedContexts.has(ctx)) {
+      const src = `const core=(${voiceLineCaptureCore.toString()})();
 class P extends AudioWorkletProcessor{constructor(){super();this.f=new core.Framer(sampleRate,0);this.empty=0;this.q=0}
 process(inputs){const ch=inputs[0]&&inputs[0][0];this.q++;
 if(!ch||!ch.length){this.empty++;if(this.q%400===0)this.port.postMessage({empty:this.empty});return true}
 const fr=this.f.push(ch,currentTime);for(let i=0;i<fr.length;i++)this.port.postMessage(fr[i],[fr[i]]);return true}}
 registerProcessor('voice-line-capture',P)`;
-    const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
-    await ctx.audioWorklet.addModule(url);
+      const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+      try {
+        await ctx.audioWorklet.addModule(url);
+        LabECapture._loadedContexts.add(ctx);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
     this.node = new AudioWorkletNode(ctx, 'voice-line-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
     this.node.port.onmessage = e => {
       if (this.path !== 'worklet') return;
