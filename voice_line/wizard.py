@@ -1,27 +1,14 @@
-"""voice-line setup: the line set up step by step, interactive or from an answers file, and safe to run again.
+"""voice-line setup: dynamic, detection-driven setup with interactive arrow-key menus (and scripted --answers / --yes).
 
     voice-line [--config PATH] setup [--answers FILE] [--yes] [--steps name,clis,...]
 
-Steps (docs/setup.md), each reading what is already set as its default, so a second run with the same answers changes
-nothing:
+Interactive TTY runs detect your environment up front (installed CLIs, talker, RAM, cached speech models, Tailscale/LAN,
+keychain) and offer a 1-step Express setup or a streamlined Custom flow using arrow-key selection (↑/↓, Space, Enter),
+skipping redundant questions automatically.
 
-  name      how the talker addresses you (line.caller_name; it stays in your configuration file only)
-  clis      the coding CLIs found here and their versions; which to attach (orchestra.clis, orchestra.on); the official
-            install command of a missing one, run only on a yes; each CLI's delivery: Claude Code's inbox (and its
-            crossSessionInbound setting, written to ~/.claude/settings.json only on an explicit yes, merged, backed up
-            first), Codex's queue, OpenCode's server, Antigravity typed
-  talker    the CLI the talker runs on and its model (session.provider, copy.model); the CLI's own sign-in is checked
-  models    the speech models for this machine's memory, fetched with their licences shown (voice-line fetch-models)
-  reach     how a phone reaches the line (this machine, Tailscale, the LAN, your own HTTPS relay), the page key (made if
-            missing, kept in the system keychain on a yes), and the address with a QR code
-  sounds    a sound per state, each previewed on a yes
-  service   the service files written; started and its health checked on a yes
-  selftest  a throwaway Claude Code session in an empty folder: a message queued and one steered, both confirmed
-
-Scripted mode (an answers file, or --yes): an unanswered question takes its default, and every step that changes something
-outside the configuration file or runs a program (installing, Claude Code's settings, downloading, `tailscale serve`,
-the keychain, starting the service, the self-test) is skipped unless the answers say yes. The configuration file is backed
-up once before the first change (settings_file.py); everything is written private (0600)."""
+Scripted mode (an answers file, or --yes) keeps full deterministic compatibility: unanswered questions take defaults,
+and outside-the-config actions (installing CLIs, editing Claude settings, downloading models, `tailscale serve`,
+keychain, starting services, self-test) run only on an explicit yes."""
 from __future__ import annotations
 
 import json
@@ -40,14 +27,23 @@ from . import settings_file as F
 from .machine import CLIS, LABELS, Machine
 
 STEPS = ("name", "clis", "talker", "models", "reach", "sounds", "service", "selftest")
-# The official install command of each CLI, as its own documentation gives it (checked 2026-12-06); run only on a yes.
+# The official install command of each CLI, as its own documentation gives it; run only on a yes.
 INSTALL = {"claude": "curl -fsSL https://claude.ai/install.sh | bash",
            "codex": "npm install -g @openai/codex",
            "opencode": "curl -fsSL https://opencode.ai/install | bash",
-           "agy": None}
+           "agy": None,
+           "gemini": "npm install -g @google/gemini-cli"}
 INSTALL_DOCS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://github.com/openai/codex",
-                "opencode": "https://opencode.ai/docs/", "agy": "https://antigravity.google/docs/cli/"}
+                "opencode": "https://opencode.ai/docs/", "agy": "https://antigravity.google/docs/cli/",
+                "gemini": "https://github.com/google-gemini/gemini-cli"}
 MODELS = {"claude": "sonnet", "codex": ""}
+MODEL_CHOICES = {
+    "claude": [("sonnet", "Fast & capable (recommended for voice calls)"),
+               ("haiku", "Fastest & lowest cost"),
+               ("opus", "Deepest reasoning (slower first word)")],
+    "codex": [("gpt-5.4-mini", "Fast Codex model"),
+              ("o4-mini", "Compact reasoning model")],
+}
 SMALL_RAM = 8 * 1024 ** 3          # under this, the line hears with one recogniser (Parakeet, the second, is left out)
 SOUND_STATES = {"hearing": ("hearing_sound", "file", "your words have ended and are being read"),
                 "tool": ("tool_sound", "file", "a tool call starts"),
@@ -62,13 +58,222 @@ HEALTH_S = 60.0                    # the line loads its models in 7 to 13 s; it 
 KEYCHAIN = {"service": "voice-line", "account": "page-key"}
 
 
-class Answers:
-    """The questions: asked at the terminal, or taken from an answers mapping (scripted). In scripted mode an unanswered
-    question takes its default, and a yes/no question about changing anything outside the configuration is a no."""
+# --------------------------------------------------------------------------------------------- interactive arrow-key TUI
+_BOLD = "\x1b[1m"
+_DIM = "\x1b[2m"
+_CYAN = "\x1b[36m"
+_GREEN = "\x1b[32m"
+_RESET = "\x1b[0m"
 
-    def __init__(self, answers=None, interactive=False, yes=False, inp=input, out=print):
+
+def _read_key(stream=None):
+    """Read a single logical keypress from a TTY: 'up'|'down'|'left'|'right'|'enter'|'space'|'esc'|char."""
+    stream = stream or sys.stdin
+    if os.name == "nt":
+        import msvcrt
+        ch = msvcrt.getwch()
+        if ch in ("\r", "\n"):
+            return "enter"
+        if ch == " ":
+            return "space"
+        if ch == "\x1b":
+            return "esc"
+        if ch == "\x03":
+            raise KeyboardInterrupt
+        if ch in ("\x00", "\xe0"):
+            code = msvcrt.getwch()
+            return {"H": "up", "P": "down", "K": "left", "M": "right"}.get(code, "")
+        return ch
+    import termios
+    import tty
+    fd = stream.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        ch = os.read(fd, 1).decode("utf-8", "replace")
+        if ch in ("\r", "\n"):
+            return "enter"
+        if ch == " ":
+            return "space"
+        if ch == "\x03":
+            raise KeyboardInterrupt
+        if ch == "\x1b":
+            import select
+            if select.select([fd], [], [], 0.04)[0]:
+                seq = os.read(fd, 2).decode("utf-8", "replace")
+                return {"[A": "up", "[B": "down", "[C": "right", "[D": "left"}.get(seq, "esc")
+            return "esc"
+        return ch
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def _select_one(question, options, default, *, labels=None, read_key=_read_key, write=None):
+    """Interactive arrow-key single selector. Returns chosen value from `options`."""
+    write = write or sys.stdout.write
+    flush = getattr(sys.stdout, "flush", lambda: None)
+    idx = options.index(default) if default in options else 0
+    labels = labels or {}
+    lines_drawn = 0
+
+    def render():
+        nonlocal lines_drawn
+        if lines_drawn:
+            write(f"\x1b[{lines_drawn}A\x1b[J")
+        buf = [f"{_BOLD}? {question}{_RESET} {_DIM}(↑/↓ move · Enter select){_RESET}"]
+        for i, opt in enumerate(options):
+            text = labels.get(opt, opt or "(none)")
+            if i == idx:
+                buf.append(f"  {_CYAN}{_BOLD}❯ {text}{_RESET}")
+            else:
+                buf.append(f"    {text}")
+        write("\n".join(buf) + "\n")
+        flush()
+        lines_drawn = len(buf)
+
+    render()
+    while True:
+        k = read_key()
+        if k in ("up", "k"):
+            idx = (idx - 1) % len(options)
+            render()
+        elif k in ("down", "j"):
+            idx = (idx + 1) % len(options)
+            render()
+        elif k == "enter":
+            chosen = options[idx]
+            if lines_drawn:
+                write(f"\x1b[{lines_drawn}A\x1b[J")
+            shown = labels.get(chosen, chosen or "(none)")
+            write(f"{_GREEN}✓{_RESET} {question}: {_CYAN}{shown}{_RESET}\n")
+            flush()
+            return chosen
+        elif k == "esc":
+            if lines_drawn:
+                write(f"\x1b[{lines_drawn}A\x1b[J")
+            shown = labels.get(default, default or "(none)")
+            write(f"{_GREEN}✓{_RESET} {question}: {_CYAN}{shown}{_RESET}\n")
+            flush()
+            return default
+        elif isinstance(k, str) and k.isdigit() and 1 <= int(k) <= len(options):
+            idx = int(k) - 1
+            render()
+
+
+def _select_many(question, options, default, *, labels=None, read_key=_read_key, write=None):
+    """Interactive arrow-key multi-selector with Space toggle & 'a' toggle-all."""
+    write = write or sys.stdout.write
+    flush = getattr(sys.stdout, "flush", lambda: None)
+    selected = set(x for x in default if x in options)
+    idx = 0
+    labels = labels or {}
+    lines_drawn = 0
+
+    def render():
+        nonlocal lines_drawn
+        if lines_drawn:
+            write(f"\x1b[{lines_drawn}A\x1b[J")
+        buf = [f"{_BOLD}? {question}{_RESET} {_DIM}(↑/↓ move · Space toggle · a all · Enter confirm){_RESET}"]
+        for i, opt in enumerate(options):
+            mark = f"{_GREEN}●{_RESET}" if opt in selected else f"{_DIM}○{_RESET}"
+            text = labels.get(opt, opt)
+            pointer = f"{_CYAN}{_BOLD}❯{_RESET}" if i == idx else " "
+            buf.append(f"  {pointer} {mark} {text}")
+        write("\n".join(buf) + "\n")
+        flush()
+        lines_drawn = len(buf)
+
+    render()
+    while True:
+        k = read_key()
+        if k in ("up", "k"):
+            idx = (idx - 1) % len(options)
+            render()
+        elif k in ("down", "j"):
+            idx = (idx + 1) % len(options)
+            render()
+        elif k == "space":
+            opt = options[idx]
+            if opt in selected:
+                selected.remove(opt)
+            else:
+                selected.add(opt)
+            render()
+        elif k == "a":
+            if len(selected) == len(options):
+                selected.clear()
+            else:
+                selected.update(options)
+            render()
+        elif k == "enter":
+            chosen = [o for o in options if o in selected]
+            if lines_drawn:
+                write(f"\x1b[{lines_drawn}A\x1b[J")
+            shown = ", ".join(chosen) if chosen else "none"
+            write(f"{_GREEN}✓{_RESET} {question}: {_CYAN}{shown}{_RESET}\n")
+            flush()
+            return chosen
+        elif k == "esc":
+            chosen = [o for o in options if o in default]
+            if lines_drawn:
+                write(f"\x1b[{lines_drawn}A\x1b[J")
+            shown = ", ".join(chosen) if chosen else "none"
+            write(f"{_GREEN}✓{_RESET} {question}: {_CYAN}{shown}{_RESET}\n")
+            flush()
+            return chosen
+
+
+def _confirm_tui(question, default=False, *, read_key=_read_key, write=None):
+    """Interactive inline Yes/No toggle with ←/→, y/n, or Enter."""
+    val = bool(default)
+    write = write or sys.stdout.write
+    flush = getattr(sys.stdout, "flush", lambda: None)
+
+    def render(first=False):
+        if not first:
+            write("\r\x1b[2K")
+        yes_s = f"{_CYAN}{_BOLD}[Yes]{_RESET}" if val else f"{_DIM}Yes{_RESET}"
+        no_s = f"{_CYAN}{_BOLD}[No]{_RESET}" if not val else f"{_DIM}No{_RESET}"
+        write(f"{_BOLD}? {question}{_RESET}  {yes_s} / {no_s}  {_DIM}(←/→ or y/n · Enter){_RESET}")
+        flush()
+
+    render(first=True)
+    while True:
+        k = read_key()
+        if k in ("left", "right", "up", "down", "space"):
+            val = not val
+            render()
+        elif isinstance(k, str) and k.lower() == "y":
+            val = True
+            break
+        elif isinstance(k, str) and k.lower() == "n":
+            val = False
+            break
+        elif k == "enter":
+            break
+        elif k == "esc":
+            val = bool(default)
+            break
+    write(f"\r\x1b[2K{_GREEN}✓{_RESET} {question}: {_CYAN}{'Yes' if val else 'No'}{_RESET}\n")
+    flush()
+    return val
+
+
+class Answers:
+    """The questions: asked at the terminal (arrow-key TUI on a real TTY, or plain text fallback), or taken from an
+    answers mapping (scripted). In scripted mode an unanswered question takes its default, and a yes/no question about
+    changing anything outside the configuration is a no."""
+
+    def __init__(self, answers=None, interactive=False, yes=False, inp=input, out=print, use_tui=None,
+                 read_key=None, tui_write=None):
         self.answers = dict(answers or {})
         self.interactive, self.yes_all, self.inp, self.out = interactive, yes, inp, out
+        self._read_key = read_key or _read_key
+        self._tui_write = tui_write
+        if use_tui is None:
+            self.use_tui = bool(interactive and inp is input and sys.stdin.isatty() and sys.stdout.isatty())
+        else:
+            self.use_tui = bool(use_tui)
 
     def _get(self, key, question, default):
         if key in self.answers:
@@ -83,15 +288,32 @@ class Answers:
         v = self._get(key, question, default)
         return str(v).strip() if v is not None else ""
 
-    def choose(self, key, question, options, default, hint=None):
+    def choose(self, key, question, options, default, hint=None, labels=None):
         """hint: shown in place of the options when they are too many to list in the question."""
+        if key in self.answers:
+            v = str(self.answers[key]).strip()
+            return v if v in options else default
+        if not self.interactive:
+            return default
+        if self.use_tui and options:
+            return _select_one(question, list(options), default, labels=labels,
+                               read_key=self._read_key, write=self._tui_write)
         while True:
             v = str(self._get(key, f"{question} ({hint or '/'.join(options)})", default)).strip()
             if v in options or not self.interactive:
                 return v if v in options else default
             self.out(f"  one of: {', '.join(options)}")
 
-    def many(self, key, question, options, default):
+    def many(self, key, question, options, default, labels=None):
+        if key in self.answers:
+            v = self.answers[key]
+            items = v if isinstance(v, list) else [x.strip() for x in str(v).split(",") if x.strip()]
+            return [x for x in items if x in options]
+        if not self.interactive:
+            return [x for x in default if x in options]
+        if self.use_tui and options:
+            return _select_many(question, list(options), list(default), labels=labels,
+                                read_key=self._read_key, write=self._tui_write)
         v = self._get(key, f"{question} ({', '.join(options)}; comma-separated)", list(default))
         items = v if isinstance(v, list) else [x.strip() for x in str(v).split(",") if x.strip()]
         return [x for x in items if x in options]
@@ -104,6 +326,8 @@ class Answers:
             return v if isinstance(v, bool) else str(v).strip().lower() in ("y", "yes", "true", "1")
         if not self.interactive:                    # (--yes and an answers file: the default; never a yes to the outside)
             return False if outside else default
+        if self.use_tui:
+            return _confirm_tui(question, default=default, read_key=self._read_key, write=self._tui_write)
         got = self.inp(f"{question} [{'Y/n' if default else 'y/N'}]: ").strip().lower()
         return default if not got else got in ("y", "yes")
 
@@ -120,6 +344,50 @@ class Wizard:
         self.service_folder = service_folder
         self.sleep = sleep
         self.file = F.SettingsFile(self.path)
+        self._env = None
+
+    # --------------------------------------------------------------------------------------------------- auto-detection
+    def detect(self, refresh=False):
+        """Probe the machine once and cache detected CLIs, talker, RAM, models, network, and keychain."""
+        if self._env is not None and not refresh:
+            return self._env
+        found = {c: self.m.version(c) for c in CLIS}
+        have = [c for c in CLIS if found[c]]
+        talkers = [c for c in ("claude", "codex") if found.get(c)]
+        ram = self.m.ram_bytes()
+        ram_gb = (ram / 1024 ** 3) if ram else None
+        small_ram = ram is not None and ram < SMALL_RAM
+        ts = self.m.tailscale_name()
+        keychain = "security" if self.m.which("security") else ("secret-tool" if self.m.which("secret-tool") else None)
+        models_ready = self._models_cached()
+        git_name = ""
+        if self.a.use_tui and not self.file.get("line", "caller_name", ""):
+            rc, g_out = self.m.run(["git", "config", "--get", "user.name"], timeout=5)
+            if rc == 0 and g_out.strip():
+                git_name = g_out.strip().split()[0]
+        self._env = {
+            "found": found,
+            "have": have,
+            "missing": [c for c in CLIS if not found[c]],
+            "talkers": talkers,
+            "ram": ram,
+            "ram_gb": ram_gb,
+            "small_ram": small_ram,
+            "tailscale": ts,
+            "keychain": keychain,
+            "models_ready": models_ready,
+            "git_name": git_name,
+        }
+        return self._env
+
+    def _models_cached(self):
+        try:
+            from . import fetch_models as M
+            cfg = self.cfg()
+            hub = pathlib.Path(cfg.models.hf_home).expanduser() / "hub"
+            return all((hub / f"models--{repo.replace('/', '--')}").is_dir() for repo, _, _ in (M.MOONSHINE, M.POCKET))
+        except Exception:  # noqa: BLE001
+            return False
 
     # -------------------------------------------------------------------------------------------------------- the file
     def cfg(self):
@@ -134,7 +402,82 @@ class Wizard:
         if b:
             self.say(f"  (your earlier configuration is kept as {b.name})")
 
+    def _print_detected(self, env):
+        clis_s = ", ".join(f"{LABELS[c]} {env['found'][c]}" for c in env["have"]) or "none found"
+        talker = self.file.get("session", "provider", "") or (env["talkers"][0] if env["talkers"] else "claude")
+        model = self.file.get("copy", "model", "") or MODELS.get(talker, "") or "(unset)"
+        reach = f"Tailscale ({env['tailscale']})" if env["tailscale"] else "local (this machine)"
+        ram_s = f"{env['ram_gb']:.0f} GB ({'1 recogniser' if env['small_ram'] else '2 recognisers'})" if env["ram_gb"] else "unknown"
+        models_s = "already cached" if env["models_ready"] else "will need download (~1 GB)"
+        self.say("\nDetected on this machine:")
+        self.say(f"  CLIs:       {clis_s}")
+        self.say(f"  Talker:     {LABELS.get(talker, talker)} · model {model}")
+        self.say(f"  Memory:     {ram_s} · speech models: {models_s}")
+        self.say(f"  Phone path: {reach}")
+
+    def _run_express(self, env):
+        """Fast path: apply all smart detected defaults and ask only the 2–4 questions that genuinely need input."""
+        from . import caller
+        from . import sound_sets as SS
+        default_name = self.file.get("line", "caller_name", "") or env["git_name"]
+        name = self.a.text("name", "Your name (how the talker addresses you; Enter for default)", default_name)
+        self.set("line", "caller_name", caller.clean(name))
+
+        have = env["have"]
+        self.set("orchestra", "on", True)
+        if have:
+            self.set("orchestra", "clis", have)
+            for c in have:
+                fn = getattr(self, f"_deliver_{c}", None)
+                if fn and c != "claude":
+                    fn()
+        talker = self.file.get("session", "provider", "") or (env["talkers"][0] if env["talkers"] else "claude")
+        model = self.file.get("copy", "model", "") or MODELS.get(talker, "sonnet")
+        self.set("session", "provider", talker)
+        if model:
+            self.set("copy", "model", model)
+
+        if env["small_ram"]:
+            self.set("models", "parakeet_dir", "")
+        elif self.file.get("models", "parakeet_dir", None) == "":
+            self.set("models", "parakeet_dir", config.SECTIONS["models"]["parakeet_dir"].default)
+
+        if not env["models_ready"]:
+            if self.a.yes("fetch_models", "Download the local speech models now (~1 GB)?", True, outside=True):
+                self.save()
+                fetch = self.fetch or (lambda cfg, yes: __import__("voice_line.fetch_models", fromlist=["main"]).main(cfg, yes=yes))
+                rc = fetch(self.cfg(), False)
+                self.say("  models fetched" if rc == 0 else f"  fetch-models: exit {rc}")
+
+        # Reachability + key + QR
+        how = "tailscale" if env["tailscale"] else "local"
+        key = self._key()
+        cfg = self.cfg()
+        rtc = cfg.rtc.path.rstrip("/")
+        k = quote(key)
+        if how == "tailscale":
+            self.set("rtc", "mode", "live")
+            cmds = [f"tailscale serve --bg --https=8443 --set-path {rtc} http://127.0.0.1:{cfg.rtc.port}{rtc}",
+                    f"tailscale serve --bg --https=8443 --set-path {cfg.line.path.rstrip('/')} "
+                    f"http://127.0.0.1:{cfg.line.port}{cfg.line.path.rstrip('/')}"]
+            if self.a.yes("tailscale_serve", "Configure Tailscale Serve for phone access now?", True, outside=True):
+                for c in cmds:
+                    rc, _ = self.m.run(c.split(), timeout=30)
+                    self.say(f"  tailscale serve: exit {rc}")
+            url = f"https://{env['tailscale']}:8443{rtc}/?k={k}"
+        else:
+            url = f"http://127.0.0.1:{cfg.line.port}/?k={k}"
+        if not self.file.has("sounds", "set"):
+            self.set("sounds", "set", SS.DEFAULT)
+        self.say(f"\n  open on your phone: {url}\n  (it holds your page key: keep it to yourself)")
+        self.say(qr.terminal(url))
+        self.save()
+        self.step_service()
+        if self.m.which("claude"):
+            self.step_selftest()
+
     def run(self, steps=None):
+        explicit = steps is not None
         steps = list(steps or STEPS)
         bad = [s for s in steps if s not in STEPS]
         if bad:
@@ -144,6 +487,30 @@ class Wizard:
         lacking = F.missing(self.file.values()) if self.file.existed else []
         if lacking:
             self.say("  your file lacks: " + ", ".join(f"{s}.{k}" for s, k in lacking) + " (asked below)")
+
+        # Dynamic Express vs Custom path on interactive TTY full setup
+        if not explicit and self.a.use_tui:
+            env = self.detect()
+            self._print_detected(env)
+            mode = self.a.choose(
+                "setup_mode",
+                "How would you like to set up voice-line?",
+                ["express", "custom"],
+                "express",
+                labels={
+                    "express": "Express setup (use detected defaults — 2–4 questions)",
+                    "custom": "Custom setup (choose CLIs, model, reachability, sounds)",
+                },
+            )
+            if mode == "express":
+                self._run_express(env)
+                rest = F.missing(self.file.values())
+                for s, k in rest:
+                    self.set(s, k, config.SECTIONS[s][k].default)
+                self.save()
+                self.say("\ndone. `voice-line doctor` checks it all again at any time.")
+                return 0
+
         for s in steps:
             self.say(f"\n== {s}")
             getattr(self, f"step_{s}")()
@@ -157,8 +524,10 @@ class Wizard:
 
     # ------------------------------------------------------------------------------------------------------------ steps
     def step_name(self):
-        name = self.a.text("name", "Your name, as the talker should address you (empty: \"the caller\")",
-                           self.file.get("line", "caller_name", ""))
+        default = self.file.get("line", "caller_name", "")
+        if not default and self.a.use_tui:
+            default = self.detect()["git_name"]
+        name = self.a.text("name", "Your name, as the talker should address you (empty: \"the caller\")", default)
         from . import caller
         self.set("line", "caller_name", caller.clean(name))
 
@@ -167,11 +536,16 @@ class Wizard:
         for c, v in found.items():
             self.say(f"  {LABELS[c]} {v}" if v else f"  {LABELS[c]}: not installed")
         missing = [c for c in CLIS if not found[c]]
+        installable = [c for c in missing if INSTALL.get(c)]
         for c in missing:
-            cmd = INSTALL[c]
+            cmd = INSTALL.get(c)
             self.say(f"  to install {LABELS[c]}: {cmd}   ({INSTALL_DOCS[c]})" if cmd else
                      f"  to install {LABELS[c]}: see {INSTALL_DOCS[c]}")
-        chosen = self.a.many("install", "Install any of these now", [c for c in missing if INSTALL[c]], [])
+        # In TUI mode skip the install prompt when CLIs are already installed unless the user has none
+        ask_install = bool(installable) and (not self.a.use_tui or not any(found.values()))
+        chosen = (self.a.many("install", "Install any of these now", installable, [],
+                              labels={c: f"{LABELS[c]} ({INSTALL[c]})" for c in installable})
+                  if ask_install else [])
         for c in chosen:
             if self.a.interactive and not self.a.yes(f"install.{c}", f"Run `{INSTALL[c]}`?", False, outside=True):
                 continue
@@ -184,11 +558,19 @@ class Wizard:
         self.set("orchestra", "on", bool(orch))
         current = self.file.get("orchestra", "clis", None)
         default = [c for c in (current or have) if c in have] or have
-        clis = self.a.many("clis", "The CLIs whose sessions the talker sees and runs", have, default) or default
+        if self.a.use_tui and len(have) <= 1:
+            clis = default
+            if clis:
+                self.say(f"  attached: {LABELS[clis[0]]} (only installed CLI)")
+        else:
+            clis = self.a.many("clis", "The CLIs whose sessions the talker sees and runs", have, default,
+                               labels={c: f"{LABELS[c]} {found[c]}" for c in have}) or default
         if clis:
             self.set("orchestra", "clis", clis)
         for c in clis:
-            getattr(self, f"_deliver_{c}")()
+            fn = getattr(self, f"_deliver_{c}", None)
+            if fn:
+                fn()
 
     def _deliver_claude(self):
         settings = self.m.home / ".claude" / "settings.json"
@@ -232,13 +614,32 @@ class Wizard:
         self.say("  Antigravity: nothing takes a message from outside; the line types into its terminal when it runs in "
                  "tmux" + ("" if self.m.which("tmux") else " (tmux is not installed)"))
 
+    def _deliver_gemini(self):
+        self.say("  Gemini CLI: one process per turn (`gemini -p -o stream-json --resume`); open terminal sessions are "
+                 "typed into when running in tmux" + ("" if self.m.which("tmux") else " (tmux is not installed)"))
+
     def step_talker(self):
-        have = [c for c in ("claude", "codex") if self.m.which(c)] or ["claude", "codex"]
-        cur = self.file.get("session", "provider", "") or have[0]
-        provider = self.a.choose("provider", "The CLI the talker runs on", ["claude", "codex"], cur)
+        have = [c for c in ("claude", "codex") if self.m.which(c)]
+        cur = self.file.get("session", "provider", "") or (have[0] if have else "claude")
+        if self.a.use_tui and len(have) == 1 and "provider" not in self.a.answers:
+            provider = have[0]
+            self.say(f"  talker CLI: {LABELS[provider]} (auto-detected)")
+        else:
+            provider = self.a.choose("provider", "The CLI the talker runs on", ["claude", "codex"], cur,
+                                     labels={"claude": "Claude Code (streaming, fastest)", "codex": "Codex CLI"})
         self.set("session", "provider", provider)
-        model = self.a.text("model", "The talker's model (a fast one suits a call)",
-                            self.file.get("copy", "model", "") or MODELS[provider])
+        cur_model = self.file.get("copy", "model", "") or MODELS[provider]
+        if self.a.use_tui and provider in MODEL_CHOICES and "model" not in self.a.answers:
+            opts = [m for m, _ in MODEL_CHOICES[provider]] + ["custom"]
+            lbls = {m: f"{m} — {desc}" for m, desc in MODEL_CHOICES[provider]}
+            lbls["custom"] = "Enter another model name..."
+            if cur_model and cur_model not in opts:
+                opts.insert(0, cur_model)
+                lbls[cur_model] = f"{cur_model} (current)"
+            pick = self.a.choose("model", "The talker's model", opts, cur_model if cur_model in opts else opts[0], labels=lbls)
+            model = self.a.text("model_custom", "Model name", cur_model) if pick == "custom" else pick
+        else:
+            model = self.a.text("model", "The talker's model (a fast one suits a call)", cur_model)
         if model:
             self.set("copy", "model", model)
         else:
@@ -258,12 +659,21 @@ class Wizard:
         gb = ram / 1024 ** 3 if ram else None
         small = ram is not None and ram < SMALL_RAM
         self.say(f"  memory: {gb:.0f} GB" if gb else "  memory: unknown")
-        two = self.a.yes("two_recognisers", "Hear with two recognisers (Moonshine and Parakeet; needs about 8 GB)?",
-                         not small and bool(self.file.get("models", "parakeet_dir", "x") != ""))
+        default_two = not small and bool(self.file.get("models", "parakeet_dir", "x") != "")
+        if self.a.use_tui and ram is not None and "two_recognisers" not in self.a.answers:
+            two = default_two
+            self.say("  recognisers: Moonshine + Parakeet (auto-selected for your RAM)" if two else
+                     "  recognisers: Moonshine only (under 8 GB RAM)")
+        else:
+            two = self.a.yes("two_recognisers", "Hear with two recognisers (Moonshine and Parakeet; needs about 8 GB)?",
+                             default_two)
         if not two:
             self.set("models", "parakeet_dir", "")
         elif self.file.get("models", "parakeet_dir", None) == "":
             self.set("models", "parakeet_dir", config.SECTIONS["models"]["parakeet_dir"].default)
+        if self.a.use_tui and self._models_cached() and "fetch_models" not in self.a.answers:
+            self.say("  speech models already downloaded")
+            return
         if self.a.yes("fetch_models", "Download the speech models now (about 1 GB; each licence is shown first)?", False,
                       outside=True):
             self.save()
@@ -306,11 +716,18 @@ class Wizard:
         ts = self.m.tailscale_name()
         options = ["local", "tailscale", "lan", "relay"]
         default = "tailscale" if ts else "local"
+        labels = {
+            "tailscale": f"Tailscale ({ts} — private HTTPS, recommended)" if ts else "Tailscale (not running right now)",
+            "local": "This machine only (localhost)",
+            "lan": "Local network (LAN IP)",
+            "relay": "Your own HTTPS reverse proxy / relay",
+        }
         how = self.a.choose("reach", "How your phone reaches the line: this machine only, Tailscale, the LAN, or your "
-                                     "own HTTPS relay", options, default)
+                                     "own HTTPS relay", options, default, labels=labels)
         key = self._key()
-        if self.a.yes("keychain", "Keep the page key in the system keychain (line.key_command reads it)?", False,
-                      outside=True):
+        has_kc = bool(self.m.which("security") or self.m.which("secret-tool"))
+        if (not self.a.use_tui or has_kc) and self.a.yes("keychain", "Keep the page key in the system keychain (line.key_command reads it)?", False,
+                                                         outside=True):
             cmd = self._keychain(key)
             if cmd:
                 self.set("line", "key_command", cmd)
@@ -351,16 +768,15 @@ class Wizard:
     def step_sounds(self):
         from . import sound_sets as SS
         from . import sounds_cmd
-        for n, about in SS.ABOUT.items():
-            self.say(f"  {n}: {about}")
-        name = self.a.choose("sound_set", "The sound set", list(SS.SETS), self.file.get("sounds", "set", SS.DEFAULT))
+        if not self.a.use_tui:
+            for n, about in SS.ABOUT.items():
+                self.say(f"  {n}: {about}")
+        name = self.a.choose("sound_set", "The sound set", list(SS.SETS), self.file.get("sounds", "set", SS.DEFAULT),
+                             labels={n: f"{n} — {SS.ABOUT.get(n, '')}" for n in SS.SETS})
         self.set("sounds", "set", name)
         if self.a.yes("preview", "Hear the set's sounds first?", False, outside=True):
             self.save()
             sounds_cmd.preview(self.cfg(), name, None, self.m, out=self.say, sleep=self.sleep)
-        # A sound per state is asked only on a yes (or when the answers name one): the set covers every state, so most
-        # people pick a set and are done. A state is set by hand only when it differs from the set's sound (so a later
-        # change of set still reaches it).
         by_hand = any(self.file.has(section, key) for section, key, _ in SOUND_STATES.values())
         named = any(str(k).startswith("sound.") for k in self.a.answers)
         if not named and not self.a.yes("sound_states", "Pick a different sound for single states?", by_hand):
