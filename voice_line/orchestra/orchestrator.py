@@ -424,6 +424,8 @@ class Orchestrator:
                f"model: {model or 'unknown'} · effort: {effort or 'default'} · permission: "
                f"{permission or 'default'}" + (f" · set for its next turn: {_said(nxt)}" if nxt else ""),
                f"last activity: {ix.age(self.clock() - last)} ago" if last else "last activity: unknown"]
+        how, opener = self.where(cli, sid)
+        out.append(f"where: it runs {how}" + (f"; to open it at a terminal: {opener}" if opener else ""))
         with self.mu:
             q = list(self.urgent.get((cli, sid), [])) + list(self.queue.get((cli, sid), []))
         if q:
@@ -488,6 +490,34 @@ class Orchestrator:
         if "so it did not go in." not in said:
             self.event("sent")
         return said
+
+    OPEN = {"claude": "claude --resume {id}", "codex": "codex resume {id}", "opencode": "opencode --session {id}"}
+
+    def where(self, cli, sid):
+        """-> (how it runs, in words; the command that opens it at a terminal, or ""): for the caller's question "where is
+        it?", since work the line runs has no window anywhere."""
+        state, w = self.state_of(cli, sid)
+        folder = _home_short(self._folder(cli, sid))
+        if state == "running":
+            how = f"in the background on this computer, with no window (in {folder})"
+        elif w is not None and w.kind == "terminal":
+            how = f"in its open terminal or app (in {folder})"
+        elif w is not None:
+            how = f"as a {w.kind} process (in {folder})"
+        else:
+            how = f"nowhere right now: it is idle (in {folder})"
+        cmd = self.OPEN.get(cli, "")
+        opener = f"cd {folder} && {cmd.format(id=sid)}" if cmd and (w is None or w.kind != "terminal") else ""
+        return how, opener
+
+    def _show_where(self, cli, sid):
+        """A run of mine got its session: a line on the call page saying it runs in the background, and how to open it
+        (work the line runs has no window anywhere: "where is it?")."""
+        try:
+            how, opener = self.where(cli, sid)
+            self.on_tool("mcp__sessions__where", {"session": self.handle(cli, sid), "how": how, "open": opener})
+        except Exception:  # noqa: BLE001
+            pass
 
     def _send_message(self, session, text, when="queue"):
         cli, sid = self.resolve(session)
@@ -967,6 +997,9 @@ class Orchestrator:
                     self.settings.setdefault((cli, ev[1]), run.settings)
             self.handle(cli, ev[1])
             run.got_id.set()
+            if not getattr(run, "where_shown", False):
+                run.where_shown = True
+                self._show_where(cli, ev[1])
             return
         if kind == "tool":                  # (the session it drives: under the orb on the call page)
             self.on_tool(ev[1], ev[2] if len(ev) > 2 else {})

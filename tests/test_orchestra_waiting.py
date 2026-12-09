@@ -178,5 +178,28 @@ class WithOrchestra(unittest.TestCase):
         self.assertTrue(wait(lambda: any('"Which one?": "Blue"' in u for u in self.updates)), self.updates)
 
 
+class WhereItRuns(WithOrchestra):
+    def test_a_start_says_where_it_runs_and_how_to_open_it_and_the_page_shows_it(self):
+        rows = []
+        self.orch.on_tool = lambda name, inp: rows.append((name, inp))
+        said = self.orch.call("start_session", {"cli": "claude", "folder": str(self.dir), "prompt": "slow work"})
+        self.assertTrue(wait(lambda: any(n == "mcp__sessions__where" for n, _i in rows)), rows)
+        how, opener = self.orch.where(*next(iter(self.orch.runs)))
+        self.assertTrue(how.startswith("in the background on this computer, with no window"))
+        self.assertIn("claude --resume ", opener)
+        where = [inp for name, inp in rows if name == "mcp__sessions__where"]
+        self.assertEqual(len(where), 1)
+        from voice_line import page_state as P
+        kind, text = P.tool_line("mcp__sessions__where", where[0])
+        self.assertIn("runs in the background", text)
+        self.assertIn("open it: cd ", text)
+
+    def test_a_terminal_session_is_said_to_take_it_in_its_terminal(self):
+        self.orch._writers = lambda cli: {ASKS: S.Writer(4242, "terminal", "busy", "registry")}
+        how, opener = self.orch.where("claude", ASKS)
+        self.assertTrue(how.startswith("in its open terminal or app"))
+        self.assertEqual(opener, "")
+
+
 if __name__ == "__main__":
     unittest.main()
