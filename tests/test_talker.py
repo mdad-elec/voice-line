@@ -45,6 +45,16 @@ class Fork_process(unittest.TestCase):
         self.assertTrue(wait(lambda: self.ends))
         self.assertEqual(self.said, ["I heard you.", "Here is my answer."])
 
+    def test_the_opening_line_is_spoken_before_a_slow_tool_not_after_it(self):
+        # (mdad 2026-12-09: "Let me check." came out only after the tool, glued to the status: a block's last sentence has no
+        # space after its full stop, so it waited in the splitter for the next block's text)
+        at = []
+        self.t.speech.on_sentence = lambda s: (self.said.append(s), at.append(time.monotonic()))
+        self.t.send("checkfirst please")
+        self.assertTrue(wait(lambda: self.ends))
+        self.assertEqual(self.said, ["Let me check.", "Two sessions are running."])
+        self.assertGreater(at[1] - at[0], 0.8)          # (the first was said before the 1 s tool ran, not with the answer)
+
     def test_a_turn_with_no_text_says_nothing(self):
         self.t.send("stay silent please")
         self.assertTrue(wait(lambda: self.ends))

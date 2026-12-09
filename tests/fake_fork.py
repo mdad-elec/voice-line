@@ -5,6 +5,8 @@ user's message choose the reply:
   "flag"     the fork answers and ends its reply with the tag [flag: do]
   "script: …" the reply is exactly the rest of that line (tags and all), streamed 6 characters at a time
   "toolfirst" a tool call (Read) comes before the reply's text
+  "checkfirst" a short opening line ("Let me check.", no space after it, as the model writes it) ends its text block, then a
+             slow tool call (1 s), then the answer in a second message, as Claude Code streams a turn that uses a tool
 An update (it starts "(at the computer, since the last update") is answered like the instruction it carries: a fact the
 fork wrote that is for the caller ("… passed", or "Done: …", or a hand-off that "did not go through") is spoken unless one of the phone seat's own sentences placed beside
 the update already holds it; with nothing new, [silent].
@@ -99,6 +101,30 @@ STOPPED = "The work stopped because the session restarted."      # (what a reade
 start_notices = []              # (FAKE_FORK_START_NOTICES) queued into my first turn
 
 
+def _text_block(text):
+    emit({"type": "stream_event", "event": {"type": "message_start"}})
+    emit({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}})
+    for i in range(0, len(text), 6):
+        emit({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                                                 "delta": {"type": "text_delta", "text": text[i:i + 6]}}})
+        time.sleep(0.005)
+    emit({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
+
+
+def _check_first():
+    _text_block("Let me check.")
+    emit({"type": "stream_event", "event": {"type": "content_block_start", "index": 1,
+                                             "content_block": {"type": "tool_use", "name": "Read", "input": {}}}})
+    emit({"type": "stream_event", "event": {"type": "content_block_stop", "index": 1}})
+    emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "Let me check."},
+                                                      {"type": "tool_use", "name": "Read", "input": {"file_path": "/x/y"}}]}})
+    time.sleep(1.0)                                 # (the slow tool)
+    emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]}})
+    _text_block("Two sessions are running.")
+    emit({"type": "result", "subtype": "success", "result": "Two sessions are running.", "usage": {}})
+    turn_done.set()
+
+
 def answer(text):
     interrupted.clear()
     notices = list(start_notices)
@@ -108,6 +134,9 @@ def answer(text):
                     and not x.startswith("(call note: these sentences"))
     script = next((ln.split("script:", 1)[1].strip() for ln in reversed(text.split("(phone rule:")[0].splitlines())
                    if "script:" in ln and not ln.startswith("(")), None)
+    if "checkfirst" in low:
+        _check_first()
+        return
     if "toolfirst" in low:
         emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "/x/y"}}]}})
         time.sleep(0.05)
