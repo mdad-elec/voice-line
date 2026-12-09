@@ -24,6 +24,17 @@ TOOLS = {
                        "turns": {"type": "integer"}, "since": {"type": "string"}, "before": {"type": "string"},
                        "full": {"type": "boolean"}, "at": {"type": "string"}},
         "required": ["session"]},
+    "answer_prompt": {
+        "description": "Answer what a session waits on (a permission prompt, its question, a plan to approve: shown as "
+                       "WAITING ON YOU in the index, digests and updates), ONLY on the caller's own word. decision: allow "
+                       "(this once), always (allow and stop asking for this kind: only when the caller says so), deny "
+                       "(text: why, or what to do instead), answer (text: the caller's answer to its question; several "
+                       "questions: answers joined by |). A session I run is answered directly; a terminal one only in a "
+                       "tmux pane, else the tool says it must be answered there.",
+        "properties": {"session": {"type": "string"}, "decision": {"type": "string",
+                                                                   "enum": ["allow", "always", "deny", "answer"]},
+                       "text": {"type": "string"}},
+        "required": ["session", "decision"]},
     "check_topic": {
         "description": "Before relaying what one session says about something that changes (a live system, a deploy, a "
                        "fix, money, a decision): the other sessions' work on that topic in the last day, each marked "

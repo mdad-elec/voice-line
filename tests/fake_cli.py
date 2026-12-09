@@ -61,7 +61,7 @@ def claude():
     first = json.loads(next(lines))
     prompt = first["message"]["content"]
     log(prompt=prompt)
-    st = {"in_turn": False, "steered": [], "pending": [], "eof": False}
+    st = {"in_turn": False, "steered": [], "pending": [], "eof": False, "answers": {}}
     cv, cut, cut_now = threading.Condition(), threading.Event(), threading.Event()
 
     def take():
@@ -78,6 +78,11 @@ def claude():
                         cut_now.set()
                     else:
                         st["pending"].append(text)
+                    cv.notify_all()
+            elif msg.get("type") == "control_response":
+                log(answer=msg["response"])
+                with cv:
+                    st["answers"][msg["response"]["request_id"]] = msg["response"].get("response") or {}
                     cv.notify_all()
             elif msg.get("type") == "control_request":
                 req = msg["request"]
@@ -98,6 +103,22 @@ def claude():
             time.sleep(30)
         if text.startswith("/"):
             said = f"command: {text}"
+            out({"type": "assistant", "message": {"content": [{"type": "text", "text": said}]}})
+            out({"type": "result", "subtype": "success", "is_error": False, "result": said})
+            return
+        if "ask" in text and "--permission-prompt-tool" in ARGS:     # (a permission prompt: held until answered)
+            rid = f"req-{uuid.uuid4().hex[:6]}"
+            tool_ = "AskUserQuestion" if "question" in text else "Bash"
+            inp = ({"questions": [{"question": "Which one?", "options": [{"label": "Red"}, {"label": "Blue"}]}]}
+                   if tool_ == "AskUserQuestion" else {"command": "touch probe.txt", "description": "Make a file"})
+            out({"type": "control_request", "request_id": rid, "request": {
+                "subtype": "can_use_tool", "tool_name": tool_, "input": inp, "description": inp.get("description", ""),
+                "permission_suggestions": [{"type": "addRules", "rules": [{"toolName": tool_}], "behavior": "allow",
+                                            "destination": "localSettings"}]}})
+            with cv:
+                cv.wait_for(lambda: rid in st["answers"] or st["eof"] or cut.is_set(), timeout=20)
+                ans = st["answers"].get(rid, {})
+            said = f"answered: {ans.get('behavior')} {ans.get('message', '')} {json.dumps(ans.get('updatedInput', {}))}"
             out({"type": "assistant", "message": {"content": [{"type": "text", "text": said}]}})
             out({"type": "result", "subtype": "success", "is_error": False, "result": said})
             return

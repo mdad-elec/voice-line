@@ -193,8 +193,30 @@ def _tool(at, tid, name, inp):
         if isinstance(inp.get(k), str) and inp[k].strip():
             what = clip(inp[k], 160)
             break
-    return {"k": "tool", "at": at, "id": tid or "", "name": name or "tool", "what": what, "cmd": cmd, "path": path,
-            "kind": consequence(name, cmd, path)}
+    ev = {"k": "tool", "at": at, "id": tid or "", "name": name or "tool", "what": what, "cmd": cmd, "path": path,
+          "kind": consequence(name, cmd, path)}
+    ask = asked(name, inp)
+    if ask:
+        ev["ask"] = ask
+    return ev
+
+
+def asked(name, inp):
+    """A tool that waits on the person by its nature -> what it asks, in a line (AskUserQuestion: each question and its
+    options; ExitPlanMode: the plan, cut), else None."""
+    if name == "AskUserQuestion":
+        qs = inp.get("questions") if isinstance(inp.get("questions"), list) else []
+        parts = []
+        for q in qs[:4]:
+            if not isinstance(q, dict):
+                continue
+            opts = [o.get("label") if isinstance(o, dict) else str(o) for o in (q.get("options") or [])]
+            parts.append(clip(q.get("question") or "", 200) + (f" (options: {', '.join(str(o) for o in opts if o)})"
+                                                               if opts else ""))
+        return "question: " + " · ".join(parts) if parts else "a question"
+    if name == "ExitPlanMode":
+        return "plan approval: " + clip(inp.get("plan") or "", 300)
+    return None
 
 
 def _bg(text, at):

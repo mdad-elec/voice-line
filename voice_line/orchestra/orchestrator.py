@@ -26,6 +26,8 @@ from .. import door as doors
 from . import clis as C
 from . import digest as DG
 from . import freshness as F
+from . import waiting as W
+from . import transcript as X
 from . import guide as G
 from . import keys
 from . import ocserver
@@ -191,6 +193,109 @@ class Orchestrator:
         if line:
             self.on_update(line)
 
+    # ------------------------------------------------------------------------------- waiting on the caller (waiting.py)
+    @staticmethod
+    def _run_wait(rid, tool, inp, extra, at):
+        ask = X.asked(tool, inp)
+        if ask:
+            return W.Wait("plan" if ask.startswith("plan") else "question", ask, at, rid, "run")
+        desc = (extra or {}).get("description") or ""
+        if isinstance(inp.get("command"), str):
+            what = f"run «{X.clip(inp['command'], 200)}»" + (f" ({X.clip(desc, 120)})" if desc else "")
+        else:
+            target = next((inp[k] for k in ("file_path", "path", "url", "pattern") if isinstance(inp.get(k), str)), "")
+            what = f"{tool} {X.clip(target, 160)}".strip() + (f" ({X.clip(desc, 120)})" if desc else "")
+        return W.Wait("permission", what, at, rid, "run")
+
+    def waits_of(self, cli, sid, evs=None, meta=None, writer=None):
+        """What the session waits on the caller for, now: the requests a run of mine holds, else what its transcript and
+        its CLI's status show (waiting.py). Never raises."""
+        try:
+            with self.mu:
+                run = self.runs.get((cli, sid))
+                held = list(run.asks.items()) if run is not None else []
+            if held:
+                return [self._run_wait(rid, a[0], a[1], a[2], a[3]) for rid, a in held]
+            if run is not None:
+                return []
+            if evs is None:
+                d = self.digester
+                evs = d.events((cli, sid)) if d is not None else []
+            if not evs:
+                return []
+            if meta is None and cli in ("claude", "codex"):
+                meta = self.stores[cli].find(sid)
+            if writer is None:
+                writer = self._writers(cli).get(sid)
+            status = writer.status if writer is not None and writer.how == "registry" else ""
+            w = W.pending(evs, self.clock(), meta.permission if meta else "", status)
+            return [w] if w else []
+        except Exception:  # noqa: BLE001
+            return []
+
+    def t_answer_prompt(self, session, decision, text=None):
+        """Answer what a session waits on, on the caller's word: allow | always | deny | answer (with text)."""
+        if decision not in ("allow", "always", "deny", "answer"):
+            raise LookupError("decision is allow, always, deny or answer")
+        cli, sid = self.resolve(session)
+        h = self.handle(cli, sid)
+        with self.mu:
+            run = self.runs.get((cli, sid))
+            held = sorted(run.asks.items(), key=lambda kv: kv[1][3]) if run is not None else []
+        if held:
+            rid, (tool, inp, extra, _at) = held[0]
+            if tool == "AskUserQuestion":
+                if decision == "deny":
+                    ok = run.answer(rid, "deny", message=text or "The caller did not answer that.")
+                else:
+                    if not text:
+                        raise LookupError("its question needs the caller's answer as text")
+                    qs = [q for q in (inp.get("questions") or []) if isinstance(q, dict)]
+                    parts = [x.strip() for x in text.split("|")] if len(qs) > 1 else [text.strip()]
+                    answers = {q.get("question", ""): parts[min(i, len(parts) - 1)] for i, q in enumerate(qs)}
+                    ok = run.answer(rid, "allow", dict(inp, answers=answers))
+            elif decision in ("allow", "always"):
+                ok = run.answer(rid, "allow", inp, permissions=(extra or {}).get("suggestions")
+                                if decision == "always" else None)
+            else:                       # deny, or an answer that tells it what to do instead
+                ok = run.answer(rid, "deny", message=text or "The caller said no.")
+            if not ok:
+                return f"{h}'s request could not be answered: its run has ended"
+            self.event("sent")
+            left = len(held) - 1
+            return f"answered {h}: {decision}" + (f"; {left} more waiting" if left else "")
+        ws = self.waits_of(cli, sid)
+        if not ws:
+            return f"{h} is not waiting on anything I can see"
+        w = ws[0]
+        if w.kind == "asked" or (w.kind == "question" and decision == "answer" and not self._typer_of(cli, sid)):
+            if not text:
+                raise LookupError("an answer needs the caller's words as text")
+            return self.t_send_message(session, text)
+        target = self._typer_of(cli, sid)
+        if target is None or not hasattr(target, "screen"):
+            return (f"{h} is waiting in a terminal or app I cannot type into, so its prompt can only be answered there "
+                    f"(it asks: {w.what})")
+        opts = W.options(target.screen() or "")
+        n = W.choose(opts, decision, text or "")
+        if n is None:
+            shown = "; ".join(f"{k}. {v}" for k, v in opts) or "no numbered options"
+            return f"no option of {h}'s prompt fits «{decision}{' ' + text if text else ''}»; it shows: {shown}"
+        ok, why = target.press(n)
+        if ok and decision == "deny" and text:
+            ok, why = target.type(text)
+        if not ok:
+            return f"could not answer {h}'s prompt: {why}"
+        self.event("sent")
+        return f"answered {h}'s prompt: {dict(opts).get(n, n)}"
+
+    def _typer_of(self, cli, sid):
+        w = self._writers(cli).get(sid)
+        try:
+            return self.typer(w.pid) if w is not None and w.pid else None
+        except Exception:  # noqa: BLE001
+            return None
+
     def t_check_topic(self, topic, session=None, at=None):
         """The other sessions' work on a topic, newest and least known first, before relaying one session's answer."""
         src = self.resolve(session) if session else None
@@ -319,6 +424,8 @@ class Orchestrator:
                f"model: {model or 'unknown'} · effort: {effort or 'default'} · permission: "
                f"{permission or 'default'}" + (f" · set for its next turn: {_said(nxt)}" if nxt else ""),
                f"last activity: {ix.age(self.clock() - last)} ago" if last else "last activity: unknown"]
+        how, opener = self.where(cli, sid)
+        out.append(f"where: it runs {how}" + (f"; to open it at a terminal: {opener}" if opener else ""))
         with self.mu:
             q = list(self.urgent.get((cli, sid), [])) + list(self.queue.get((cli, sid), []))
         if q:
@@ -383,6 +490,34 @@ class Orchestrator:
         if "so it did not go in." not in said:
             self.event("sent")
         return said
+
+    OPEN = {"claude": "claude --resume {id}", "codex": "codex resume {id}", "opencode": "opencode --session {id}"}
+
+    def where(self, cli, sid):
+        """-> (how it runs, in words; the command that opens it at a terminal, or ""): for the caller's question "where is
+        it?", since work the line runs has no window anywhere."""
+        state, w = self.state_of(cli, sid)
+        folder = _home_short(self._folder(cli, sid))
+        if state == "running":
+            how = f"in the background on this computer, with no window (in {folder})"
+        elif w is not None and w.kind == "terminal":
+            how = f"in its open terminal or app (in {folder})"
+        elif w is not None:
+            how = f"as a {w.kind} process (in {folder})"
+        else:
+            how = f"nowhere right now: it is idle (in {folder})"
+        cmd = self.OPEN.get(cli, "")
+        opener = f"cd {folder} && {cmd.format(id=sid)}" if cmd and (w is None or w.kind != "terminal") else ""
+        return how, opener
+
+    def _show_where(self, cli, sid):
+        """A run of mine got its session: a line on the call page saying it runs in the background, and how to open it
+        (work the line runs has no window anywhere: "where is it?")."""
+        try:
+            how, opener = self.where(cli, sid)
+            self.on_tool("mcp__sessions__where", {"session": self.handle(cli, sid), "how": how, "open": opener})
+        except Exception:  # noqa: BLE001
+            pass
 
     def _send_message(self, session, text, when="queue"):
         cli, sid = self.resolve(session)
@@ -862,6 +997,9 @@ class Orchestrator:
                     self.settings.setdefault((cli, ev[1]), run.settings)
             self.handle(cli, ev[1])
             run.got_id.set()
+            if not getattr(run, "where_shown", False):
+                run.where_shown = True
+                self._show_where(cli, ev[1])
             return
         if kind == "tool":                  # (the session it drives: under the orb on the call page)
             self.on_tool(ev[1], ev[2] if len(ev) > 2 else {})
@@ -872,6 +1010,12 @@ class Orchestrator:
             more = "" if len(text) <= S.TEXT_CUT else f" … ({len(text)} characters; read_session {h} for the rest)"
             self.on_update(f"{h} wrote: {text[:S.TEXT_CUT]}{more}")
             self._freshness((cli, run.session_id), text)
+        elif kind == "ask":
+            w = self._run_wait(ev[1], ev[2], ev[3], ev[4], time.time())
+            self.on_update(f"{h} is {w.line(self.clock())}. (answer_prompt {h} on the caller's word)")
+            self.event("needs_you")
+        elif kind == "ask_cancel":
+            self.on_update(f"{h} no longer waits for that answer.")
         elif kind == "done":
             self._done(run, h, ev[1], ev[2])
 

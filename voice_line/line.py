@@ -590,7 +590,7 @@ class Line:
     def _page_tool(self, name, inp, now=None):
         now = time.monotonic() if now is None else now
         lines = page_state.tool_lines(name, inp, self.talker.session_title)
-        if lines:
+        if lines and name not in page_state.SILENT_ROWS:      # (a line that tells, not a tool that runs: no tool sound)
             self.tool_starts += 1
             self.session_seen = now
         for kind, text in lines:

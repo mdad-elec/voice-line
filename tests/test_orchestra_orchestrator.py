@@ -76,8 +76,8 @@ class Tools(Base):
         seen = []
         self.orch.on_tool = lambda name, inp: seen.append(name)
         self.orch.call("start_session", {"cli": "claude", "folder": str(self.dir), "prompt": "hello"})
-        self.assertTrue(wait(lambda: seen))
-        self.assertEqual(seen, ["Read"])
+        self.assertTrue(wait(lambda: "Read" in seen))
+        self.assertEqual(seen, ["mcp__sessions__where", "Read"])     # (where it runs, then its own tool call)
 
     def test_start_refuses_a_missing_folder_and_a_bad_setting(self):
         self.assertIn("no folder", self.orch.call("start_session", {"cli": "claude", "folder": "/nope/x", "prompt": "p"}))

@@ -80,6 +80,7 @@ def readiness(*, models, there, there_why="", call=None, media_wait=False, copy=
 KINDS = ("shell", "git", "read", "edit", "search", "web", "agent", "session-read", "session-list", "session-send",
          "session-start", "session-stop", "session-fork", "session-settings", "models", "other")
 # The talker's own tools (the orchestrator's sessions server) -> (kind, words before the session's title)
+SILENT_ROWS = {"mcp__sessions__where"}      # rows the line adds itself (where work runs): shown, no tool sound
 SESSION_TOOLS = {"read_session": ("session-read", "Reading"), "send_message": ("session-send", "Sending to"),
                  "stop_session": ("session-stop", "Stopping"), "fork_session": ("session-fork", "Forking"),
                  "set_model": ("session-settings", "Model of"), "set_effort": ("session-settings", "Effort of"),
@@ -209,6 +210,13 @@ def session_line(tool, inp, title_of=None):
     if tool == "list_sessions":
         q = inp.get("query") or inp.get("folder") or inp.get("cli")
         return "session-list", "Listing sessions" + (f": {q}" if q else "")
+    if tool == "where":
+        return "session-read", f"{title(inp.get('session'))}: runs {inp.get('how') or 'somewhere'}" + (
+            f" · open it: {inp['open']}" if inp.get("open") else "")
+    if tool == "answer_prompt":
+        word = {"allow": "allowing", "always": "always allowing", "deny": "declining", "answer": "answering"}.get(
+            str(inp.get("decision")), "answering")
+        return "session-send", f"{word.capitalize()} {title(inp.get('session'))}'s prompt"
     if tool == "check_topic":
         topic = " ".join(str(inp.get("topic") or "").split())
         return "session-list", "Checking other work on: " + (_short_title(topic, 60) if topic else "this topic")

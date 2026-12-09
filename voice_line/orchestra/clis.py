@@ -95,7 +95,9 @@ class Adapter:
 class Claude(Adapter):
     """`claude -p` with stream-json in and out: the prompt is a user message on stdin, stdin stays open for the turn (a
     message written into it is taken in at the turn's next step: measured 2026-12-05 on 2.1.332), and is closed when the
-    turn's result comes with nothing more to send. `--permission-prompts none`: nothing can wait for a click."""
+    turn's result comes with nothing more to send. `--permission-prompt-tool stdio`: a permission prompt (or a question,
+    a plan to approve) comes to the line as a `can_use_tool` control request and waits for its answer on stdin
+    (answer_line), so the caller can answer it on the call (waiting.py); probed 2026-12-09 on 2.1.339."""
     name, label, letter, binary = "claude", "Claude Code", "c", "claude"
     prompt_via = "stream"
     live_input = can_title = True
@@ -104,7 +106,7 @@ class Claude(Adapter):
 
     def _base(self, settings):
         cmd = [self.binary, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-               "--permission-prompts", "none"]
+               "--permission-prompt-tool", "stdio"]
         if settings.model:
             cmd += ["--model", settings.model]
         if settings.effort:
@@ -141,6 +143,19 @@ class Claude(Adapter):
             return None
         return json.dumps({"type": "control_request", "request_id": f"vl{time.monotonic_ns()}", "request": req})
 
+    @staticmethod
+    def answer_line(request_id, behavior, tool_input=None, message="", permissions=None):
+        """The answer to a `can_use_tool` request: allow (with the input, changed or not; `permissions`: the CLI's own
+        suggestions, applied for "always") or deny (with why, which the session reads)."""
+        if behavior == "allow":
+            res = {"behavior": "allow", "updatedInput": tool_input or {}}
+            if permissions:
+                res["updatedPermissions"] = permissions
+        else:
+            res = {"behavior": "deny", "message": message or "The caller said no."}
+        return json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": request_id,
+                                                                    "response": res}}, ensure_ascii=False)
+
     def parse(self, line):
         try:
             ev = json.loads(line)
@@ -157,6 +172,14 @@ class Claude(Adapter):
                 out.append(("text", text))
             out += [("tool", b.get("name", ""), b.get("input") if isinstance(b.get("input"), dict) else {})
                     for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
+        elif t == "control_request" and (ev.get("request") or {}).get("subtype") == "can_use_tool":
+            r = ev["request"]
+            out.append(("ask", ev.get("request_id") or "", r.get("tool_name") or "tool",
+                        r.get("input") if isinstance(r.get("input"), dict) else {},
+                        {"description": r.get("description") or "", "suggestions": r.get("permission_suggestions") or [],
+                         "tool_use_id": r.get("tool_use_id") or ""}))
+        elif t == "control_cancel_request":
+            out.append(("ask_cancel", ev.get("request_id") or ""))
         elif t == "result":
             ok = ev.get("subtype") == "success" and not ev.get("is_error")
             detail = "" if ok else (ev.get("result") or ev.get("subtype") or "error")

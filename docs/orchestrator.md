@@ -179,6 +179,27 @@ the line re-reads the active sessions every `orchestra.watch_s` (default 20 s) a
 since the last look, as updates between turns: their replies, consequential tool calls, failures, background
 results, turn ends. (Sessions the line itself runs report through their runs instead, section 6.)
 
+### Waiting on the caller (waiting.py)
+
+A session can stop on the caller: a permission prompt, a question (AskUserQuestion), a plan to approve (ExitPlanMode).
+
+- Runs the line drives (Claude Code) start with `--permission-prompt-tool stdio`: the CLI sends a `can_use_tool` control
+  request and waits for the line's `control_response` (probed on 2.1.339). The run holds it (its quiet watchdog pauses
+  meanwhile) and the talker gets an update at once, with the "needs you" sound.
+- Other sessions: Claude Code's own registry status `waiting` says a prompt shows; an open AskUserQuestion or
+  ExitPlanMode call waits by its nature; with no status, a tool call left open for 20 s in a session that asks for
+  permission is a likely prompt (a shell command may also just be running long, and the words say so).
+- Shown as `WAITING ON YOU` in the index row, at the top of the digest, and once per prompt per call as an update.
+- `answer_prompt` (allow, always, deny, answer) answers a run directly; a terminal session only in a tmux pane, after
+  reading the prompt's numbered options off the screen; anywhere else the talker is told it must be answered there.
+- The talker answers only on the caller's own word; "always" only when the caller says so.
+
+### Where work runs
+
+Work the line runs (a start, or a message to an idle session) runs headless in the background, with no window. When a
+run of the line's gets its session, the call page shows a line saying so and how to open it at a terminal (no tool
+sound: it is not a tool call); `read_session` has a `where:` line.
+
 ### Is an answer still current? (freshness.py)
 
 Sessions do not see each other's work: one can answer about a live bot while another has just hot-fixed it, and the

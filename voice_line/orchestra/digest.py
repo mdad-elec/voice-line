@@ -16,6 +16,7 @@ import time
 
 from . import index as ix
 from . import transcript as X
+from . import waiting as W
 
 ACTIVE_S = 1800            # a session running now or written to within this is active: its digest goes deep
 DEEP_RESULT = 160          # a tool result in an active session's recent turns
@@ -86,6 +87,7 @@ class Digester:
         self.followers = {}             # (cli, id) -> transcript.Follower
         self.opencode = {}              # id -> (updated, events)
         self.unseen = {}                # (cli, id) -> [events] not yet given by watch()
+        self.told = set()               # (key, prompt) already told as waiting on this call
         self.warmed = None              # when the last refresh ended (None: never; the first pass is the slow one)
         self.mu = threading.Lock()
 
@@ -168,18 +170,26 @@ class Digester:
         all_evs = self.events(key)
         evs = [e for e in all_evs if e["at"] >= since]
         run = X.running(all_evs, now)
-        if not evs and not run:
-            return None
         cli, sid = key
-        s = self.meta(key)
-        h = self.orch.handle(cli, sid)
         wmap = writers.get(cli) if writers is not None else None
+        s = self.meta(key)
+        writer = (wmap or {}).get(sid) if wmap is not None else None
+        waits = self.orch.waits_of(cli, sid, evs=all_evs, meta=s, writer=writer) if hasattr(self.orch, "waits_of") else []
+        if not evs and not run and not waits:
+            return None
+        h = self.orch.handle(cli, sid)
         state, w = self.orch.state_of(cli, sid, writers=wmap, meta=s)
         where = {"running": "running here", "running-terminal": "running in a terminal or app",
                  "open-terminal": "open in a terminal or app", "running?": "seems busy"}.get(state, "")
         title = s.name() if s else sid
         head = f'{h} {cli} "{X.clip(title, 70)}" ({_short(s.folder) if s else "?"})' + (f", {where}" if where else "")
         lines = [head]
+        for w in waits:
+            lines.append(f"  WAITING ON YOU: {w.line(now)}")
+        if not waits:
+            q = W.asked_you(all_evs)
+            if q and evs:
+                lines.append(f"  its last reply asked you: «{q}»")
         if run:
             lines.append(f"  {run}")
         aim = s.first if s and s.first and s.first != s.title else ""
@@ -198,7 +208,8 @@ class Digester:
         last = max([e["at"] for e in evs] or [s.last if s else 0])
         if run or now - last < ACTIVE_S:
             lines += self.deep(all_evs, self.active_tokens * 4)
-        weight = (3 if run else 0) + (2 if any(c[k] for k in BIG) or c["failures"] else 0) + (1 if c["bg"] else 0)
+        weight = (3 if run else 0) + (2 if any(c[k] for k in BIG) or c["failures"] else 0) + (1 if c["bg"] else 0) + \
+            (5 if waits else 0)
         return weight, last, lines
 
     @staticmethod
@@ -296,6 +307,8 @@ class Digester:
         """A call starts: what is queued for watch() is in the seed already."""
         with self.mu:
             self.unseen.clear()
+        self.told = {(k, w.tool_id or w.what) for k in self.keys() for w in
+                     (self.orch.waits_of(*k, evs=self.events(k)) if hasattr(self.orch, "waits_of") else [])}
 
     # ------------------------------------------------------------------------------------------- during a call
     def watch(self, refresh=True):
@@ -325,6 +338,26 @@ class Digester:
                     out.append(line)
             if ends:
                 out.append(f"{h}: its turn ended.")
+        out += self.waits_news()
+        return out
+
+    def waits_news(self):
+        """Sessions (not my runs: they report their own) newly waiting on the caller, once per prompt per call."""
+        if not hasattr(self.orch, "waits_of"):
+            return []
+        now = self.orch.clock()
+        with self.orch.mu:
+            mine = set(self.orch.runs)
+        out = []
+        for key in self.keys():
+            if key in mine or key[0] == "opencode":
+                continue
+            for w in self.orch.waits_of(*key, evs=self.events(key)):
+                tag = (key, w.tool_id or w.what)
+                if tag in self.told:
+                    continue
+                self.told.add(tag)
+                out.append(f"{self.orch.handle(*key)} is {w.line(now)}. (answer_prompt on the caller's word)")
         return out
 
 
