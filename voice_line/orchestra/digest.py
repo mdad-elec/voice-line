@@ -316,6 +316,13 @@ class Digester:
             ends = [e for e in evs if e["k"] == "end"]
             for text in lines:
                 out.append(f"{h}: {text}")
+            said = [e for e in evs if e["k"] == "said"]
+            if said and getattr(self.orch, "flagged", None) is not None:
+                from . import freshness as F
+                line = F.note(self.orch, self, key, " ".join(e["text"] for e in said[-3:]), said[-1]["at"],
+                              self.orch.flagged)
+                if line:
+                    out.append(line)
             if ends:
                 out.append(f"{h}: its turn ended.")
         return out

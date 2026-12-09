@@ -179,6 +179,25 @@ the line re-reads the active sessions every `orchestra.watch_s` (default 20 s) a
 since the last look, as updates between turns: their replies, consequential tool calls, failures, background
 results, turn ends. (Sessions the line itself runs report through their runs instead, section 6.)
 
+### Is an answer still current? (freshness.py)
+
+Sessions do not see each other's work: one can answer about a live bot while another has just hot-fixed it, and the
+talker would relay a stale answer as current. So before an answer is relayed, the line looks at what the other sessions
+did on the same topic, from the digester's events (the last `orchestra.digest_hours`):
+
+- matching is deterministic: the answer's rarest words against each event's words (the caller's prompts, replies, tool
+  calls, background results, failures), weighted by how rare each word is across the window, long dumps discounted,
+  and a match must cover a fair share of the topic's rarest words;
+- each finding is marked NEWER (after the answer), not known to the answering session (it shows none of the finding's
+  distinctive words since it happened), or older;
+- automatically: when a session's answer comes back (a run's text, or a terminal session's reply in the watch) and
+  another session made a consequential change on that topic (commit, push, merge, PR, deploy, edit, background result,
+  failure) that the answer shows no sign of, a `(freshness)` update follows it, once per finding per call;
+- on demand: the `check_topic` tool (topic, whose answer, its time), also for answers the talker read itself.
+
+The talker's rule (prompts/orchestra.md, "What is true"): newer facts first, say the answer came before them, offer to
+have it checked again, and on the caller's word send the newer fact to the session that answered.
+
 ## 6. Answers back into the call
 
 Every run's events become update lines for the talker, delivered between turns when the floor is free (as the working
