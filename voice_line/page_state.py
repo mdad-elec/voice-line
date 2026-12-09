@@ -209,6 +209,9 @@ def session_line(tool, inp, title_of=None):
     if tool == "list_sessions":
         q = inp.get("query") or inp.get("folder") or inp.get("cli")
         return "session-list", "Listing sessions" + (f": {q}" if q else "")
+    if tool == "check_topic":
+        topic = " ".join(str(inp.get("topic") or "").split())
+        return "session-list", "Checking other work on: " + (_short_title(topic, 60) if topic else "this topic")
     if tool == "list_models":
         return "models", f"Models of {_cli_name(inp.get('cli'))}"
     return None

@@ -135,6 +135,11 @@ class Freshness(unittest.TestCase):
         got = self.d.watch()
         self.assertTrue(any(g.startswith("(freshness)") and "exit-sell" in g.lower() for g in got), got)
 
+    def test_the_check_shows_on_the_call_page(self):
+        from voice_line import page_state as P
+        self.assertEqual(P.tool_line("mcp__sessions__check_topic", {"topic": "restart the live taker bot"}),
+                         ("session-list", "Checking other work on: restart the live taker bot"))
+
 
 def json_at(r):
     import calendar
