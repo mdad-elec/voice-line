@@ -88,6 +88,14 @@ class Speech:
             self._say(self.buf[:m.end(1)])
             self.buf = self.buf[m.end():]
 
+    def flush(self):
+        """A text block of the reply ended: what is left of it is a whole sentence and is spoken now. The model writes a block's
+        last sentence with no space after its full stop, so the splitter would hold it until the next block's text, which comes
+        only after the tool call between them ("Let me check." was heard after the slow tool, glued to the answer). An open
+        bracket span stays open: its text is never spoken."""
+        rest, self.buf = self.buf, ""
+        self._say(rest)
+
     def end(self, final=True):
         """The turn ended: the rest is spoken only when it ended whole; an unclosed span is dropped."""
         rest, self.buf, self.span, self.depth = self.buf, "", None, 0
@@ -250,7 +258,10 @@ class ForkTalker:
                 self.session_id = ev.get("session_id")
             elif t == "stream_event":
                 self.turn_started = True
-                d = (ev.get("event") or {}).get("delta") or {}
+                e = ev.get("event") or {}
+                if e.get("type") == "content_block_stop" and self.in_turn:
+                    self.speech.flush()             # (the block's last sentence goes now, before a tool call that follows it)
+                d = e.get("delta") or {}
                 if d.get("type") == "text_delta" and self.in_turn:
                     if not self.text_seen:
                         self.text_seen = True
