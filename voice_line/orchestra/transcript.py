@@ -277,6 +277,8 @@ class _Claude:
                         out.append({"k": "said", "at": at, "text": b["text"].strip()})
                     elif b.get("type") == "tool_use":
                         out.append(_tool(at, b.get("id"), b.get("name"), b.get("input")))
+                if (r.get("message") or {}).get("stop_reason") in ("end_turn", "stop_sequence"):
+                    out.append({"k": "end", "at": at})      # (headless sessions write no turn_duration: the reply's end)
             elif t == "system" and r.get("subtype") == "turn_duration":
                 out.append({"k": "end", "at": at})
         return out

@@ -26,6 +26,7 @@ from . import key  # noqa: E402
 from . import line as runtime  # noqa: E402
 from . import caller  # noqa: E402
 from . import page_state  # noqa: E402
+from . import calls_view  # noqa: E402
 from . import pick  # noqa: E402
 from . import working_sound  # noqa: E402
 from .cue import RTC_CUE_OUT as rtc_cue_out  # noqa: E402
@@ -614,6 +615,32 @@ def make_app():
                              "call": core.call, "floor": core.floor, "there": core.there, "lines": len(core.entries),
                              "ready": r["ready"], "steps": r["steps"], "working_sound": srv.sound_on})
 
+    async def calls_page(request: Request):
+        """What the line heard, said and did, call by call, and what its own work is doing now (any time, not only on
+        a call): /calls/?k=…"""
+        need(request)
+        if not request.url.path.endswith("/"):
+            return RedirectResponse(request.url.path.rsplit("/", 1)[-1] + "/?" + request.url.query)
+        return HTMLResponse((HERE / "web" / "calls.html").read_text(encoding="utf-8")
+                            .replace("__LINE_PATH__", CFG.line.path), headers=_SEC_HEADERS)
+
+    async def calls_api(request: Request):
+        need(request)
+        q = request.query_params
+        d = STATE / "calls"
+        core = getattr(getattr(srv, "line", None), "core", None)
+        live = getattr(core, "call", None)
+        if q.get("call"):
+            got = await asyncio.to_thread(calls_view.rows, d, q.get("call"))
+            if got is None:
+                raise HTTPException(404, "no such call")
+            return JSONResponse({"call": q.get("call"), "live": bool(live) and q.get("call") == live, "rows": got},
+                                headers={"cache-control": "no-store"})
+        listing = await asyncio.to_thread(calls_view.calls, d)
+        now = await asyncio.to_thread(calls_view.work, getattr(srv, "orch", None))
+        return JSONResponse({"live": live, "calls": listing, "work": now},
+                            headers={"cache-control": "no-store"})
+
     async def test_heard(request: Request):
         """TESTS ONLY (exists only with test.door_dir): the caller's utterance with two differing readings, as the audio shell would
         hand it over, so the page check can see an unsure row without depending on a recogniser disagreeing."""
@@ -704,6 +731,9 @@ def make_app():
             app.add_api_route(base, shown, methods=["GET"])
         app.add_api_route(base + "/capture.js", capture_script, methods=["GET"])
         app.add_api_route(base + "/api/state", state, methods=["GET"])
+        app.add_api_route(base + "/calls/", calls_page, methods=["GET"])
+        app.add_api_route(base + "/calls", calls_page, methods=["GET"])
+        app.add_api_route(base + "/api/calls", calls_api, methods=["GET"])
         if CFG.test.door_dir:
             app.add_api_route(base + "/api/test/heard", test_heard, methods=["POST"])
         app.add_api_websocket_route(base + "/ws", ws)

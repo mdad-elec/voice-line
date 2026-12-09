@@ -33,11 +33,12 @@ UPDATE_RULE = ("(I speak only if the caller would want to hear it now, in my own
                "for, work finished, failed or stopped, or something they must answer; and only what my sentences on this "
                "call do not already hold. Otherwise I reply exactly [silent] and nothing else.)")
 PICKUP = ("(call note: the call has started (call {call}). The caller is on the phone now and hears only what I say. "
-          "Before they ask, I greet them and tell them what my work did since the last call, from my digests of the "
-          "active and recent sessions: the most important first (something finished, failed, opened a PR or was committed "
-          "or deployed, background work that came back, work waiting for the caller, what is running now), in two or "
-          "three short spoken sentences, naming each piece of work by what it is about; then I offer more. If nothing "
-          "happened since then, I say so in a few words.)")
+          "Before they ask, I greet them and tell them what is new since the last call they heard, from the head of my "
+          "seed («New since the last call you heard»), in its order: work waiting on them, work that stopped "
+          "unfinished (when it stopped and what was left), what finished, then what is running now; naming each piece "
+          "of work by what it is about, in two to four short spoken sentences; then I offer more. Only when every list "
+          "there says none do I say nothing new happened. \"Nothing is running\" never stands alone: if work stopped "
+          "unfinished, I say so in the same breath.)")
 PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)
 
 
@@ -75,17 +76,29 @@ def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, 
     return "\n\n".join(parts)
 
 
+def was_heard(path):
+    """Did the caller hear anything of this call (a sentence of mine sounded)? A call that dropped before the pick-up
+    sounded told him nothing: what is new is counted from the call before it."""
+    try:
+        with open(path, errors="replace") as f:
+            return any("  I said: " in ln for ln in f)
+    except OSError:
+        return False
+
+
 def last_call_end(calls_dir, call, fallback_s, now=None):
-    """When the call before this one ended: its record's last write (its end line); only the files' times are read.
-    No earlier call: `fallback_s` ago."""
+    """When the last call the caller heard ended: its record's last write (its end line). Calls in which nothing of
+    mine sounded are skipped. None heard: `fallback_s` ago."""
     now = time.time() if now is None else now
-    ends = [p.stat().st_mtime for p in pathlib.Path(calls_dir).glob("call-*.txt") if f"-{call}." not in p.name]
-    return max(ends) if ends else now - fallback_s
+    ps = sorted((p for p in pathlib.Path(calls_dir).glob("call-*.txt") if f"-{call}." not in p.name),
+                key=lambda p: p.stat().st_mtime, reverse=True)
+    end = next((p.stat().st_mtime for p in ps if was_heard(p)), None)
+    return end if end is not None else now - fallback_s
 
 
 def pickup(call, calls_dir):
     parts = [PICKUP.format(call=call)]
-    earlier = sorted(p for p in pathlib.Path(calls_dir).glob("call-*.txt") if f"-{call}." not in p.name)
+    earlier = [p for p in sorted(pathlib.Path(calls_dir).glob("call-*.txt")) if f"-{call}." not in p.name and was_heard(p)]
     if earlier:
         heard = [ln for ln in earlier[-1].read_text().splitlines() if "  I heard:" in ln or "  I said:" in ln]
         if heard:

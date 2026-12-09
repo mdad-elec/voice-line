@@ -274,7 +274,7 @@ def tool_line(name, inp, title_of=None):
     else:
         arg = next((v for v in inp.values() if isinstance(v, str) and v.strip()), "")
         kind, cmd = "other", (n + (" " + arg if arg else ""))
-    cmd = " ".join(_home(mask(cmd or n)).split())
+    cmd = " ".join(mask(_home(cmd or n)).split())
     if len(cmd) > TOOL_CHARS:
         cmd = cmd[:TOOL_CHARS - 1] + "…"
     return kind, cmd

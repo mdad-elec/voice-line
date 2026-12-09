@@ -308,8 +308,8 @@ class WithStores(unittest.TestCase):
         calls.mkdir()
         note = T.pickup("c7", calls)
         self.assertIn("Before they ask", note)
-        self.assertIn("what my work did since the last call", note)
-        self.assertIn("most important first", note)
+        self.assertIn("what is new since the last call they heard", note)
+        self.assertIn("work that stopped unfinished", note)
         self.assertIn("then I offer more", note)
         # (and what it tells is in the seed the talker starts the call with)
         seed = T.seed(self.orch, since=NOW - 4 * H, digester=self.d)
@@ -320,10 +320,13 @@ class WithStores(unittest.TestCase):
     def test_last_call_end(self):
         calls = self.dir / "calls"
         calls.mkdir()
-        (calls / "call-20261201T100000Z-c1.txt").write_text("x\n")
+        (calls / "call-20261201T100000Z-c1.txt").write_text("10:00:01.000Z  I said: Hi.\n")
         os.utime(calls / "call-20261201T100000Z-c1.txt", (NOW - 7200, NOW - 7200))
+        (calls / "call-20261201T110000Z-c9.txt").write_text("11:00:01.000Z  I did not say: Hi.\n")   # (dropped unheard)
+        os.utime(calls / "call-20261201T110000Z-c9.txt", (NOW - 600, NOW - 600))
         (calls / "call-20261201T120000Z-c2.txt").write_text("x\n")
-        self.assertEqual(T.last_call_end(calls, "c2", 3600, now=NOW), NOW - 7200)
+        self.assertEqual(T.last_call_end(calls, "c2", 3600, now=NOW), NOW - 7200)   # (the last call he heard)
+        self.assertNotIn("I did not say", T.pickup("c2", calls))
         self.assertEqual(T.last_call_end(self.dir / "none", "c2", 3600, now=NOW), NOW - 3600)
 
 
