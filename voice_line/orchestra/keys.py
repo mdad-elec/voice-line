@@ -60,6 +60,25 @@ class Tmux:
         return True, ""
 
 
+    def screen(self):
+        """What the pane shows now (its visible lines), or None."""
+        try:
+            r = subprocess.run([self.binary, "capture-pane", "-p", "-t", self.pane], capture_output=True, text=True,
+                               timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return r.stdout if r.returncode == 0 else None
+
+    def press(self, *keys):
+        """Keys as tmux names them (a digit, Enter, Escape), with no Enter added. -> (ok, why)."""
+        try:
+            r = subprocess.run([self.binary, "send-keys", "-t", self.pane, *keys], capture_output=True, text=True,
+                               timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as x:
+            return False, f"tmux: {type(x).__name__}"
+        return (r.returncode == 0), ("" if r.returncode == 0 else f"tmux: {r.stderr.strip()[:160]}")
+
+
 def _tmux_for(chain, binary="tmux"):
     if shutil.which(binary) is None:
         return None

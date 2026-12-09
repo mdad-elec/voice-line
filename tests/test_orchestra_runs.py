@@ -23,7 +23,7 @@ class CommandLines(unittest.TestCase):
         a = C.adapter("claude")
         cmd = a.start_argv("/w", "hi", S("haiku", "low", "plan"), "T", "id-1")
         for x in (["--model", "haiku"], ["--effort", "low"], ["--permission-mode", "plan"], ["--session-id", "id-1"],
-                  ["-n", "T"], ["--permission-prompts", "none"], ["--input-format", "stream-json"]):
+                  ["-n", "T"], ["--permission-prompt-tool", "stdio"], ["--input-format", "stream-json"]):
             self.assertIn(x, [cmd[i:i + len(x)] for i in range(len(cmd))])
         self.assertNotIn("hi", cmd)                         # (the prompt goes on stdin)
         self.assertEqual(a.resume_argv("s1", "x", S())[-2:], ["--resume", "s1"])

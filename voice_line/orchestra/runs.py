@@ -6,6 +6,9 @@ machine runs the same session at once. Events go to `on_event(run, event)` on th
     ("session", id)              the run's session id (a new session learns it here)
     ("text", text)               a whole message the session wrote
     ("tool", name, input)        a tool it started
+    ("ask", request_id, tool, input, extra)   the CLI waits on a permission prompt (or a question, a plan) for the line to
+                                 answer (answer()); while one waits, the quiet watchdog does not count
+    ("ask_cancel", request_id)   the CLI dropped a request it had made
     ("done", status, detail)     the run is over: finished | stopped | failed, with why; the lock is released before this
 """
 from __future__ import annotations
@@ -47,6 +50,7 @@ class Run:
         self.end = None                     # (status, detail) from the CLI's own end event
         self.done = threading.Event()
         self.tools, self.texts = 0, []
+        self.asks = {}                      # request_id -> (tool, input, extra): the CLI waits for each answer
         self.started = time.time()
         self.last_out = time.monotonic()
         self._w = threading.Lock()          # (one writer of the run's stdin)
@@ -154,6 +158,16 @@ class Run:
             return False
         return self._write(self.adapter.user_line(text, priority))
 
+    def answer(self, request_id, behavior, tool_input=None, message="", permissions=None):
+        """Answer a request the CLI is waiting on (Claude Code's can_use_tool). -> True when written."""
+        if request_id not in self.asks or not hasattr(self.adapter, "answer_line"):
+            return False
+        ok = self._write(self.adapter.answer_line(request_id, behavior, tool_input, message, permissions))
+        if ok:
+            self.asks.pop(request_id, None)
+            self.last_out = time.monotonic()
+        return ok
+
     def control(self, kind, value):
         """A setting changed on the running turn (Claude Code: model, permission). -> True when written."""
         line = self.adapter.control_line(kind, value)
@@ -203,6 +217,9 @@ class Run:
     def _watch(self):
         while not self.done.is_set() and self.alive:
             time.sleep(min(1.0, self.quiet_s / 4))
+            if self.asks:                   # (waiting on the caller, not hung)
+                self.last_out = time.monotonic()
+                continue
             if self.alive and time.monotonic() - self.last_out > self.quiet_s:
                 with self._w:
                     self.end = self.end or ("failed", f"no output for {self.quiet_s:.0f} s")
@@ -263,6 +280,12 @@ class Run:
         elif kind == "tool":
             self.tools += 1
             self.on_event(self, ev)
+        elif kind == "ask":
+            self.asks[ev[1]] = (ev[2], ev[3], ev[4], time.time())
+            self.on_event(self, ev)
+        elif kind == "ask_cancel":
+            if self.asks.pop(ev[1], None) is not None:
+                self.on_event(self, ev)
         elif kind == "end":
             with self._w:
                 self.end = (ev[1], ev[2])

@@ -63,7 +63,9 @@ def line(orch, r):
     h = orch.handle(r["cli"], r["id"])
     name = r["name"] if len(r["name"]) <= NAME_CUT else r["name"][:NAME_CUT - 1] + "…"
     extra = " ".join(x for x in (r["model"], r["effort"]) if x)
-    return f'{h} {r["cli"]} {age(orch.clock() - r["last"])} {r["state"]} {_short(r["folder"])} "{name}"' + \
+    waits = orch.waits_of(r["cli"], r["id"]) if r["state"] != "idle" and hasattr(orch, "waits_of") else []
+    flag = f" WAITING ON YOU: {waits[0].kind}" + (f" +{len(waits) - 1}" if len(waits) > 1 else "") if waits else ""
+    return f'{h} {r["cli"]} {age(orch.clock() - r["last"])} {r["state"]}{flag} {_short(r["folder"])} "{name}"' + \
         (f" {extra}" if extra else "")
 
 
