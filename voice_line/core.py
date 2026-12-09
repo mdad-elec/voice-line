@@ -42,6 +42,7 @@ NEAR_RESUME_S = _FLOOR.near_resume_s         # a pause for near-end voice resume
 QUIET_AFTER_CALLER_S = _FLOOR.quiet_after_caller_s     # nothing of mine starts while the caller speaks or this soon after the caller's last voice (round 3: 1.5 s; round 6: 0.3)
 LONG_TURN_S = _FLOOR.long_turn_s           # after a turn of the caller's this long (recorded seconds) the caller may only be pausing to think:
 LONG_TURN_QUIET_S = _FLOOR.long_turn_quiet_s     #   nothing of mine starts until the caller's voice has been quiet this long (conversation check, round 6)
+OPEN_TURN_S = 4.0           # a turn split at a pause (`more`) with no more of the caller's voice for this long is whole: it goes in
 CONTINUE_S = _FLOOR.continue_s            # the caller's voice starting this soon after a post: what the caller says goes in as its continuation
 # --------------------------------------------------------------------------------------------------------------- what I may say
 # The only sentences the line speaks on its own; everything else it speaks is the copy's reply. Each has one trigger:
@@ -345,6 +346,8 @@ class Core:
                     self.told_away = False      # (what was kept has gone in: a later absence is told again)
         elif k == "hold":
             self.holding += [u for u in e["us"] if u not in self.holding]
+        elif k == "closed" and e.get("u") in self.utterances:
+            self.utterances[e["u"]] = {**self.utterances[e["u"]], "more": False}    # (its turn ended with it)
         elif k == "me":
             self.pid_seq = max(self.pid_seq, e.get("piece", 0))
             if e.get("kind") == "back":
@@ -535,12 +538,21 @@ class Core:
         else:
             self._append("noise", reason=str((i.evidence or {}).get("reason", "")))
         if not i.more:
+            self._close_open(str((i.evidence or {}).get("reason", "")))
             self._signal("caller_off")
             self.over = False
             if self.false_cut_open and not caller_sound(i.evidence):
                 self._resume_false_cut()
             if self.paused and not caller_sound(i.evidence):
                 self._unpause("not the caller's: " + str((i.evidence or {}).get("reason", ""))[:60])
+
+    def _close_open(self, why):
+        """(2026-12-09) The caller's turn split at a pause (`more`) ends in a sound that is not words of the caller's (a
+        distant sound, an echo, nothing readable): the words before it are the whole turn, and go in now. Before, they
+        waited for the caller's next words: 72 s of silence on the 9 Dec call, when the continuation was a distant sound."""
+        for u, e in self.utterances.items():
+            if e.get("more") and u not in self.ended and u not in self.posted and u not in self.holding:
+                self._append("closed", u=u, why=why[:80] or "its continuation was no words of the caller's")
 
     def _on_Typed(self, i):
         if self.call:
@@ -677,6 +689,10 @@ class Core:
     def _on_Tick(self, i):
         if not self.call:
             return
+        if (self.floor not in (CALLER, BOTH) and self._at - self.caller_last >= OPEN_TURN_S
+                and any(e.get("more") for u, e in self.utterances.items()
+                        if u not in self.ended and u not in self.posted and u not in self.holding)):
+            self._close_open(f"no more of the caller's voice for {OPEN_TURN_S:g} s")     # (the safety net)
         if (self.near_cut_at is not None and self.false_cut_open and self._at - self.near_cut_at >= NEAR_RESUME_S
                 and self.floor not in (CALLER, BOTH)):
             self._resume_false_cut()        # (near-end voice, but no turn of the caller's opened: not the caller)

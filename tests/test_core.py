@@ -144,6 +144,34 @@ class R4_callers_words_and_one_label_line(unittest.TestCase):
         s.caller("ERP backups")
         self.assertEqual(s.posts[0][1].splitlines()[1:], ["after that check the", "ERP backups"])
 
+    def test_a_split_turn_whose_rest_is_not_the_callers_goes_in_at_once(self):
+        # 9 Dec call: the caller's words, split at a pause, then a distant sound dropped by the gate: the words waited 72 s
+        for ev in ({"reason": "a distant sound: -41.0 dBFS", "clarify": False}, {"reason": "unread", "clarify": True}):
+            s = Sim()
+            s.caller("where is the session you worked on", more=True)
+            self.assertEqual(s.posts, [])
+            s.feed(C.HearingUncertain(ev))
+            self.assertEqual(len(s.posts), 1, ev)
+            self.assertEqual(s.posts[0][1].splitlines()[1:], ["where is the session you worked on"])
+            s.caller("and what happened to my asks")
+            self.assertEqual(s.posts[1][1].splitlines()[1:], ["and what happened to my asks"])
+
+    def test_a_split_turn_with_nothing_after_it_goes_in_after_the_quiet(self):
+        s = Sim()
+        s.caller("where is the session", more=True)
+        s.feed(C.CallerVoiceOff())
+        s.feed(C.Tick(), dt=1.0)
+        self.assertEqual(s.posts, [])               # (the caller may go on)
+        s.feed(C.Tick(), dt=4.0)
+        self.assertEqual(s.posts[0][1].splitlines()[1:], ["where is the session"])
+
+    def test_a_closed_turn_stays_closed_when_the_thread_is_read_again(self):
+        s = Sim()
+        s.caller("check the", more=True)
+        s.feed(C.HearingUncertain({"reason": "echo", "clarify": False}))
+        again = C.Core([e for e in s.core.entries if e["k"] in ("caller", "closed")])
+        self.assertFalse(next(iter(again.utterances.values())).get("more"))
+
     def test_typed_on_the_call_page_is_labelled_typed(self):
         s = Sim()
         s.feed(C.Typed("run the tests"))
