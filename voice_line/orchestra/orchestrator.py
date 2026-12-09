@@ -25,6 +25,7 @@ import uuid
 from .. import door as doors
 from . import clis as C
 from . import digest as DG
+from . import freshness as F
 from . import guide as G
 from . import keys
 from . import ocserver
@@ -32,6 +33,7 @@ from . import index as ix
 from . import runs as R
 from . import stores as S
 from .tools_schema import TOOLS
+from .transcript import since_arg as X_since
 
 ACTIVE_TURNS = 12           # read_session's default for an active session (running, or written to lately)
 CLAUDE_MODELS = "Claude Code takes an alias (fable, opus, sonnet, haiku) or a full model name."
@@ -91,6 +93,8 @@ class Orchestrator:
         self.held_watch = {}        # sid -> until when its record is read for a held notice about what went in
         self.on_tool = lambda name, inp: None     # (set by the line: a driven session's tool call, for the call page)
         self.driven = set()                         # (cli, id) the talker sent to or started on this call
+        self.digester = None                        # (set by talker.setup: the digests, for check_topic and freshness)
+        self.flagged = set()                        # (source, other, at): freshness notes already given on this call
         self.oc_find = oc_find or ocserver.find     # (an OpenCode TUI's process, a session -> its server, or None)
         self.typer = typer or keys.find      # (the CLI's process -> a way to type into its terminal, or None)
         self.mu = threading.RLock()
@@ -177,6 +181,26 @@ class Orchestrator:
             return f"wrong arguments: {x}"
         except Exception as x:  # noqa: BLE001
             return f"failed: {type(x).__name__}: {x}"
+
+    def _freshness(self, source, text):
+        """An answer coming back from a session: if other sessions did consequential work on its topic that it shows no
+        sign of, an update saying so goes right after it (freshness.py)."""
+        if self.digester is None or not source[1] or not text:
+            return
+        line = F.note(self, self.digester, source, text, self.clock(), self.flagged)
+        if line:
+            self.on_update(line)
+
+    def t_check_topic(self, topic, session=None, at=None):
+        """The other sessions' work on a topic, newest and least known first, before relaying one session's answer."""
+        src = self.resolve(session) if session else None
+        when = X_since(at, self.clock()) if at else None
+        d = self.digester
+        if d is None:
+            d = self.digester = DG.Digester(self, 24)
+        if d.warmed is None:
+            d.refresh()
+        return F.render(self, F.check(d, topic, src, when), src, when)
 
     def _ready(self, cli):
         if cli not in self.clis:
@@ -847,6 +871,7 @@ class Orchestrator:
             text = " ".join(ev[1].split())
             more = "" if len(text) <= S.TEXT_CUT else f" … ({len(text)} characters; read_session {h} for the rest)"
             self.on_update(f"{h} wrote: {text[:S.TEXT_CUT]}{more}")
+            self._freshness((cli, run.session_id), text)
         elif kind == "done":
             self._done(run, h, ev[1], ev[2])
 

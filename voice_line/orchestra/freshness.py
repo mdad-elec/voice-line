@@ -1,0 +1,204 @@
+"""Is one session's answer still current? What the other sessions did on the same topic (docs/orchestrator.md §5).
+
+The sessions on this machine do not see each other's work: one can answer about a live bot while another has just
+hot-fixed it. Before the talker relays what one session says about a topic, this finds the other sessions' work on that
+topic in the digester's window, and tells newer facts (or ones the answering session shows no sign of knowing) apart
+from the rest. Deterministic: word overlap weighted by how rare each word is in the window; no model, no tokens.
+
+    check(digester, topic, source=None, at=None)   -> [Finding], best first
+    render(orch, findings, source, at)             -> check_topic's text
+    note(orch, digester, source, text, at, seen)   -> one update line for a relayed answer with newer work elsewhere, or None
+"""
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+
+from . import transcript as X
+
+WORD = re.compile(r"[a-z0-9][a-z0-9_.#/-]*[a-z0-9]|[a-z0-9]")
+STOP = set("""
+a an and are as at be been but by can could did do does done for from had has have he her his how i if in into is it its
+it's just me my no not now of on or our out over shall she should so than that the their them then there these they this
+those to too up us was we were what when where which while who why will with would yes you your
+about after again all also any back because before being both each few get got going here let like made make many more
+most much must need new next off once only other own same see some still such sure take tell than thing things think
+through under until very want way well went yet one two three ok okay right look looks looked use used using run ran
+running done check checked work working works file files session sessions turn turns call line said says say
+""".split())
+CONSEQUENTIAL = ("commit", "push", "merge", "pr", "deploy", "edit")
+TOPIC_TERMS = 24                # the topic's rarest words kept for matching (a long answer is mostly common words)
+MIN_SHARED = 2                  # a finding shares at least this many topic words with the topic ...
+MIN_SCORE = 6.0                 # ... weighing at least this much (a rare word ~3-5; one in every event ~0)
+LONG_TERMS = 30                 # an event with more distinct words than this (a dump, a long prompt) has its score cut
+                                # by the square root of how much longer it is: long text matches anything by chance
+TOPIC_CORE = 6                  # the topic's rarest words ...
+COVER = 0.35                    # ... a finding must weigh at least this share of
+PER_SESSION = 3
+CORPUS_FLOOR = 400            # rarity is counted as if the window held at least this many events (a quiet day's few
+                                # events would make every word look common)
+MAX_FINDINGS = 8
+
+
+def terms(text):
+    """Distinctive words: lower case, stop words out; a hyphenated or dotted word counts whole and by its parts."""
+    out = set()
+    for w in WORD.findall((text or "").lower()):
+        if len(w) < 3 and not w.isdigit():
+            continue
+        if w not in STOP:
+            out.add(w)
+        for part in re.split(r"[-_./#]", w):
+            if len(part) >= 3 and part not in STOP and part != w:
+                out.add(part)
+    return out
+
+
+def event_text(e):
+    """What an event says, for matching: the caller's words, a reply, a tool call, background work, a failure."""
+    k = e["k"]
+    if k in ("user", "said"):
+        return e["text"]
+    if k == "tool":
+        return " ".join(x for x in (e.get("cmd"), e.get("path"), e.get("what")) if x)
+    if k == "bg":
+        return f"{e.get('summary') or ''} {e.get('result') or ''}"
+    if k == "result" and e.get("error"):
+        return e.get("text") or ""
+    return ""
+
+
+def _what(e):
+    k = e["k"]
+    if k == "tool":
+        kind = e.get("kind") or "tool"
+        word = {"edit": "edited", "commit": "commit", "push": "push", "merge": "merge", "pr": "PR",
+                "deploy": "deploy/restart", "command": "ran", "agent": "subagent"}.get(kind, e.get("name") or "tool")
+        return f"{word}: {X.clip(e.get('cmd') or e.get('path') or e.get('what'), 160)}"
+    if k == "bg":
+        return f"background {e.get('status')}: {X.clip(event_text(e), 160)}"
+    if k == "user":
+        return f"was asked «{X.clip(e['text'], 140)}»"
+    if k == "said":
+        return f"wrote «{X.clip(e['text'], 200)}»"
+    return f"failed: {X.clip(e.get('text'), 140)}"
+
+
+def _weight(e):
+    if e["k"] == "tool" and e.get("kind") in CONSEQUENTIAL:
+        return 3
+    if e["k"] in ("bg", "result"):
+        return 3
+    if e["k"] == "said":
+        return 2
+    if e["k"] == "user":
+        return 1
+    return 0
+
+
+@dataclass
+class Finding:
+    key: tuple
+    at: float
+    what: str
+    shared: list
+    score: float
+    weight: int
+    newer: bool = False             # after the answer (or the time given)
+    unknown: bool = True            # the answering session shows no sign of it since it happened
+    sig: list = field(default_factory=list)
+
+
+def _bag(digester):
+    """-> ({key: [(event, its terms)]}, idf) over every followed session's events in the window."""
+    per, df, n = {}, {}, 0
+    for key in digester.keys():
+        rows = []
+        for e in digester.events(key):
+            t = terms(event_text(e))
+            if not t:
+                continue
+            rows.append((e, t))
+            n += 1
+            for w in t:
+                df[w] = df.get(w, 0) + 1
+        per[key] = rows
+    n = max(n, CORPUS_FLOOR)
+    idf = {w: math.log((n + 1) / (c + 0.5)) for w, c in df.items()}
+    return per, idf
+
+
+def check(digester, topic, source=None, at=None):
+    """The other sessions' events on `topic` (words, or the answer itself), best first. `source`: the session whose answer
+    it is (left out, and checked for signs it knows each finding); `at`: the answer's time (default now)."""
+    with digester.mu:
+        per, idf = _bag(digester)
+    at = digester.orch.clock() if at is None else at
+    rare = max(idf.values(), default=1.0)
+    topic_t = sorted(terms(topic), key=lambda w: -idf.get(w, rare))[:TOPIC_TERMS]
+    topic_t = {w for w in topic_t if w in idf}
+    if not topic_t:
+        return []
+    mass = sum(sorted((idf[w] for w in topic_t), reverse=True)[:TOPIC_CORE])
+    need = max(MIN_SCORE, COVER * mass)
+    found = []
+    for key, rows in per.items():
+        if key == source:
+            continue
+        hits = []
+        for e, t in rows:
+            shared = topic_t & t
+            if len(shared) < MIN_SHARED or _weight(e) == 0:
+                continue
+            score = sum(idf[w] for w in shared) / max(1.0, math.sqrt(len(t) / LONG_TERMS))
+            if score < need:
+                continue
+            sig = sorted((w for w in t - topic_t if idf.get(w, 0) > 1.5), key=lambda w: -idf[w])[:4]
+            hits.append(Finding(key, e["at"], _what(e), sorted(shared, key=lambda w: -idf[w]), score, _weight(e),
+                                newer=e["at"] > at, sig=sig))
+        hits.sort(key=lambda f: (-f.weight, -f.score, -f.at))
+        found += hits[:PER_SESSION]
+    if source is not None and source in per:
+        src = per[source]
+        for f in found:
+            later = set().union(*([t for e, t in src if e["at"] >= f.at] or [set()]))
+            f.unknown = len(set(f.sig) & later) < min(2, len(f.sig)) if f.sig else True
+    found.sort(key=lambda f: (-(f.newer or f.unknown), -f.weight, -f.at))
+    return found[:MAX_FINDINGS]
+
+
+def render(orch, findings, source=None, at=None):
+    if not findings:
+        return "no other session's work in the window touches this topic"
+    h = orch.handle(*source) if source else None
+    out = []
+    for f in findings:
+        tag = "NEWER than the answer" if f.newer else ("not known to " + h if (h and f.unknown) else "older")
+        if f.newer and h and not f.unknown:
+            tag += f", {h} has seen it"
+        out.append(f"{orch.handle(*f.key)} [{X.iso(f.at)}] ({tag}) {f.what}  — on: {', '.join(f.shared[:5])}")
+    stale = [f for f in findings if f.newer or (h and f.unknown)]
+    if stale:
+        out.append("Some of this is newer than the answer, or the answering work shows no sign of it: do not relay the "
+                   "answer as current; say what is newer, and offer to pass it on so the answer is checked again.")
+    return "\n".join(out)
+
+
+def note(orch, digester, source, text, at, seen):
+    """For an answer relayed as an update: one line naming the newest consequential work elsewhere that it shows no sign
+    of (commit, push, deploy, edit, background result, failure), or None. `seen`: (source, finding key, at) already
+    flagged on this call, so the same thing is said once."""
+    try:
+        fs = [f for f in check(digester, text, source, at) if f.weight >= 3 and (f.newer or f.unknown)]
+    except Exception:  # noqa: BLE001
+        return None
+    fs = [f for f in fs if (source, f.key, f.at) not in seen][:2]
+    if not fs:
+        return None
+    for f in fs:
+        seen.add((source, f.key, f.at))
+    h = orch.handle(*source)
+    parts = [f"{orch.handle(*f.key)} [{X.hm(f.at)}] {f.what}" for f in fs]
+    return (f"(freshness) {h}'s answer may be out of date: other work on this topic it shows no sign of: "
+            + "; ".join(parts) + f". Check (check_topic) before saying it as current.")

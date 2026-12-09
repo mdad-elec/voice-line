@@ -24,6 +24,13 @@ TOOLS = {
                        "turns": {"type": "integer"}, "since": {"type": "string"}, "before": {"type": "string"},
                        "full": {"type": "boolean"}, "at": {"type": "string"}},
         "required": ["session"]},
+    "check_topic": {
+        "description": "Before relaying what one session says about something that changes (a live system, a deploy, a "
+                       "fix, money, a decision): the other sessions' work on that topic in the last day, each marked "
+                       "NEWER than the answer, or not known to the answering session, or older. topic: the answer itself "
+                       "or a few words of it; session: the one whose answer it is; at: the answer's time (default now).",
+        "properties": {"topic": {"type": "string"}, "session": {"type": "string"}, "at": {"type": "string"}},
+        "required": ["topic"]},
     "start_session": {
         "description": "Start a new session headless in a folder with a first prompt. Its replies come back as updates.",
         "properties": {"cli": {"type": "string", "enum": list(CLIS)}, "folder": {"type": "string"},

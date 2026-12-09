@@ -68,6 +68,7 @@ def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, 
             digester.refresh()          # (incremental: only what was appended since the last background look)
             digester.start_call()
             orch.driven.clear()
+            orch.flagged.clear()
             parts.append(digester.render(since, digest_tokens))
         else:
             parts.append("## Active and recent sessions\n(still being read as the line starts: use read_session.)")
@@ -115,6 +116,7 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     orch.start_refresh()
     hours = cfg.orchestra.digest_hours
     digester = DG.Digester(orch, hours, cfg.orchestra.active_tokens)
+    orch.digester = digester
     if on_tool is not None:
         orch.on_tool = on_tool
     warm = DG.Warm(digester, on_update, in_call, watch_s=cfg.orchestra.watch_s, on_tool=orch.on_tool).start()
