@@ -55,6 +55,16 @@ class Unfinished(unittest.TestCase):
         handback = ev("notice", NOW - 3 * H, text='<agent-message from="a1b2c3">report</agent-message>')
         self.assertEqual(DG.unfinished(evs + [handback], NOW), [])
 
+    def test_launch_text_quoted_in_a_result_is_not_a_launch(self):
+        # 2026-12-10: a grep over another transcript printed «running in background with ID: …»; it was told as stalled.
+        quoted = '/x/s.jsonl:"content":"Command running in background with ID: b35mehynk. Output is being written'
+        evs = [ev("user", NOW - 5 * H, text="x"), tool(NOW - 5 * H, "t1", what="grep -o … s.jsonl"),
+               ev("result", NOW - 5 * H + 1, id="t1", text=quoted, error=False), ev("end", NOW - 5 * H + 2)]
+        self.assertEqual(DG.unfinished(evs, NOW), [])
+        real = "Command running in background with ID: b35mehynk. Output is being written to: /tmp/x.output"
+        evs[2] = dict(evs[2], text=real)
+        self.assertIn("never reported finished", DG.unfinished(evs, NOW)[0])
+
     def test_a_finished_agents_id_is_not_a_launch(self):
         sync = "the report…\nagentId: a1b2c3 (use SendMessage with to: 'a1b2c3' to continue this agent)"
         evs = [ev("user", NOW - 5 * H, text="x"), tool(NOW - 5 * H, "t1", "Agent", "Look"),
