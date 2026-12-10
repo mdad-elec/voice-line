@@ -659,6 +659,11 @@ def offer_diag(sdp):
     return f"candidates {sum(counts.values())} [{cands}] m-lines {mlines} end-of-candidates {eoc}"
 
 
+def offer_candidates(sdp):
+    """How many ICE candidates an offer carries. The page sends its whole offer at once (no trickle), so none means no path."""
+    return sum(1 for line in str(sdp or "").splitlines() if line.startswith("a=candidate:"))
+
+
 def request_family(request):
     """The family of the address the request came from, as far as the funnel passes one (X-Forwarded-For), else the socket's."""
     fwd = request.headers.get("X-Forwarded-For", "") if getattr(request, "headers", None) is not None else ""
@@ -699,6 +704,13 @@ async def offer(request):
     if LIVE:
         if body.get("type") != "offer" or not isinstance(body.get("sdp"), str):
             raise web.HTTPBadRequest(text="an offer is required")
+        if not offer_candidates(body["sdp"]):
+            # 2026-12-10: three calls in a row offered no candidates (the phone's page had been open ~7 h); each one
+            # started the line and then waited 20 s for a path that could never form. Refused at once, said plainly.
+            log("refused a call: the phone's offer has NO network address (ICE candidates), so it could never connect;"
+                " the page must be reloaded (a page open for hours in a phone browser does this)")
+            return web.json_response({"error": "no-candidates", "message": "the phone gave no network address for the "
+                                      "call; reload the page and press Call again"}, status=422)
         servers = ice_servers()
     else:
         try:
