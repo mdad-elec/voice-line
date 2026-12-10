@@ -118,6 +118,19 @@ class StartupTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rtc.offer_candidates("a=candidate:1 1 UDP 1 192.0.2.1 5000 typ host\r\na=candidate:2 1 UDP 1 "
                                               "192.0.2.2 5001 typ host\r\n"), 2)
 
+    async def test_ice_restart_without_candidates_is_refused(self):
+        # 2026-12-10 14:11: a reconnect (ICE restart) offered no candidates; it could never be answered usefully.
+        pc = Mock()
+        pc.setRemoteDescription = AsyncMock()
+        request = SimpleNamespace(
+            json=AsyncMock(return_value={"type": "offer", "sdp": "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 96\r\n"}),
+            app={rtc.STAGED: (lambda: True, Path("unused"), 18798, 18790)}, headers={}, query={"leg": "L1"},
+        )
+        with patch.dict(rtc.LEGS, {"L1": SimpleNamespace(ended=False, pc=pc)}, clear=True):
+            res = await rtc.offer(request)
+        self.assertEqual(res.status, 422)
+        pc.setRemoteDescription.assert_not_called()
+
     async def test_explicit_refusal_does_not_wait_for_deadline(self):
         line = FakeLine(0, "refused")
         leg = rtc.Leg(lambda: True, Path("unused"), 18798)
