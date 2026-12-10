@@ -80,6 +80,14 @@ model = ""
 # Entries of the working session's record that arrive within this of each other go to the copy as one update. Unit: s.
 # Variable: VOICE_LINE_COPY_UPDATE_SETTLE_S.
 #update_settle_s = 1.0
+# Orchestrator mode: talkers to switch to, in order, when the talker's provider says its usage limit is reached, each
+# "provider:model" (provider claude or codex), for example ["codex:gpt-5.5"]. The switch happens in the call: the next
+# talker takes the call over with what was said so far. Empty: no switch, the limit is said on the call. Variable:
+# VOICE_LINE_COPY_FALLBACK.
+#fallback = []
+# After a usage limit, calls start on the fallback talker for this long, then try the first talker again. Unit: s.
+# Variable: VOICE_LINE_COPY_FALLBACK_HOLD_S.
+#fallback_hold_s = 3600.0
 
 # ---- The talker as orchestrator of the coding-CLI sessions on this machine (docs/orchestrator.md)
 [orchestra]
