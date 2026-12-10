@@ -262,9 +262,17 @@ class CodexForkTalker:
             elif t == "turn.completed":
                 self.on_usage(ev.get("usage") or {}, None)
                 done = True
+            elif t in ("error", "turn.failed") and claude.is_limit(json.dumps(ev)):
+                self.log(f"copy turn: usage limit: {json.dumps(ev)[:160]}")
+                self._limited = True
         return done
 
     def _ended(self, p, done):
+        if getattr(self, "_limited", False) and not done:
+            self._limited = False           # (its usage limit: no retry; the line may switch to a fallback talker)
+            self.on_turn_end("limited")
+            self._idle.set()
+            return
         if not done and not self._cut and not self._said and self.running:
             # the turn's process died (killed, failed, no output) before any of the reply was said: the same words once
             # more; a second failure puts the copy down (the line keeps the caller's words). A reply cut short after part of it

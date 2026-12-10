@@ -134,6 +134,15 @@ def answer(text):
                     and not x.startswith("(call note: these sentences"))
     script = next((ln.split("script:", 1)[1].strip() for ln in reversed(text.split("(phone rule:")[0].splitlines())
                    if "script:" in ln and not ln.startswith("(")), None)
+    if "take this call over" in low:     # (a fallback talker taking a call over: copy.fallback)
+        reply = "I switched talkers. On it."
+        _text_block(reply)
+        emit({"type": "result", "subtype": "success", "num_turns": 1, "result": reply, "usage": {}})
+        return
+    if "hitlimit" in low:                # (the provider's usage limit, as `claude -p` ends such a turn)
+        emit({"type": "result", "subtype": "success", "is_error": True, "num_turns": 1,
+              "result": "Claude AI usage limit reached|1800000000", "usage": {}})
+        return
     if "checkfirst" in low:
         _check_first()
         return

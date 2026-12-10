@@ -132,6 +132,15 @@ def orchestra_command(model, prompt_text, mcp_argv, tools=READ_TOOLS, env=None):
             "--permission-prompts", "none", "--allowedTools", ",".join(allowed), "--append-system-prompt", prompt_text]
 
 
+LIMIT = re.compile(r"(?i)usage limit|hit your (?:\w+ )?limit|limit (?:reached|exceeded)|rate.?limit|quota|\b429\b|"
+                   r"out of (?:extra )?usage|credit balance is too low")
+
+
+def is_limit(text):
+    """A turn's error text that says the provider's usage limit (or quota) is reached: not a passing overload."""
+    return bool(text) and bool(LIMIT.search(str(text)))
+
+
 @dataclasses.dataclass
 class TalkerConfig:
     command: object                 # call id -> argv; the real one is fork_command
@@ -148,6 +157,8 @@ class TalkerConfig:
     work_busy: object = None        # () -> True while work the talker started runs (the thinking sound)
     show_own_tools: bool = False    # the talker's own tool calls are shown under the orb (the orchestrator mode)
     session_title: object = None    # a session's handle or cli:id -> its title (the talker's tool lines name it by it)
+    fallbacks: tuple = ()           # (label, make) talkers to switch to, in order, on a usage limit (copy.fallback)
+    fallback_hold_s: float = 3600.0 # after a limit, calls start on the fallback this long
 
 
 class ForkTalker:
@@ -270,6 +281,9 @@ class ForkTalker:
             elif t == "result" and self.in_turn and (self.turn_started or ev.get("num_turns")):
                 # (a fork replays its parent's state at start and emits empty results, num_turns 0: not this turn's end)
                 sub = ev.get("subtype") or "success"
+                if ev.get("is_error") and is_limit(ev.get("result")):
+                    sub = "limited"             # (the provider's usage limit: the line may switch to a fallback talker)
+                    self.log(f"copy turn: usage limit: {str(ev.get('result'))[:160]}")
                 self.on_usage(ev.get("usage") or {}, ev.get("total_cost_usd"))
                 self.speech.end(final=(sub == "success"))
                 self.in_turn = False

@@ -97,6 +97,12 @@ SCHEMA = [
                            "already holds the caller's words; past it, they are sent again."),
         "update_settle_s": S(1.0, "float", "s", "Entries of the working session's record that arrive within this of "
                              "each other go to the copy as one update."),
+        "fallback": S([], "list", "", "Orchestrator mode: talkers to switch to, in order, when the talker's provider says its "
+                      "usage limit is reached, each \"provider:model\" (provider claude or codex), for example "
+                      "[\"codex:gpt-5.5\"]. The switch happens in the call: the next talker takes the call over with "
+                      "what was said so far. Empty: no switch, the limit is said on the call."),
+        "fallback_hold_s": S(3600.0, "float", "s", "After a usage limit, calls start on the fallback talker for this long, "
+                             "then try the first talker again."),
     }),
     ("orchestra", "The talker as orchestrator of the coding-CLI sessions on this machine (docs/orchestrator.md)", {
         "on": S(False, "bool", "", "The talker starts fresh on each call, seeded with how the CLIs work and an index of "
