@@ -737,7 +737,7 @@ class Orchestrator:
             if said:
                 return said
         label = self.adapters[cli].label if cli in self.adapters else cli
-        return (f"{h} is open in {label} somewhere I have no way into from here (no tmux pane, no inbox or server), so "
+        return (f"{h} is open in {label} somewhere I have no way into from here (no tmux pane, Terminal.app or iTerm2 tab, inbox or server), so "
                 f"it did not go in." + (f" [{'; '.join(whys)}]" if whys else ""))
 
     def _watch_terminal(self):
@@ -923,7 +923,7 @@ class Orchestrator:
                 return f"sent /{name} to {h}: typed into its terminal ({target.how})."
         if w is None:
             return f"/{name} runs only in {label}'s own screen, and {h} is not open in one I can type into."
-        return f"{h} is open in a terminal I can't type into (not a tmux pane), so /{name} did not run there."
+        return f"{h} is open in a terminal I can't type into (not tmux, Terminal.app or iTerm2), so /{name} did not run there."
 
     def _set(self, session, field, value, live_kind=None):
         cli, sid = self.resolve(session)
@@ -935,9 +935,22 @@ class Orchestrator:
         with self.mu:
             self.settings[key] = (self.settings.get(key) or C.Settings()).merged(C.Settings(**{field: value}))
             run = self.runs.get(key)
-        if run is not None and live_kind and run.control(live_kind, value):
-            return f"{h}: {field} is {value} now, on its running turn and after."
-        return f"{h}: {field} {value} from its next turn."
+        if run is None or not live_kind:
+            return f"{h}: {field} {value} from its next turn."
+        ok, why = run.control(live_kind, value)
+        if ok is None:
+            return f"{h}: {field} {value} sent to its running turn, but it did not confirm ({why}); certain from its next turn."
+        if not ok:
+            return (f"{h}: its running turn REFUSED {field} {value} ({why}). It applies from its next turn; until then "
+                    f"the running turn keeps its old {field}.")
+        said = f"{h}: {field} is {value} now, on its running turn and after."
+        if field == "permission" and value == "bypassPermissions" and run.asks:
+            n = 0
+            for rid, (tool, inp, _extra, _at) in list(run.asks.items()):
+                n += bool(run.answer(rid, "allow", inp))
+            if n:
+                said += f" The {n} prompt{'s' if n > 1 else ''} it was waiting on {'were' if n > 1 else 'was'} allowed."
+        return said
 
     def t_set_model(self, session, model):
         return self._set(session, "model", model, "model")

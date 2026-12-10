@@ -105,8 +105,11 @@ class Claude(Adapter):
     permissions = ("acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")
 
     def _base(self, settings):
+        # --allow-dangerously-skip-permissions changes no mode: it lets set_permission switch a RUNNING turn to
+        # bypassPermissions (without it Claude Code refuses: "session was not launched with --dangerously-skip-
+        # permissions", probed 2026-12-10 on 2.1.339), as the line can already do from the next turn with --permission-mode.
         cmd = [self.binary, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-               "--permission-prompt-tool", "stdio"]
+               "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions"]
         if settings.model:
             cmd += ["--model", settings.model]
         if settings.effort:
@@ -178,6 +181,10 @@ class Claude(Adapter):
                         r.get("input") if isinstance(r.get("input"), dict) else {},
                         {"description": r.get("description") or "", "suggestions": r.get("permission_suggestions") or [],
                          "tool_use_id": r.get("tool_use_id") or ""}))
+        elif t == "control_response":
+            r = ev.get("response") or {}
+            ok = r.get("subtype") == "success"
+            out.append(("control_reply", r.get("request_id") or "", ok, "" if ok else str(r.get("error") or "refused")[:300]))
         elif t == "control_cancel_request":
             out.append(("ask_cancel", ev.get("request_id") or ""))
         elif t == "result":

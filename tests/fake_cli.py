@@ -89,6 +89,13 @@ def claude():
                 log(control=req)
                 if req["subtype"] == "interrupt":
                     cut.set()
+                if (req["subtype"] == "set_permission_mode" and req.get("mode") == "bypassPermissions"
+                        and not {"--allow-dangerously-skip-permissions", "--dangerously-skip-permissions"} & set(sys.argv)):
+                    out({"type": "control_response", "response": {      # (as Claude Code 2.1.339 answers it)
+                        "subtype": "error", "request_id": msg["request_id"], "error_code": "bypass_not_launched",
+                        "error": "Cannot set permission mode to bypassPermissions because the session was not launched "
+                                 "with --dangerously-skip-permissions"}})
+                    continue
                 out({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"]}})
         with cv:
             st["eof"] = True

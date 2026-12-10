@@ -23,7 +23,8 @@ class CommandLines(unittest.TestCase):
         a = C.adapter("claude")
         cmd = a.start_argv("/w", "hi", S("haiku", "low", "plan"), "T", "id-1")
         for x in (["--model", "haiku"], ["--effort", "low"], ["--permission-mode", "plan"], ["--session-id", "id-1"],
-                  ["-n", "T"], ["--permission-prompt-tool", "stdio"], ["--input-format", "stream-json"]):
+                  ["-n", "T"], ["--permission-prompt-tool", "stdio"], ["--input-format", "stream-json"],
+                  ["--allow-dangerously-skip-permissions"]):
             self.assertIn(x, [cmd[i:i + len(x)] for i in range(len(cmd))])
         self.assertNotIn("hi", cmd)                         # (the prompt goes on stdin)
         self.assertEqual(a.resume_argv("s1", "x", S())[-2:], ["--resume", "s1"])
@@ -166,11 +167,32 @@ class Runs(unittest.TestCase):
     def test_claude_interrupt_and_live_model(self):
         run = self.run_of("claude", lambda a: a.resume_argv("s-int", "slow", S()), "slow", session="s-int")
         self.assertTrue(wait(lambda: any(e[0] == "tool" for e in self.events)))
-        self.assertTrue(run.control("model", "opus"))
+        self.assertEqual(run.control("model", "opus"), (True, ""))
         run.interrupt()
         self.assertEqual(self.done(run)[1], "stopped")
         controls = [x["control"] for x in logged(self.log) if "control" in x]
         self.assertEqual([c["subtype"] for c in controls], ["set_model", "interrupt"])
+
+    def test_live_bypass_is_confirmed_and_a_refusal_is_reported(self):
+        # 2026-12-10: set_permission bypassPermissions said "now" while Claude Code had refused it (the session was not
+        # launched to allow bypass), and the prompts kept coming. The line launches it allowed, and reads the reply.
+        run = self.run_of("claude", lambda a: a.resume_argv("s-perm", "slow", S()), "slow", session="s-perm")
+        self.assertTrue(wait(lambda: any(e[0] == "tool" for e in self.events)))
+        self.assertEqual(run.control("permission", "bypassPermissions"), (True, ""))
+        run.interrupt()
+        self.done(run)
+        self.events = []
+        a = C.adapter("claude", self.bins["claude"])
+        argv = [x for x in a.resume_argv("s-perm2", "slow", S()) if x != "--allow-dangerously-skip-permissions"]
+        run = R.Run(a, argv, str(self.dir), "slow", lambda r, e: self.events.append(e), locks=self.dir / "locks",
+                    session="s-perm2")
+        run.start()
+        self.assertTrue(wait(lambda: any(e[0] == "tool" for e in self.events)))
+        ok, why = run.control("permission", "bypassPermissions")
+        self.assertFalse(ok)
+        self.assertIn("not launched with --dangerously-skip-permissions", why)
+        run.interrupt()
+        self.done(run)
 
     def test_one_process_per_turn_clis_stop_on_sigint(self):
         for cli in ("codex", "opencode", "agy"):

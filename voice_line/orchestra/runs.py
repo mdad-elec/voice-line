@@ -13,6 +13,7 @@ machine runs the same session at once. Events go to `on_event(run, event)` on th
 """
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import subprocess
@@ -51,6 +52,7 @@ class Run:
         self.done = threading.Event()
         self.tools, self.texts = 0, []
         self.asks = {}                      # request_id -> (tool, input, extra): the CLI waits for each answer
+        self.replies = {}                   # request_id -> [Event, ok, why]: a control request of mine awaiting its reply
         self.started = time.time()
         self.last_out = time.monotonic()
         self._w = threading.Lock()          # (one writer of the run's stdin)
@@ -168,10 +170,24 @@ class Run:
             self.last_out = time.monotonic()
         return ok
 
-    def control(self, kind, value):
-        """A setting changed on the running turn (Claude Code: model, permission). -> True when written."""
+    def control(self, kind, value, wait_s=4.0):
+        """A setting changed on the running turn (Claude Code: model, permission) -> (ok, why): ok True when the CLI
+        confirmed it, False when it refused (why: its own words) or the line could not write it, None when it wrote it
+        but no reply came within wait_s. Before 2026-12-10 a refusal (bypassPermissions on a session not launched to
+        allow it) was reported to the caller as done, and the permission prompts kept coming."""
         line = self.adapter.control_line(kind, value)
-        return line is not None and self.end is None and self._write(line)
+        if line is None or self.end is not None:
+            return False, "no running turn takes it"
+        rid = json.loads(line)["request_id"]
+        slot = self.replies[rid] = [threading.Event(), None, ""]
+        try:
+            if not self._write(line):
+                return False, "the running turn's input is closed"
+            if not slot[0].wait(wait_s):
+                return None, f"no reply in {wait_s:.0f} s"
+            return slot[1], slot[2]
+        finally:
+            self.replies.pop(rid, None)
 
     def _schedule_timer(self, delay, fn, args=()):
         t = threading.Timer(delay, fn, args=args)
@@ -283,6 +299,11 @@ class Run:
         elif kind == "ask":
             self.asks[ev[1]] = (ev[2], ev[3], ev[4], time.time())
             self.on_event(self, ev)
+        elif kind == "control_reply":
+            slot = self.replies.get(ev[1])
+            if slot is not None:
+                slot[1], slot[2] = ev[2], ev[3]
+                slot[0].set()
         elif kind == "ask_cancel":
             if self.asks.pop(ev[1], None) is not None:
                 self.on_event(self, ev)
