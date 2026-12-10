@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import web
 
@@ -97,6 +97,26 @@ class StartupTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(caught.exception.text, "synthetic startup timeout")
             self.assertEqual(rtc.LEGS, {})
             leg.close.assert_awaited_once()
+
+    async def test_live_offer_without_candidates_is_refused_at_once(self):
+        # 2026-12-10: a phone page open ~7 h offered no ICE candidates; the leg started the line and waited 20 s for a
+        # path that could never form. Now it refuses at once with a reason the page shows, and starts nothing.
+        request = SimpleNamespace(
+            json=AsyncMock(return_value={"type": "offer", "sdp": "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 96\r\n"
+                                                                   "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"}),
+            app={rtc.STAGED: (lambda: True, Path("unused"), 18798, 18790)}, headers={}, query={},
+        )
+        peer, leg = Mock(), Mock()
+        with patch.object(rtc, "LIVE", True), patch.object(rtc, "RTCPeerConnection", peer), \
+             patch.object(rtc, "Leg", leg), patch.dict(rtc.LEGS, {}, clear=True):
+            res = await rtc.offer(request)
+            self.assertEqual(res.status, 422)
+            self.assertEqual(json.loads(res.text)["error"], "no-candidates")
+            self.assertEqual(rtc.LEGS, {})
+        peer.assert_not_called()
+        leg.assert_not_called()
+        self.assertEqual(rtc.offer_candidates("a=candidate:1 1 UDP 1 192.0.2.1 5000 typ host\r\na=candidate:2 1 UDP 1 "
+                                              "192.0.2.2 5001 typ host\r\n"), 2)
 
     async def test_explicit_refusal_does_not_wait_for_deadline(self):
         line = FakeLine(0, "refused")
