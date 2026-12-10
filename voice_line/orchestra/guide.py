@@ -89,21 +89,21 @@ NOTES = {
     "claude": ("Claude Code: a message goes into a running turn at once (send_message, queue: it takes it at its next "
                "step; steer: its own priority now, which cuts the running step short and takes the message at once). "
                "A slash command sent while a turn runs runs right after it. Model and permission mode change at once "
-               "on a running turn; effort from its next turn. Open in a terminal: typed into its tmux pane when it "
+               "on a running turn; effort from its next turn. Open in a terminal: typed into its tmux pane (or, on macOS, its Terminal.app/iTerm2 tab) when it "
                "runs in tmux, else through its own inbox (steer: priority now there too). Busy only means a turn is "
                "running (its transcript): background shells or subagents still going do not make it busy. A "
                "background one can be stopped, an interactive one cannot. Title can be given at start."),
     "codex": ("Codex: one process per turn when I run it. queue: Codex's own queue (codex queue), taken as its next "
               "turn; steer: a turn I run has no steer from outside, so it is interrupted and resumed with the message. "
-              "Open in its terminal (tmux): typed in, and Enter there steers the running turn; else codex queue. "
+              "Open in its terminal (tmux, or Terminal.app/iTerm2 on macOS): typed in, and Enter there steers the running turn; else codex queue. "
               "Permission is the sandbox. A terminal one cannot be stopped from here."),
     "opencode": ("OpenCode: one process per turn when I run it. A session its TUI serves on a port gets the message "
                  "through that server, live (queue: it joins the running loop; steer: its abort, then the message), "
                  "and can be stopped there; else queue goes in as its next turn and steer interrupts and resumes. "
                  "Model is provider/model (list_models); effort is the model's variant (for example minimal, high, "
-                 "max). A TUI with no port and no tmux: nothing can be handed to it from here."),
+                 "max). A TUI with no port, no tmux and no Terminal.app/iTerm2 tab: nothing can be handed to it from here."),
     "agy": ("Antigravity: one process per turn; it has no steer and no queue from outside: queue goes in as its next "
-            "turn, steer interrupts and resumes. No fork. Open in a terminal: typed in when it runs in tmux, "
+            "turn, steer interrupts and resumes. No fork. Open in a terminal: typed in when it runs in tmux (or a Terminal.app/iTerm2 tab on macOS), "
             "else nothing can be handed to it from here."),
     "gemini": ("Gemini CLI: one process per turn; queue goes in as its next turn, steer interrupts and resumes. "
                "No fork. Permission modes: default, auto_edit, yolo, plan. Open in a terminal: typed in when it "

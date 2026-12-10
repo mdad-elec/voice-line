@@ -5,7 +5,9 @@ words into a running session").
     Target.type(text)    the text goes into that terminal's input as a paste, then Enter, as if the caller typed it
 
 Only where the terminal itself offers it to other programs of the same user: a tmux pane (when the caller already works in
-tmux): `tmux load-buffer` + `paste-buffer -p` + `send-keys Enter`. A plain terminal emulator's PTY cannot be written to
+tmux): `tmux load-buffer` + `paste-buffer -p` + `send-keys Enter`; on macOS also a Terminal.app tab or an iTerm2 session
+found by the CLI's tty, through the app's own AppleScript (`do script … in tab`, `write text`); macOS asks once to let
+the line control that app (Privacy & Security, Automation). A plain terminal emulator's PTY cannot be written to
 as input from outside: TIOCSTI is off by default since Linux 6.2 (dev.tty.legacy_tiocsti=0) and, on another process's
 terminal, needs CAP_SYS_ADMIN even when on; this module does not use it."""
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import uuid
 
 from .. import system
@@ -98,8 +101,139 @@ def _tmux_for(chain, binary="tmux"):
     return None
 
 
+# ------------------------------------------------------------------------------------------- macOS terminal apps
+_TERMINAL = """on run argv
+    set theTty to item 1 of argv
+    set theAct to item 2 of argv
+    set theText to item 3 of argv
+    tell application "Terminal"
+        repeat with w in windows
+            repeat with t in tabs of w
+                if tty of t is theTty then
+                    if theAct is "type" then
+                        do script theText in t
+                        return "ok"
+                    else
+                        return "ok" & (contents of t)
+                    end if
+                end if
+            end repeat
+        end repeat
+    end tell
+    return "none"
+end run"""
+
+_ITERM = """on run argv
+    set theTty to item 1 of argv
+    set theAct to item 2 of argv
+    set theText to item 3 of argv
+    tell application "iTerm2"
+        repeat with w in windows
+            repeat with t in tabs of w
+                repeat with s in sessions of t
+                    if tty of s is theTty then
+                        if theAct is "type" then
+                            tell s to write text theText
+                        else if theAct is "keys" then
+                            tell s to write text theText newline NO
+                        else
+                            return "ok" & (contents of s)
+                        end if
+                        return "ok"
+                    end if
+                end repeat
+            end repeat
+        end repeat
+    end tell
+    return "none"
+end run"""
+
+
+class MacTerminal:
+    """A Terminal.app tab or an iTerm2 session, found by its tty. The text goes in as typed with Enter (its line breaks
+    as spaces: a line break would send each line on its own)."""
+
+    def __init__(self, app, tty, osascript="osascript"):
+        self.app, self.tty, self.osascript = app, tty, osascript
+        self.how = "Terminal.app" if app == "Terminal" else "iTerm2"
+
+    def _run(self, act, text=""):
+        script = _TERMINAL if self.app == "Terminal" else _ITERM
+        try:
+            r = subprocess.run([self.osascript, "-", self.tty, act, text], input=script, capture_output=True, text=True,
+                               timeout=20)
+        except subprocess.TimeoutExpired:
+            return False, (f"{self.how} did not answer in 20 s: macOS may be asking on the Mac's screen to let the voice "
+                           f"line control {self.how} (Privacy & Security, Automation)")
+        except OSError as x:
+            return False, f"osascript: {type(x).__name__}"
+        out = r.stdout.rstrip("\n")
+        if r.returncode != 0:
+            err = r.stderr.strip()
+            if "-1712" in err:
+                return False, (f"{self.how} did not answer: macOS may be asking on the Mac's screen to let the voice "
+                               f"line control {self.how} (Privacy & Security, Automation)")
+            if "-1743" in err or "not allowed" in err.lower():
+                return False, (f"macOS does not let the voice line control {self.how}: allow it in System Settings, "
+                               f"Privacy & Security, Automation")
+            return False, f"{self.how}: {(err.splitlines() or ['failed'])[-1][:160]}"
+        if out == "none":
+            return False, f"{self.how} has no tab on {self.tty} any more"
+        return True, out[2:] if out.startswith("ok") else out
+
+    def type(self, text, paste=True):
+        ok, why = self._run("type", " ".join(str(text).split()))
+        return ok, ("" if ok else why)
+
+    def screen(self):
+        ok, out = self._run("screen")
+        return out if ok else None
+
+    def press(self, *keys):
+        """Keys as tmux names them. iTerm2 takes a digit or Enter without a line break; Terminal.app's `do script` always
+        adds Enter, so a digit there is sent with Enter (a numbered prompt takes the digit and the Enter alike)."""
+        if self.app == "Terminal":
+            word = "".join(k for k in keys if k != "Enter")
+            ok, why = self._run("type", word)
+            return ok, ("" if ok else why)
+        for k in keys:
+            ok, why = self._run("keys", "\r" if k == "Enter" else ("\x1b" if k == "Escape" else k))
+            if not ok:
+                return ok, why
+        return True, ""
+
+
+MAC_APPS = {"Terminal": "Terminal", "iTerm2": "iTerm2", "iTerm": "iTerm2"}
+
+
+def _mac_for(pid, chain):
+    """-> MacTerminal for the CLI process `pid` when one of its parents is Terminal.app or iTerm2, else None."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        r = subprocess.run(["ps", "-o", "pid=,tty=,comm=", "-p", ",".join(str(p) for p in chain)], capture_output=True,
+                           text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    tty, app = None, None
+    for ln in r.stdout.splitlines():
+        parts = ln.split(None, 2)
+        if len(parts) < 3:
+            continue
+        p, t, comm = parts
+        if p.isdigit() and int(p) == pid and t not in ("??", "-"):
+            tty = "/dev/" + t if not t.startswith("/dev/") else t
+        name = os.path.basename(comm.strip())
+        for k, v in MAC_APPS.items():
+            if name == k or f"/{k}.app/" in comm:
+                app = app or v
+    return MacTerminal(app, tty) if tty and app else None
+
+
 def find(pid, tmux="tmux"):
-    """-> Tmux | None for the terminal the process `pid` (a CLI's own process) runs in."""
+    """-> Tmux | MacTerminal | None for the terminal the process `pid` (a CLI's own process) runs in: a tmux pane first,
+    else (macOS) the Terminal.app tab or iTerm2 session on its tty."""
     if not pid:
         return None
-    return _tmux_for(ancestors(pid), tmux)
+    chain = ancestors(pid)
+    return _tmux_for(chain, tmux) or _mac_for(pid, chain)

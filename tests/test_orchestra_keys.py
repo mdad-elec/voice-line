@@ -42,8 +42,48 @@ READER = textwrap.dedent("""
 
 class NoWay(unittest.TestCase):
     def test_a_plain_terminal_cannot_be_typed_into(self):
-        self.assertIsNone(keys.find(os.getpid(), tmux="no-tmux-here"))
+        with unittest.mock.patch.object(keys.sys, "platform", "linux"):
+            self.assertIsNone(keys.find(os.getpid(), tmux="no-tmux-here"))
         self.assertIsNone(keys.find(None))
+
+
+class Run:
+    def __init__(self, stdout="", returncode=0, stderr=""):
+        self.stdout, self.returncode, self.stderr = stdout, returncode, stderr
+
+
+class ThroughMacTerminals(unittest.TestCase):
+    """2026-12-10: an Antigravity session open in a plain Terminal.app tab could not be written into. On macOS the line
+    finds the tab by the CLI's tty and types through the app's own AppleScript."""
+
+    def test_found_by_tty_under_terminal_app(self):
+        ps = "  501 ttys002  /opt/x/antigravity\n  500 ttys002  -zsh\n  400 ??  login\n" \
+             "  300 ??  /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal\n"
+        with unittest.mock.patch.object(keys.sys, "platform", "darwin"), \
+             unittest.mock.patch.object(keys.subprocess, "run", lambda argv, **k: Run(ps)):
+            t = keys._mac_for(501, [501, 500, 400, 300])
+        self.assertIsInstance(t, keys.MacTerminal)
+        self.assertEqual((t.how, t.tty), ("Terminal.app", "/dev/ttys002"))
+        with unittest.mock.patch.object(keys.sys, "platform", "darwin"), \
+             unittest.mock.patch.object(keys.subprocess, "run", lambda argv, **k: Run("  501 ttys002  agy\n  1 ?? launchd\n")):
+            self.assertIsNone(keys._mac_for(501, [501, 1]))
+
+    def test_typed_as_one_line_with_enter_and_errors_said_plainly(self):
+        ran = []
+        with unittest.mock.patch.object(keys.subprocess, "run",
+                                        lambda argv, **k: ran.append((argv, k.get("input"))) or Run("ok")):
+            self.assertEqual(keys.MacTerminal("Terminal", "/dev/ttys002").type("check the\nlogs"), (True, ""))
+        argv, script = ran[0]
+        self.assertEqual(argv[1:], ["-", "/dev/ttys002", "type", "check the logs"])    # (text as an argument, never code)
+        self.assertIn('do script theText in t', script)
+        denied = Run("", 1, "execution error: Not authorized to send Apple events to Terminal. (-1743)")
+        with unittest.mock.patch.object(keys.subprocess, "run", lambda argv, **k: denied):
+            ok, why = keys.MacTerminal("Terminal", "/dev/ttys002").type("x")
+        self.assertFalse(ok)
+        self.assertIn("Privacy & Security, Automation", why)
+        with unittest.mock.patch.object(keys.subprocess, "run", lambda argv, **k: Run("none")):
+            self.assertEqual(keys.MacTerminal("iTerm2", "/dev/ttys009").type("x"),
+                             (False, "iTerm2 has no tab on /dev/ttys009 any more"))
 
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux is not installed")
