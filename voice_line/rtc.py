@@ -695,6 +695,9 @@ async def offer(request):
         if leg.ended or leg.pc is None or body.get("type") != "offer" or not isinstance(body.get("sdp"), str):
             raise web.HTTPBadRequest(text="cannot renegotiate ended leg")
         log(f"rtcdiag ice-restart offer for leg {existing_lid}: {offer_diag(body.get('sdp'))}")
+        if not offer_candidates(body["sdp"]):
+            log("refused an ice-restart: the phone's offer has NO network address (ICE candidates)")
+            return web.json_response({"error": "no-candidates"}, status=422)
         await leg.pc.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"], type=body["type"]))
         await leg.pc.setLocalDescription(await leg.pc.createAnswer())
         return web.json_response({"sdp": leg.pc.localDescription.sdp, "type": leg.pc.localDescription.type, "leg": existing_lid})

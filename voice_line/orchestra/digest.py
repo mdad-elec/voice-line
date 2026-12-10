@@ -28,7 +28,10 @@ TURN_CUT = 4000             # ... in one whole turn (at=)
 READ_MAX_CHARS = 16000      # hard character budget for a multi-turn read_session page (~4k tokens)
 QUIET_REPLIES = {"NO_REPLY", "HEARTBEAT_OK"}     # a routine check's "nothing to say": not news
 STALL_S = 900.0             # a turn quiet this long without an end has stopped (as transcript.running reads it)
-_LAUNCH = re.compile(r"(?s)^Async agent launched\b.*?agentId:\s*([A-Za-z0-9]+)|running in background with ID:\s*([A-Za-z0-9]+)")
+# A launch is the WHOLE result's own opening line (an agent launch, a background command), never text quoted further in:
+# 2026-12-10 a `grep` whose output held another transcript's "running in background with ID: …" was told as stalled work.
+_LAUNCH = re.compile(r"(?s)\A\s*(?:Async agent launched\b.*?agentId:\s*([A-Za-z0-9]+)|"
+                     r"(?:Command )?running in background with ID:\s*([A-Za-z0-9]+))")
 _STILL = re.compile(r"(?i)waiting on its own background work|still running")
 
 

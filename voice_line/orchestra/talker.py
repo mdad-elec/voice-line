@@ -148,13 +148,43 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
         t = seed(orch, prompt_file, since, digester, cfg.orchestra.digest_tokens, caller_name=cfg.line.caller_name)
         log(f"orchestra seed: {ix.tokens(t)} tokens, built in {time.monotonic() - t0:.2f} s")
         return t
-    if provider == "codex":
-        from ..providers import codex
+    def maker(prov, mdl):
+        if prov == "codex":
+            from ..providers import codex
+
+            def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag):
+                return codex.CodexForkTalker(None, mdl, text(call), on_sentence, on_end, log=lg, on_tool=on_tool,
+                                             on_usage=on_usage, on_tag=on_tag, cwd=str(pathlib.Path.home()),
+                                             extra=codex.mcp_config("sessions", argv, env))
+            return make
 
         def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag):
-            return codex.CodexForkTalker(None, model, text(call), on_sentence, on_end, log=lg, on_tool=on_tool,
-                                         on_usage=on_usage, on_tag=on_tag, cwd=str(pathlib.Path.home()),
-                                         extra=codex.mcp_config("sessions", argv, env))
-        return orch, br, claude.TalkerConfig(command=None, make=make, **common)
+            return claude.ForkTalker(claude.orchestra_command(mdl, text(call), argv, env=env), on_sentence, on_end,
+                                     log=lg, on_tool=on_tool, on_usage=on_usage, on_tag=on_tag)
+        return make
+    fallbacks = tuple((f"{p}:{m}", maker(p, m)) for p, m in fallback_talkers(cfg.copy.fallback, log))
+    common.update(fallbacks=fallbacks, fallback_hold_s=cfg.copy.fallback_hold_s)
+    if provider == "codex":
+        return orch, br, claude.TalkerConfig(command=None, make=maker("codex", model), **common)
     return orch, br, claude.TalkerConfig(command=lambda call: claude.orchestra_command(model, text(call), argv, env=env),
                                          **common)
+
+
+TALKER_PROVIDERS = ("claude", "codex")
+
+
+def fallback_talkers(entries, log=lambda *a: None):
+    """copy.fallback -> [(provider, model)]: each "provider:model" whose provider can be a talker and whose CLI is on
+    this machine; the others are said in the log and left out."""
+    import shutil
+    out = []
+    for e in entries or ():
+        prov, _, mdl = str(e).partition(":")
+        prov, mdl = prov.strip(), mdl.strip()
+        if prov not in TALKER_PROVIDERS or not mdl:
+            log(f"copy.fallback: {e!r} is not provider:model with provider {' or '.join(TALKER_PROVIDERS)}; left out")
+        elif shutil.which(prov) is None:
+            log(f"copy.fallback: {e!r} left out: the {prov} CLI is not on this machine's PATH")
+        else:
+            out.append((prov, mdl))
+    return out

@@ -917,6 +917,15 @@ async function restartRtcIce(why) {
 		var offer = await pc.createOffer({ iceRestart: true });
 		await pc.setLocalDescription(offer);
 		await new Promise(function (r) { if (pc.iceGatheringState === 'complete') return r(); var prev = pc.onicegatheringstatechange; pc.onicegatheringstatechange = function () { if (pc.iceGatheringState === 'complete') { pc.onicegatheringstatechange = prev; r(); } }; setTimeout(r, 3000); });
+		if (!sdpCandidates(pc.localDescription.sdp)) {
+			/* (2026-12-10 14:11: a reconnect offered no network address; the leg could never answer it) */
+			call.iceRestartTries = (call.iceRestartTries || 0) + 1;
+			life('rtcdiag ice-restart: no network address (try ' + call.iceRestartTries + ')');
+			if (call.iceRestartTries < 3) setTimeout(function () { if (call.pc === pc && pc.connectionState !== 'connected') restartRtcIce('no address, again'); }, 3000);
+			else localNote('The call’s connection dropped and this phone has no network address to reconnect on. Press Call to start again; if it keeps failing, reload the page.', 'local-rtc');
+			return;
+		}
+		call.iceRestartTries = 0;
 		var res = await fetch(RTC_LEG + '/offer?leg=' + encodeURIComponent(call.leg) + '&k=' + encodeURIComponent(KEY),
 			fetchOptsWithTimeout({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type }) }, 15000));
 		if (res.ok && call.pc === pc) {

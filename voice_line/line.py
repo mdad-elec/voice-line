@@ -71,6 +71,10 @@ HANDOFF_HELD = ("what I passed on to my work at the computer has not gone in: {w
 # a hand-off's event -> its event sound (sound_sets.EVENTS): taken in = sent; not gone in yet = it waits for you
 HANDOFF_SOUND = {"started": "sent", "held": "held", "failed": "error", "waiting": "needs_you"}
 HANDOFF_UNTOLD = "(a fact from before this call: {text})"
+TAKEOVER = ("(call note: the talker before you on this call stopped: its provider's usage limit is reached. You are {label} "
+            "and take this call over now, mid-way. Say in one short sentence that you switched to {label} because of the "
+            "usage limit, then carry on. The call so far, from its record:\n{record}\n"
+            "The caller's last words, not answered yet: «{words}»)")
 BUSY_STALE_S = 900.0        # a tool call counts as running at most this long after the last line of the session's record
                             # (a session that died in the middle of a tool call writes no result)
 
@@ -196,6 +200,7 @@ class Line:
         self.handoff_markers = handoff_markers
         self.handoff_untold = []        # hand-off failures seen with no call open: told at the next pick-up
         self.fork, self.call_rec, self.call_id = None, None, None
+        self.limited_at, self.limited_idx, self.talker_idx, self._fork_cbs = None, 0, 0, None   # (copy.fallback)
         self.from_fork = queue.Queue()  # ("sentence", text) | ("end", subtype): from the fork's reader thread
         self.fork_turn, self.flag_from = 0, 1
         self.pid_owner = {}             # (numbers only) a piece of the copy's reply -> the turn it belongs to
@@ -334,11 +339,11 @@ class Line:
         self.updates, self.caller_waiting, self.fork_kind = [], None, None
         self.unended.clear()
         self.copy_state, self.pickup = None, None
-        if cfg.make is not None:        # (another provider's copy: providers.codex.CodexForkTalker)
-            self.fork = cfg.make(call, sentence, end, self.log, tool, usage, tag)
-        else:
-            self.fork = claude.ForkTalker(cfg.command(call), sentence, end, log=self.log, on_tool=tool, on_usage=usage,
-                                            on_text=first_text, on_tag=tag)
+        self._fork_cbs = (sentence, end, tool, usage, tag, first_text)
+        self.fork = self._make_fork(call, self._talker_index())
+        if self.talker_idx:
+            self.call_rec.add("talker", f"{cfg.fallbacks[self.talker_idx - 1][0]} (the first talker's usage limit was "
+                                        f"reached {round((self.clock() - self.limited_at) / 60)} min ago)")
         try:
             self.fork.start()
         except OSError as x:
@@ -362,6 +367,63 @@ class Line:
         self.pickup = "reading"
         if self.core.call == call:          # (a copy is running: what was kept while none was goes in now, stamped with this
             self._copy_level()              #  call; a call not yet in the core does it right after its start, in feed)
+
+    def _talker_index(self):
+        """0: the configured talker; n: copy.fallback's n-th, while a usage limit was met less than fallback_hold_s ago."""
+        cfg = self.talker
+        if cfg.fallbacks and self.limited_at is not None and self.clock() - self.limited_at < cfg.fallback_hold_s:
+            return min(self.limited_idx, len(cfg.fallbacks))
+        self.limited_at, self.limited_idx = None, 0
+        return 0
+
+    def _make_fork(self, call, idx):
+        cfg = self.talker
+        self.fork_gen = gen = getattr(self, "fork_gen", 0) + 1
+
+        def live(fn):                   # (a replaced talker's late events, its own "exited" first, are dropped)
+            return lambda *a: fn(*a) if self.fork_gen == gen else None
+        sentence, end, tool, usage, tag, first_text = (live(f) for f in self._fork_cbs)
+        self.talker_idx = idx
+        if idx > 0:
+            return cfg.fallbacks[idx - 1][1](call, sentence, end, self.log, tool, usage, tag)
+        if cfg.make is not None:        # (another provider's copy: providers.codex.CodexForkTalker)
+            return cfg.make(call, sentence, end, self.log, tool, usage, tag)
+        return claude.ForkTalker(cfg.command(call), sentence, end, log=self.log, on_tool=tool, on_usage=usage,
+                                 on_text=first_text, on_tag=tag)
+
+    def _switch_talker(self):
+        """The talker's turn ended on its provider's usage limit: the next talker of copy.fallback takes the call over,
+        with the call so far; none left, the record says so."""
+        cfg, rec = self.talker, self.call_rec
+        if rec is None or self._fork_cbs is None:
+            return
+        nxt = self.talker_idx + 1
+        if nxt > len(cfg.fallbacks):
+            rec.add("fault", "the talker's usage limit is reached and no fallback talker is left (copy.fallback)")
+            return
+        label = cfg.fallbacks[nxt - 1][0]
+        rec.add("talker", f"usage limit reached: switching to {label}")
+        self.log(f"talker usage limit: switching to {label}")
+        self.limited_at, self.limited_idx = self.clock(), nxt
+        self.fork_gen = getattr(self, "fork_gen", 0) + 1     # (the old talker's events, its "exited" as it stops, are dropped)
+        try:
+            if self.fork is not None:
+                self.fork.stop()
+        except Exception as x:  # noqa: BLE001
+            self.log(f"fork stop at switch: {type(x).__name__}")
+        self.fork = self._make_fork(self.call_id, nxt)
+        try:
+            self.fork.start()
+        except OSError as x:
+            rec.add("fault", f"the fallback talker {label} did not start: {type(x).__name__}")
+            self.fork = None
+            return
+        try:
+            lines = pathlib.Path(rec.path).read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+        except OSError:
+            lines = []
+        words = self.last_caller[1] if self.last_caller else ""
+        self._send_fork(TAKEOVER.format(label=label, record="\n".join(lines), words=words), "takeover")
 
     def media_connected(self):
         """The call's sound connected (the leg says so once): now the record, the started marker and the copy."""
@@ -744,6 +806,8 @@ class Line:
                 self._lost_words(x)
                 if self.call_rec is not None and x not in ("success",):
                     self.call_rec.add("my turn ended", x)
+                if x == "limited":
+                    self._switch_talker()
         if self.caller_waiting and self.fork is not None and self.fork.alive and not self.fork.in_turn and not self.turn_open:
             text, self.caller_waiting = self.caller_waiting, None      # (the caller's words that waited for the turn before to end)
             uids, self.waiting_uids = self.waiting_uids, []

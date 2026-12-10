@@ -260,3 +260,4 @@ a message handed to a terminal session. The talker decides what to say (its inst
 | The bridge socket is gone | The MCP server answers each tool call with the error; the talker tells the caller it cannot reach the sessions. |
 | The call ends | Runs go on (they are the sessions' own work); their later events are not delivered (no talker); the next call's index shows their state. |
 | The line stops | Its runs are stopped (interrupt, then kill) and their locks go with the process. |
+| The talker's provider reaches its usage limit | With `copy.fallback` set (for example `["codex:gpt-6.2-sol"]`), the next talker takes the call over mid-way, with the call record so far and the caller's last words, and says it switched; calls start on it for `copy.fallback_hold_s` (1 h). Without one, the call record says no fallback is left. |
