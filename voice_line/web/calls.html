@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Voice line: what it heard, said and did</title>
+<style>
+  :root { color-scheme: light dark; --dim: #888; --line: #8884; --heard: #2a6fdb; --said: #1a8a4a; --tool: #a46a00; --bad: #c0392b; }
+  body { font: 15px/1.45 -apple-system, system-ui, sans-serif; margin: 0 auto; max-width: 860px; padding: 12px 14px 40px; }
+  h1 { font-size: 18px; margin: 6px 0 2px; }
+  h2 { font-size: 15px; margin: 18px 0 6px; }
+  .dim { color: var(--dim); font-size: 13px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 6px 0; }
+  .calls a { display: block; padding: 6px 8px; border-radius: 6px; text-decoration: none; color: inherit; }
+  .calls a.on { background: #8882; }
+  .calls a .live { color: var(--bad); font-weight: 600; }
+  .row { display: grid; grid-template-columns: 62px 1fr; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+  .row .t { color: var(--dim); font-size: 12px; padding-top: 2px; }
+  .row .w { font-size: 12px; font-weight: 600; margin-right: 6px; }
+  .heard .w, .heard-alt .w { color: var(--heard); }
+  .said .w { color: var(--said); }
+  .unsaid, .cut { color: var(--dim); }
+  .unsaid .w, .cut .w, .fault .w { color: var(--bad); }
+  .tool .w, .update .w, .update-entry .w { color: var(--tool); }
+  .tool .x, .update-entry .x { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; word-break: break-word; }
+  .timing, .event { color: var(--dim); font-size: 13px; }
+  .hide-quiet .timing, .hide-quiet .event { display: none; }
+  pre { white-space: pre-wrap; font: 12.5px/1.4 ui-monospace, Menlo, monospace; margin: 4px 0; }
+  label { font-size: 13px; }
+  code { font: 12.5px ui-monospace, Menlo, monospace; background: #8882; padding: 1px 4px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>Voice line</h1>
+<div class="dim" id="status">Loading…</div>
+
+<h2>What my work is doing now</h2>
+<div id="work" class="dim">…</div>
+
+<h2>What I knew at the last pick-up</h2>
+<div id="news" class="dim">…</div>
+
+<h2>Calls</h2>
+<div class="calls" id="calls"></div>
+
+<h2 id="callTitle">Call</h2>
+<label><input type="checkbox" id="quiet"> show timings and call events</label>
+<div id="rows" class="hide-quiet"></div>
+
+<script>
+'use strict';
+var BASE = '__LINE_PATH__'.replace(/\/$/, '');
+var K = new URLSearchParams(location.search).get('k') || '';
+var chosen = new URLSearchParams(location.search).get('call') || '';
+var live = null, lastRows = '';
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function api(q) { return fetch(BASE + '/api/calls?k=' + encodeURIComponent(K) + (q || ''), { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
+function when(stamp) { // 20261209T224445Z -> local time
+  var m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(stamp || ''); if (!m) return stamp;
+  var d = new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
+  return d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+}
+var LABEL = { heard: 'heard', 'heard-alt': 'or heard', said: 'said', unsaid: 'not said', cut: 'cut off', tool: 'did',
+  update: 'told me', 'update-entry': '↳', fault: 'fault', timing: 'timing', event: '' };
+function list() {
+  api('').then(function (j) {
+    live = j.live;
+    document.getElementById('status').textContent = j.live ? 'On a call now (' + j.live + ').' : 'No call right now.';
+    var w = j.work || {}, runs = w.runs || [];
+    document.getElementById('work').innerHTML = runs.length ? runs.map(function (r) {
+      return '<div class="card"><b>' + esc(r.session) + '</b> ' + esc(r.title) + ' <span class="dim">(' + esc(r.cli) + ', ' + esc(r.state) +
+        (r.tools != null ? ', ' + r.tools + ' tool calls' : '') + (r.waiting ? ', <b>waiting on you</b>' : '') + ')</span>' +
+        (r.where ? '<div class="dim">Runs ' + esc(r.where) + '</div>' : '') +
+        (r.open ? '<div class="dim">Open it: <code>' + esc(r.open) + '</code></div>' : '') +
+        (r.said ? '<div>Last wrote: ' + esc(r.said) + '</div>' : '') + '</div>';
+    }).join('') : 'Nothing of mine is running, and I have sent to no session on this call.';
+    var n = w.news || [];
+    document.getElementById('news').innerHTML = n.length ? '<pre>' + esc(n.join('\n')) + '</pre>' : 'No pick-up since the line started.';
+    var cs = j.calls || [];
+    if (!chosen && cs.length) chosen = cs[0].call;
+    document.getElementById('calls').innerHTML = cs.map(function (c) {
+      return '<a href="#" data-call="' + esc(c.call) + '" class="' + (c.call === chosen ? 'on' : '') + '">' + esc(when(c.started)) +
+        (c.call === j.live ? ' <span class="live">live</span>' : '') +
+        ' <span class="dim">· heard ' + c.heard + ', said ' + c.said + (c.heard || c.said ? '' : ' (nothing sounded)') + '</span>' +
+        (c.first ? '<div class="dim">“' + esc(c.first) + '”</div>' : '') + '</a>';
+    }).join('') || '<div class="dim">No calls yet.</div>';
+    show();
+  }).catch(function (e) { document.getElementById('status').textContent = 'Could not read the line (' + e.message + '): is the key in the link?'; });
+}
+function show() {
+  if (!chosen) return;
+  api('&call=' + encodeURIComponent(chosen)).then(function (j) {
+    var key = JSON.stringify(j.rows); if (key === lastRows) return; lastRows = key;
+    document.getElementById('callTitle').textContent = 'Call ' + j.call + (j.live ? ' (live)' : '');
+    var box = document.getElementById('rows');
+    var atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
+    box.innerHTML = j.rows.map(function (r) {
+      var label = LABEL[r.kind] != null ? LABEL[r.kind] : r.what; if (!label) label = r.what;
+      return '<div class="row ' + esc(r.kind) + '"><div class="t">' + esc(r.at.slice(0, 8)) + '</div><div><span class="w">' + esc(label) +
+        '</span><span class="x">' + esc(r.text) + '</span></div></div>';
+    }).join('');
+    if (j.live && atEnd) window.scrollTo(0, document.body.scrollHeight);
+  }).catch(function () {});
+}
+document.getElementById('calls').addEventListener('click', function (e) {
+  var a = e.target.closest('a[data-call]'); if (!a) return; e.preventDefault();
+  chosen = a.dataset.call; lastRows = ''; list();
+});
+document.getElementById('quiet').addEventListener('change', function (e) {
+  document.getElementById('rows').classList.toggle('hide-quiet', !e.target.checked);
+});
+list();
+setInterval(function () { if (document.visibilityState === 'visible') (live && chosen === live ? show : list)(); }, 3000);
+setInterval(function () { if (document.visibilityState === 'visible') list(); }, 15000);
+</script>
+</body>
+</html>

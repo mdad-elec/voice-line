@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 
@@ -25,6 +26,69 @@ BIG = ("pr", "commit", "push", "merge", "deploy")
 RESULT_CUT = 300            # a tool result in a page of read_session
 TURN_CUT = 4000             # ... in one whole turn (at=)
 READ_MAX_CHARS = 16000      # hard character budget for a multi-turn read_session page (~4k tokens)
+QUIET_REPLIES = {"NO_REPLY", "HEARTBEAT_OK"}     # a routine check's "nothing to say": not news
+STALL_S = 900.0             # a turn quiet this long without an end has stopped (as transcript.running reads it)
+_LAUNCH = re.compile(r"(?s)^Async agent launched\b.*?agentId:\s*([A-Za-z0-9]+)|running in background with ID:\s*([A-Za-z0-9]+)")
+_STILL = re.compile(r"(?i)waiting on its own background work|still running")
+
+
+def _stall_tag(line):
+    """A stall line without its changing age: the same stall is told once."""
+    return re.sub(r"\d+ (h \d+ )?min ago", "", line)
+
+
+def failed_end(t):
+    """A finished turn that ended on a failure -> a short line, else None: its last tool call's result was an error (the
+    session gave up there). Told under «Failed», ahead of plain finished work."""
+    if not t["ended"] or not t["tools"]:
+        return None
+    last = t["tools"][-1]
+    r = t["results"].get(last.get("id"))
+    if not (r and r.get("error")):
+        return None
+    n = sum(1 for x in t["results"].values() if x.get("error"))
+    what = f'{last.get("name")} ({X.clip(last.get("what") or "", 60)})' if last.get("what") else str(last.get("name"))
+    more = f" ({n} failed calls in that turn)" if n > 1 else ""
+    return f"ended on a failed {what}: {X.clip(r.get('text') or '', 120)}{more}"
+
+
+def unfinished(evs, now, stall_s=STALL_S):
+    """What a session left unfinished -> [line]: its last turn stopped without ending and has been quiet longer than
+    `stall_s` (the process died, hung or was interrupted mid-work), and background work it started (an agent, a
+    background command) that never came back, or whose last notice says it is still waiting on its own work."""
+    out = []
+    ts_ = X.turns(evs)
+    if ts_ and (ts_[-1]["user"] or ts_[-1]["said"] or ts_[-1]["tools"]) and not ts_[-1]["ended"] \
+            and now - ts_[-1]["last"] > stall_s:        # (a notice of background work alone is no work of its own)
+        t = ts_[-1]
+        last = ""
+        if t["tools"]:
+            tl = t["tools"][-1]
+            last = f"; its last step: {tl['name']}" + (f" ({X.clip(tl['what'], 100)})" if tl["what"] else "")
+        elif t["said"]:
+            last = f"; it last wrote «{X.clip(t['said'][-1], 120)}»"
+        out.append(f"stopped mid-work {X.age(now - t['last'])} ago and never finished that turn"
+                   + (f" (asked «{X.clip(t['user'], 100)}»)" if t["user"] else "") + last)
+    tools = {e["id"]: e for e in evs if e["k"] == "tool"}
+    started = {}
+    for e in evs:
+        if e["k"] == "result" and not e["error"]:
+            m = _LAUNCH.search(e["text"] or "")
+            if m:
+                started[m.group(1) or m.group(2)] = (e["at"], tools.get(e["id"]))
+    for e in evs:
+        if started and e["k"] in ("result", "notice", "user", "said"):     # (an agent's hand-back as a message)
+            for task in [t for t in started if f'from="{t}"' in (e.get("text") or "")]:
+                del started[task]
+        if e["k"] == "bg" and e["task"] in started:
+            if _STILL.search(e["summary"] or "") and len(e["result"] or "") < 600:      # (a progress notice, not its report)
+                started[e["task"]] = (e["at"], started[e["task"]][1])
+            else:
+                del started[e["task"]]
+    for _task, (at, tool) in sorted(started.items(), key=lambda kv: kv[1][0]):
+        what = X.clip((tool or {}).get("what") or "background work", 100)
+        out.append(f"background work «{what}» last heard from {X.age(now - at)} ago and never reported finished")
+    return out
 
 
 def _short(path):
@@ -88,6 +152,8 @@ class Digester:
         self.opencode = {}              # id -> (updated, events)
         self.unseen = {}                # (cli, id) -> [events] not yet given by watch()
         self.told = set()               # (key, prompt) already told as waiting on this call
+        self.stalls_told = set()        # (key, line head) already told as stopped unfinished (in the seed or an update)
+        self.last_head = None           # the head of the last seed (what was new at the last pick-up), for /calls
         self.warmed = None              # when the last refresh ended (None: never; the first pass is the slow one)
         self.mu = threading.Lock()
 
@@ -175,7 +241,8 @@ class Digester:
         s = self.meta(key)
         writer = (wmap or {}).get(sid) if wmap is not None else None
         waits = self.orch.waits_of(cli, sid, evs=all_evs, meta=s, writer=writer) if hasattr(self.orch, "waits_of") else []
-        if not evs and not run and not waits:
+        stalls = [] if run else unfinished(all_evs, now)[:3]
+        if not evs and not run and not waits and not stalls:
             return None
         h = self.orch.handle(cli, sid)
         state, w = self.orch.state_of(cli, sid, writers=wmap, meta=s)
@@ -192,6 +259,8 @@ class Digester:
                 lines.append(f"  its last reply asked you: «{q}»")
         if run:
             lines.append(f"  {run}")
+        for u in stalls:
+            lines.append(f"  UNFINISHED: {u}")
         aim = s.first if s and s.first and s.first != s.title else ""
         prompts = [e["text"] for e in evs if e["k"] == "user"]
         if aim or prompts:
@@ -209,7 +278,7 @@ class Digester:
         if run or now - last < ACTIVE_S:
             lines += self.deep(all_evs, self.active_tokens * 4)
         weight = (3 if run else 0) + (2 if any(c[k] for k in BIG) or c["failures"] else 0) + (1 if c["bg"] else 0) + \
-            (5 if waits else 0)
+            (5 if waits else 0) + (4 if stalls else 0)
         return weight, last, lines
 
     @staticmethod
@@ -246,11 +315,23 @@ class Digester:
             clis = {k[0] for k in ks}
             writers = {c: self.orch._writers(c) for c in clis}
             ds = [d for d in (self.digest(k, since, now, writers=writers) for k in ks) if d]
+            head = self.news(ks, since, now, writers)
+        self.last_head = [f"(at the pick-up of {X.hm(now)})"] + head
         ds.sort(key=lambda d: (-d[0], -d[1]))
-        out = [f"## Active and recent sessions: what each did since the last call ({X.hm(since)}; now {X.hm(now)})",
-               "From each session's own transcript, running and most consequential first. read_session for the whole "
-               "story (since=, full=true)."]
-        budget, used, shown = budget_tokens * 4, 0, 0
+        budget = budget_tokens * 4
+        if sum(len(x) + 1 for x in head) > budget * 0.6:        # (the head first, but within part of the budget)
+            kept, size = [], 0
+            for ln in head:
+                if size + len(ln) + 1 > budget * 0.6 - 40:
+                    kept.append("- … (more: list_sessions)")
+                    break
+                kept.append(ln)
+                size += len(ln) + 1
+            head = kept
+        out = head + [f"## Active and recent sessions: what each did since the last call ({X.hm(since)}; now {X.hm(now)})",
+                      "From each session's own transcript, running and most consequential first. read_session for the "
+                      "whole story (since=, full=true)."]
+        shown = 0
         used = sum(len(x) + 1 for x in out)
         for _w, _last, lines in ds:
             block = sum(len(x) + 1 for x in lines)
@@ -273,6 +354,58 @@ class Digester:
         if not ds:
             out.append("No session did anything since then.")
         return "\n".join(out)
+
+    def news(self, ks, since, now, writers=None):
+        """The head of the seed: what is new since the last call the caller heard, by what it means for him: waiting on him,
+        failed, stopped unfinished, finished, running now. Each session once, under its most pressing state."""
+        cats = {"wait": [], "failed": [], "stalled": [], "done": [], "run": []}
+        for key in ks:
+            evs = self.events(key)
+            if not evs:
+                continue
+            cli, sid = key
+            s = self.meta(key)
+            wmap = (writers or {}).get(cli)
+            label = f'{self.orch.handle(cli, sid)} "{X.clip(s.name() if s else sid, 60)}"'
+            waits = self.orch.waits_of(cli, sid, evs=evs, meta=s, writer=(wmap or {}).get(sid)) \
+                if hasattr(self.orch, "waits_of") else []
+            run = X.running(evs, now)
+            if waits:
+                cats["wait"].append(f"- {label}: {waits[0].line(now)}")
+                continue
+            stalls = [] if run else unfinished(evs, now)
+            if stalls:
+                cats["stalled"].append(f"- {label}: " + "; ".join(stalls[:2]))
+                continue
+            if run:
+                cats["run"].append(f"- {label}: {run}")
+                continue
+            ex = [t for t in X.turns(evs) if X.is_exchange(t)]
+            if ex and ex[-1]["ended"] and ex[-1]["last"] >= since and \
+                    not (ex[-1]["said"] and ex[-1]["said"][-1].strip() in QUIET_REPLIES):
+                t = ex[-1]
+                said = f": «{X.clip(t['said'][-1], 160)}»" if t["said"] else ""
+                bad = failed_end(t)
+                if bad:
+                    cats["failed"].append(f"- {label} at {X.hm(t['last'])}: {bad}{said}")
+                else:
+                    cats["done"].append(f"- {label} finished at {X.hm(t['last'])}{said}")
+        out = [f"## New since the last call you heard ({X.hm(since)}, {X.age(now - since)} ago)",
+               "Told first, in this order; stopped-unfinished work is news even when nothing runs."]
+        empty = []
+        for k, title in (("wait", "Waiting on you"), ("failed", "Failed"), ("stalled", "Stopped unfinished"),
+                         ("done", "Finished since then"),
+                         ("run", "Running now")):
+            if not cats[k]:
+                empty.append(title.lower())
+                continue
+            out.append(f"{title}:")
+            out += cats[k][:8]
+            if len(cats[k]) > 8:
+                out.append(f"- … {len(cats[k]) - 8} more (list_sessions)")
+        if empty:
+            out.append("None: " + ", ".join(empty) + ".")
+        return out
 
     def driven_tools(self):
         """The new tool calls of the terminal sessions the talker drives on this call (it sent to them), read now from
@@ -309,6 +442,8 @@ class Digester:
             self.unseen.clear()
         self.told = {(k, w.tool_id or w.what) for k in self.keys() for w in
                      (self.orch.waits_of(*k, evs=self.events(k)) if hasattr(self.orch, "waits_of") else [])}
+        now = self.orch.clock()
+        self.stalls_told = {(k, _stall_tag(u)) for k in self.keys() for u in unfinished(self.events(k), now)}
 
     # ------------------------------------------------------------------------------------------- during a call
     def watch(self, refresh=True):
@@ -339,6 +474,25 @@ class Digester:
             if ends:
                 out.append(f"{h}: its turn ended.")
         out += self.waits_news()
+        out += self.stalls_news(mine)
+        return out
+
+    def stalls_news(self, mine=()):
+        """Sessions (not my runs) that stopped unfinished since the call began, once each per call."""
+        now = self.orch.clock()
+        out = []
+        for key in self.keys():
+            if key in mine:
+                continue
+            evs = self.events(key)
+            if X.running(evs, now):
+                continue
+            for u in unfinished(evs, now):
+                tag = (key, _stall_tag(u))
+                if tag in self.stalls_told:
+                    continue
+                self.stalls_told.add(tag)
+                out.append(f"{self.orch.handle(*key)} stopped unfinished: {u}. (tell the caller)")
         return out
 
     def waits_news(self):

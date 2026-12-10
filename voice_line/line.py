@@ -628,6 +628,8 @@ class Line:
         self.telemetry.update_entries(len(lines))
         if self.call_rec is not None:
             self.call_rec.add("update from the computer", f"{len(lines)} entries, {len(beside)} of my sentences beside them")
+            for ln in lines[:20]:               # (what it said, so the call's record shows what the line was told)
+                self.call_rec.add("update entry", ln[:400])
 
     def said_beside(self):
         """One answer to one ask, on the phone side: my own sentences on this call, from the call record (not from memory),

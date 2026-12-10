@@ -164,6 +164,27 @@ call, most important first (finished, failed, a PR, a commit or deploy, backgrou
 waiting for the caller, what is running now), in two or three spoken sentences, then an offer of more; or, briefly, that
 nothing happened.
 
+### New since the last call you heard (the seed's head)
+
+The seed opens with what is new since the last call the caller heard, by what it means for him: work waiting on him,
+work that stopped unfinished, what finished, what is running now (`Digester.news`). "The last call" is the last call in
+which a sentence of mine sounded (`talker.was_heard`): a call that dropped before its pick-up sounded told him nothing,
+so it does not shorten the window. (The 2026-12-09 22:44Z call greeted with "nothing new has finished": the call before
+it lasted 10 s and sounded nothing, so the window was 2 minutes.)
+
+Stopped unfinished (`digest.unfinished`) is either a turn with work of its own (a prompt, words, a tool call) that has
+been quiet over 15 minutes without an end (the process died, hung or was stopped mid-work), or background work the
+session launched (`Async agent launched … agentId`, `running in background with ID`) that never came back: no task
+notification, or only progress notices ("waiting on its own background work" with no report), and no hand-back
+message. Claude Code sessions run headless write no `turn_duration`; a reply with `stop_reason` `end_turn` ends the turn
+there. It is told at every pick-up until it changes, and once per call as an update when a session stops during the call.
+
+### What the line heard, said and did (/calls)
+
+`/calls/?k=…` (the call page's "Log" link), on the phone or a computer: every call's record row by row (heard, said, not
+said, the tools I called, each update the computer gave me with its entries), live during a call; what my own work runs
+now, where, and how to open it; and the head of the last pick-up. Read only, key-protected like the page, secrets masked.
+
 ### Reading a whole session
 
 `read_session` reads the full transcript, not only replies: by time (`since`, `before`) or the last `turns`
