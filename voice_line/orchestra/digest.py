@@ -37,6 +37,21 @@ def _stall_tag(line):
     return re.sub(r"\d+ (h \d+ )?min ago", "", line)
 
 
+def failed_end(t):
+    """A finished turn that ended on a failure -> a short line, else None: its last tool call's result was an error (the
+    session gave up there). Told under «Failed», ahead of plain finished work."""
+    if not t["ended"] or not t["tools"]:
+        return None
+    last = t["tools"][-1]
+    r = t["results"].get(last.get("id"))
+    if not (r and r.get("error")):
+        return None
+    n = sum(1 for x in t["results"].values() if x.get("error"))
+    what = f'{last.get("name")} ({X.clip(last.get("what") or "", 60)})' if last.get("what") else str(last.get("name"))
+    more = f" ({n} failed calls in that turn)" if n > 1 else ""
+    return f"ended on a failed {what}: {X.clip(r.get('text') or '', 120)}{more}"
+
+
 def unfinished(evs, now, stall_s=STALL_S):
     """What a session left unfinished -> [line]: its last turn stopped without ending and has been quiet longer than
     `stall_s` (the process died, hung or was interrupted mid-work), and background work it started (an agent, a
@@ -341,9 +356,9 @@ class Digester:
         return "\n".join(out)
 
     def news(self, ks, since, now, writers=None):
-        """The head of the seed: what is new since the last call the caller heard, by what it means for him: finished,
-        stopped unfinished, waiting on him, running now. Each session once, under its most pressing state."""
-        cats = {"wait": [], "stalled": [], "done": [], "run": []}
+        """The head of the seed: what is new since the last call the caller heard, by what it means for him: waiting on him,
+        failed, stopped unfinished, finished, running now. Each session once, under its most pressing state."""
+        cats = {"wait": [], "failed": [], "stalled": [], "done": [], "run": []}
         for key in ks:
             evs = self.events(key)
             if not evs:
@@ -370,11 +385,16 @@ class Digester:
                     not (ex[-1]["said"] and ex[-1]["said"][-1].strip() in QUIET_REPLIES):
                 t = ex[-1]
                 said = f": «{X.clip(t['said'][-1], 160)}»" if t["said"] else ""
-                cats["done"].append(f"- {label} finished at {X.hm(t['last'])}{said}")
+                bad = failed_end(t)
+                if bad:
+                    cats["failed"].append(f"- {label} at {X.hm(t['last'])}: {bad}{said}")
+                else:
+                    cats["done"].append(f"- {label} finished at {X.hm(t['last'])}{said}")
         out = [f"## New since the last call you heard ({X.hm(since)}, {X.age(now - since)} ago)",
                "Told first, in this order; stopped-unfinished work is news even when nothing runs."]
         empty = []
-        for k, title in (("wait", "Waiting on you"), ("stalled", "Stopped unfinished"), ("done", "Finished since then"),
+        for k, title in (("wait", "Waiting on you"), ("failed", "Failed"), ("stalled", "Stopped unfinished"),
+                         ("done", "Finished since then"),
                          ("run", "Running now")):
             if not cats[k]:
                 empty.append(title.lower())

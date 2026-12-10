@@ -34,7 +34,7 @@ UPDATE_RULE = ("(I speak only if the caller would want to hear it now, in my own
                "call do not already hold. Otherwise I reply exactly [silent] and nothing else.)")
 PICKUP = ("(call note: the call has started (call {call}). The caller is on the phone now and hears only what I say. "
           "Before they ask, I greet them and tell them what is new since the last call they heard, from the head of my "
-          "seed («New since the last call you heard»), in its order: work waiting on them, work that stopped "
+          "seed («New since the last call you heard»), in its order: work waiting on them, work that failed, work that stopped "
           "unfinished (when it stopped and what was left), what finished, then what is running now; naming each piece "
           "of work by what it is about, in two to four short spoken sentences; then I offer more. Only when every list "
           "there says none do I say nothing new happened. \"Nothing is running\" never stands alone: if work stopped "

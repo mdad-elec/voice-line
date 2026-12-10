@@ -66,6 +66,23 @@ class Unfinished(unittest.TestCase):
         self.assertEqual(DG._stall_tag(DG.unfinished(evs, NOW)[0]), DG._stall_tag(DG.unfinished(evs, NOW + 7200)[0]))
 
 
+class FailedEnd(unittest.TestCase):
+    def test_a_turn_that_ended_on_a_failed_call_is_failed(self):
+        evs = [ev("user", NOW - H, text="run the backtest"), tool(NOW - H + 1, "t1", what="python bt.py"),
+               ev("result", NOW - H + 2, id="t1", text="Traceback: KeyError 'px'", error=True),
+               ev("said", NOW - H + 3, text="The backtest crashed."), ev("end", NOW - H + 4)]
+        got = DG.failed_end(X.turns(evs)[-1])
+        self.assertIn("ended on a failed Bash (python bt.py)", got)
+        self.assertIn("KeyError", got)
+
+    def test_a_failure_it_recovered_from_is_not(self):
+        evs = [ev("user", NOW - H, text="x"), tool(NOW - H + 1, "t1"),
+               ev("result", NOW - H + 2, id="t1", text="boom", error=True), tool(NOW - H + 3, "t2"),
+               ev("result", NOW - H + 4, id="t2", text="ok", error=False), ev("end", NOW - H + 5)]
+        self.assertIsNone(DG.failed_end(X.turns(evs)[-1]))
+        self.assertIsNone(DG.failed_end(X.turns([ev("user", NOW, text="x"), ev("end", NOW + 1)])[-1]))
+
+
 class HeadlessTurnsEnd(unittest.TestCase):
     def test_a_reply_that_ends_its_turn_is_an_end(self):
         rows = [{"type": "user", "timestamp": "2026-12-09T10:00:00Z", "message": {"content": "go"}},
