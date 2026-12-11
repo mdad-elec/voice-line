@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import dataclasses as dc
 import json
+import re
 import shutil
 import time
 
@@ -187,7 +188,10 @@ class Claude(Adapter):
             out.append(("control_reply", r.get("request_id") or "", ok, "" if ok else str(r.get("error") or "refused")[:300]))
         elif t == "control_cancel_request":
             out.append(("ask_cancel", ev.get("request_id") or ""))
-        elif t == "result":
+        elif t != "result" and "<task-notification>" in line:     # (background work it started told its end, as the CLI puts it out)
+            m = re.search(r"<status>\s*([a-z_]+)", line)
+            out.append(("bg_note", m.group(1) if m else ""))
+        if t == "result":
             ok = ev.get("subtype") == "success" and not ev.get("is_error")
             detail = "" if ok else (ev.get("result") or ev.get("subtype") or "error")
             out.append(("end", "finished" if ok else "failed", str(detail)[:300]))

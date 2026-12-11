@@ -76,7 +76,6 @@ TAKEOVER = ("(call note: the talker before you on this call stopped: its provide
             "usage limit, then carry on. The call so far, from its record:\n{record}\n"
             "The caller's last words, not answered yet: «{words}»)")
 BUSY_STALE_S = 900.0        # a tool call counts as running at most this long after the last line of the session's record
-TOOL_FRESH_S = 6.0          # a tool call is shown as what is going on for this long after it started (a quick one has no result to wait for)
 THINKING_FRESH_S = 8.0      # the talker's thinking is shown for this long after its last piece
 ACTIVITY_CHARS = 90         # the line under the orb: the end of the thinking, about this many characters
                             # (a session that died in the middle of a tool call writes no result)
@@ -404,11 +403,10 @@ class Line:
         self.thinking_at = now
 
     def activity(self, now=None):
-        """What the work under the orb is doing now, in a few words: the tool call running (or just started), else the
-        talker's latest thinking, else None (the page then says "Thinking")."""
+        """The line under the orb, in a few words: the talker's latest thinking, else None (the page then says "Thinking"
+        while I work, nothing otherwise). Tool calls are not here: they show as their own rows under the orb (tool_lines),
+        and putting the same words in this line too showed every tool call twice."""
         now = time.monotonic() if now is None else now
-        if self.tools and (self.tools_running(now) or now - self.tools[-1]["seen"] < TOOL_FRESH_S):
-            return self.tools[-1]["text"]
         if self.thinking_text and now - self.thinking_at < THINKING_FRESH_S:
             words = " ".join(self.thinking_text.split())
             if len(words) > ACTIVITY_CHARS:

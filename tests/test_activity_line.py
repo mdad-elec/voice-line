@@ -1,6 +1,6 @@
-"""What the page shows under the orb while work goes on (mdad 2026-12-11: a sound in a long silence, and nothing on screen
-to tell thinking from a tool call): the tool call running or just started, else the talker's latest thinking, else nothing
-(the page then says "Thinking")."""
+"""The line under the orb while work goes on (mdad 2026-12-11: a sound in a long silence, and nothing on screen to tell
+thinking from a tool call): the talker's latest thinking, else nothing (the page then says "Thinking"); tool calls have
+their own rows under the orb."""
 import pathlib
 import sys
 import types
@@ -22,17 +22,13 @@ class ActivityLine(unittest.TestCase):
     def test_nothing_known_says_nothing(self):
         self.assertIsNone(stub().activity(100.0))
 
-    def test_a_running_tool_call_is_what_is_shown(self):
+    def test_tool_calls_are_not_repeated_in_the_line_they_have_their_own_rows(self):
+        # (on screen 2026-12-11 the tool's words showed twice under the orb: its row and this line)
         s = stub(running=True)
-        s.tools.append({"id": 1, "kind": "read", "text": "Reading rtc.py", "seen": 10.0})
-        s.note_thinking("weighing it up", now=99.0)
-        self.assertEqual(s.activity(100.0), "Reading rtc.py")
-
-    def test_a_tool_call_just_started_is_shown_even_with_no_result_to_wait_for(self):
-        s = stub()
-        s.tools.append({"id": 1, "kind": "read", "text": "Listing sessions", "seen": 98.0})
-        self.assertEqual(s.activity(100.0), "Listing sessions")
-        self.assertIsNone(s.activity(98.0 + L.TOOL_FRESH_S + 0.1))
+        s.tools.append({"id": 1, "kind": "read", "text": "Reading rtc.py", "seen": 99.0})
+        self.assertIsNone(s.activity(100.0))
+        s.note_thinking("weighing it up", now=99.5)
+        self.assertEqual(s.activity(100.0), "Thinking: weighing it up")
 
     def test_otherwise_the_latest_thinking_ending_on_a_whole_word(self):
         s = stub()

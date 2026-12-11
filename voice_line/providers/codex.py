@@ -160,6 +160,7 @@ class CodexForkTalker:
         if not self._idle.wait(TURN_END_WAIT_S):     # (one turn at a time; its end told first, within the bound)
             self._give_up()
         self._cut, self._text, self._tries, self._said = False, text, 0, 0
+        self._acked = self._ack_spoken = False     # (the line's own acknowledgement this turn; then the talker's own one)
         self._idle.clear()
         try:
             self._run()
@@ -220,6 +221,10 @@ class CodexForkTalker:
         self.running = False
 
     def _sentence(self, text):
+        if getattr(self, "_acked", False) and not getattr(self, "_ack_spoken", False):
+            self._ack_spoken = True
+            if claude._ACK_LIKE.match(text.strip()):
+                return              # (I already said it when the tool call started)
         self._said += 1
         self.on_sentence(text)
 
@@ -256,6 +261,14 @@ class CodexForkTalker:
                 self.ready_at = time.monotonic() - self.started_at
             elif t == "item.completed" and item.get("type") == "agent_message" and not self._cut:
                 self._say(item.get("text", ""))
+            elif (t == "item.started" and item.get("type") in ("command_execution", "mcp_tool_call") and not self._said
+                  and not getattr(self, "_acked", False) and not self._cut):
+                # (a tool call before any word: say something now, while it runs, not after it with the result)
+                self._acked = True
+                self.on_sentence(claude.ack_for(item.get("tool") or "shell"))
+                if item.get("type") == "command_execution" and item.get("id") not in seen:
+                    seen.add(item.get("id"))
+                    self.on_tool("shell", {"command": item.get("command", "")})
             elif t in ("item.started", "item.completed") and item.get("type") == "command_execution" and item.get("id") not in seen:
                 seen.add(item.get("id"))
                 self.on_tool("shell", {"command": item.get("command", "")})
