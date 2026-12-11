@@ -1406,7 +1406,7 @@ function tPct(x) { return x == null ? '–' : x.toFixed(1) + '%'; }
 function tTok(n) { return n == null ? '–' : n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n); }
 function tUse(u) { return u ? tTok(u.input) + ' in, ' + tTok(u.cached) + ' cached, ' + tTok(u.output) + ' out' : '–'; }
 function drawTele() {
-	if (!tele || TELE_OFF) { teleEl.classList.remove('on'); return; }
+	if (!tele || TELE_OFF) { teleEl.classList.remove('on'); column.style.paddingTop = ''; return; }
 	var n = tele.net, t = tele.turn, u = tele.usage || {}, p = tele.pickup || {}, rows = [];
 	var net = n ? 'rtt ' + tMs(n.rtt_ms) + ' · loss in ' + tPct(n.loss_in_pct) + ' out ' + tPct(n.loss_out_pct) + ' · jitter in ' + tMs(n.jitter_in_ms) + ' out ' + tMs(n.jitter_out_ms) + (n.path ? ' · ' + n.path : '') : 'measuring…';
 	var turn = 'no turn yet';
@@ -1425,6 +1425,8 @@ function drawTele() {
 	teleEl.textContent = '';
 	rows.forEach(function (r) { teleEl.appendChild(el('span', 'k', r[0])); teleEl.appendChild(el('span', 'v', r[1])); });
 	teleEl.classList.add('on');
+	/* the conversation starts below the numbers, so they never sit over its first lines (a narrow phone: they overlapped) */
+	column.style.paddingTop = teleEl.offsetHeight + 'px';
 }
 
 /* ---------- numbers, only with ?t=1 ---------- */

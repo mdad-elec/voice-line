@@ -27,6 +27,18 @@ HERE = pathlib.Path(__file__).resolve().parent
 _END = re.compile(r"([.!?])\s+")
 SILENT = "[silent]"         # the talker's way to say nothing; never spoken, wherever it appears
 _WORD = re.compile(r"\w")
+# The line's own acknowledgement when the talker calls a tool before saying anything (mdad 2026-12-11: "on it" came only
+# after the work, with the result). Its own short acknowledgement that then comes first in the reply is not said again.
+ACK_DO, ACK_LOOK = "On it.", "Let me check."
+DO_TOOLS = ("send_message", "start_session", "fork_session", "run_command", "stop_session", "answer_prompt",
+            "change_settings")
+_ACK_LIKE = re.compile(r"^(ok(ay)?[,.]?\s*)?(on it|let me (check|look|see)( that| now)?|checking( now)?|one (moment|sec(ond)?)|"
+                       r"sure|got it)[.!]?$", re.I)
+
+
+def ack_for(tool):
+    """The acknowledgement for a turn whose first act is this tool call: doing for the ones that act, looking for reads."""
+    return ACK_DO if any(tool.endswith(t) for t in DO_TOOLS) else ACK_LOOK
 _BRACKET = re.compile(r"[\[\]]")
 
 
@@ -176,7 +188,9 @@ class ForkTalker:
         self.on_thinking = on_thinking or (lambda text: None)    # the talker's thinking as it streams (shown under the orb, never spoken)
         self.text_seen = False
         self.p = None
-        self.speech = Speech(on_sentence, on_tag)
+        self.acked = self.ack_spoken = False    # (this turn: the line said its own acknowledgement / then the talker's first)
+        self._say_sentence = on_sentence
+        self.speech = Speech(self._sentence, on_tag)
         self.in_turn = self.turn_started = False
         self._pending_turns = 0
         self._write_lock = threading.Lock()
@@ -207,9 +221,18 @@ class ForkTalker:
     def alive(self):
         return self.p is not None and self.p.poll() is None
 
+    def _sentence(self, text):
+        """A sentence of the reply -> the voice; right after my own acknowledgement, the talker's own one is not said again."""
+        if self.acked and not self.ack_spoken:
+            self.ack_spoken = True
+            if _ACK_LIKE.match(text.strip()):
+                return
+        self._say_sentence(text)
+
     def send(self, text):
         self.last_out = time.monotonic()
         self.in_turn, self.turn_started, self.text_seen = True, False, False
+        self.acked = self.ack_spoken = False
         self._write({"type": "user", "message": {"role": "user", "content": text}})
 
     def interrupt(self):
@@ -271,6 +294,12 @@ class ForkTalker:
             elif t == "stream_event":
                 self.turn_started = True
                 e = ev.get("event") or {}
+                cb = e.get("content_block") or {}
+                if (e.get("type") == "content_block_start" and cb.get("type") == "tool_use" and self.in_turn
+                        and not self.text_seen and not self.acked):
+                    # (a tool call comes before any word: say something now, before it runs, not after it with the result)
+                    self.acked = True
+                    self._say_sentence(ack_for(cb.get("name") or ""))
                 if e.get("type") == "content_block_stop" and self.in_turn:
                     self.speech.flush()             # (the block's last sentence goes now, before a tool call that follows it)
                 d = e.get("delta") or {}

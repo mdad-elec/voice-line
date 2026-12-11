@@ -55,6 +55,15 @@ class Fork_process(unittest.TestCase):
         self.assertEqual(self.said, ["Let me check.", "Two sessions are running."])
         self.assertGreater(at[1] - at[0], 0.8)          # (the first was said before the 1 s tool ran, not with the answer)
 
+    def test_a_tool_call_before_any_word_is_acknowledged_while_it_runs_and_not_again_after(self):
+        # (mdad 2026-12-11: "on it" came only after the work, together with the result)
+        at = []
+        self.t._say_sentence = lambda s: (self.said.append(s), at.append(time.monotonic()))
+        self.t.send("toolnow please")
+        self.assertTrue(wait(lambda: self.ends))
+        self.assertEqual(self.said, ["On it.", "I sent that to the build."])
+        self.assertGreater(at[1] - at[0], 0.8)      # (said as the tool started, not with the result a second later)
+
     def test_the_thinking_is_passed_on_and_never_spoken(self):
         thought = []
         self.t.on_thinking = thought.append

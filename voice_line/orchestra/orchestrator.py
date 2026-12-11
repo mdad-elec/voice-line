@@ -27,6 +27,7 @@ from . import clis as C
 from . import digest as DG
 from . import freshness as F
 from . import waiting as W
+from .. import page_state as PS
 from . import transcript as X
 from . import guide as G
 from . import keys
@@ -79,7 +80,7 @@ def _type_into(target, cli, text):
 class Orchestrator:
     def __init__(self, state_dir, *, clis=C.CLIS, on_update=None, on_busy=None, stores=None, adapters=None,
                  read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None,
-                 typer=None, oc_find=None, held_of=None, attest=True, on_event=None):
+                 typer=None, oc_find=None, held_of=None, attest=True, on_event=None, follow=None):
         self.state = pathlib.Path(state_dir)
         self.locks = self.state / "locks"
         self.clis = tuple(c for c in clis if c in C.CLIS)
@@ -96,6 +97,7 @@ class Orchestrator:
         self.held_of = held_of or (lambda sid: self.inbox_door(sid).held())
         self.held_watch = {}        # sid -> until when its record is read for a held notice about what went in
         self.on_tool = lambda name, inp: None     # (set by the line: a driven session's tool call, for the call page)
+        self.follow = follow                        # follow.Follow: a window per session I run, showing what it does (or None)
         self.driven = set()                         # (cli, id) the talker sent to or started on this call
         self.digester = None                        # (set by talker.setup: the digests, for check_topic and freshness)
         self.flagged = set()                        # (source, other, at): freshness notes already given on this call
@@ -1083,10 +1085,23 @@ class Orchestrator:
             if not getattr(run, "where_shown", False):
                 run.where_shown = True
                 self._show_where(cli, ev[1])
+                if self.follow is not None:     # (its window shows this turn from its start)
+                    self.follow.turn(cli, ev[1], self.handle(cli, ev[1]), self.title_of(f"{cli}:{ev[1]}") or run.adapter.label,
+                                     run.prompt)
             return
         if kind == "tool":                  # (the session it drives: under the orb on the call page)
             self.on_tool(ev[1], ev[2] if len(ev) > 2 else {})
+            if self.follow is not None and run.session_id:
+                for _, line in PS.tool_lines(ev[1], ev[2] if len(ev) > 2 else {}) or [("", ev[1])]:
+                    self.follow.tool(cli, run.session_id, line)
             return
+        if self.follow is not None and run.session_id:
+            if kind == "text":
+                self.follow.text(cli, run.session_id, ev[1])
+            elif kind == "ask":
+                self.follow.ask(cli, run.session_id, ev[2])
+            elif kind == "done":
+                self.follow.done(cli, run.session_id, ev[1], ev[2] or "")
         h = self.handle(cli, run.session_id) if run.session_id else f"a new {run.adapter.label} session"
         if kind == "text":
             text = " ".join(ev[1].split())

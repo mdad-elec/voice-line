@@ -150,6 +150,18 @@ def answer(text):
     if "checkfirst" in low:
         _check_first()
         return
+    if "toolnow" in low:          # (a tool call before any word, a slow tool, then the reply starting with its own "On it.")
+        emit({"type": "stream_event", "event": {"type": "message_start"}})
+        emit({"type": "stream_event", "event": {"type": "content_block_start", "index": 0,
+                                                 "content_block": {"type": "tool_use", "name": "mcp__sessions__send_message", "input": {}}}})
+        emit({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
+        emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "mcp__sessions__send_message", "input": {}}]}})
+        time.sleep(1.0)
+        emit({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "sent"}]}})
+        _text_block("On it. I sent that to the build.")
+        emit({"type": "result", "subtype": "success", "result": "On it. I sent that to the build.", "usage": {}})
+        turn_done.set()
+        return
     if "toolfirst" in low:
         emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "/x/y"}}]}})
         time.sleep(0.05)

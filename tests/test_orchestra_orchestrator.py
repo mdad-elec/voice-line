@@ -178,6 +178,36 @@ class Tools(Base):
                                                                  "command": "goal", "args": "off"}))
         self.assertNotIn(key, self.orch.goals)
 
+    def test_each_session_i_run_gets_one_window_that_follows_what_it_does(self):
+        # (mdad 2026-12-11: the sessions run in the background with no window; open them where he can follow along)
+        from voice_line.orchestra import follow as FW
+        opened = []
+        self.orch.follow = FW.Follow(self.dir / "follow", opener=lambda path, title: opened.append((path, title)))
+        h = self.orch.handle("claude", CID)
+        self.orch.call("send_message", {"session": h, "text": "first job"})
+        self.assertTrue(self.updated(rf"^{h} finished"))
+        self.orch.call("send_message", {"session": h, "text": "second job"})
+        self.assertTrue(wait(lambda: "second job" in self.prompts()))
+        self.assertTrue(wait(lambda: "turn finished" in (self.dir / "follow" / f"claude-{CID}.log").read_text().split("second job", 1)[-1]))
+        log = (self.dir / "follow" / f"claude-{CID}.log").read_text()
+        self.assertEqual(len(opened), 1)                        # (one window per session, however many turns)
+        self.assertEqual(opened[0][0], self.dir / "follow" / f"claude-{CID}.log")
+        self.assertTrue(opened[0][1].startswith(h))
+        self.assertIn("▶ asked: first job", log)
+        self.assertIn("▶ asked: second job", log)
+        self.assertIn("echo: first job", log)                   # (what it wrote)
+        self.assertIn("· ", log)                                # (its tool call)
+        self.assertEqual(log.count("■ turn finished"), 2)
+
+    def test_a_window_that_cannot_open_never_stops_the_work(self):
+        from voice_line.orchestra import follow as FW
+        def boom(path, title):
+            raise OSError("no terminal")
+        self.orch.follow = FW.Follow(self.dir / "follow", opener=boom)
+        h = self.orch.handle("claude", CID)
+        self.assertIn("sent to", self.orch.call("send_message", {"session": h, "text": "carry on"}))
+        self.assertTrue(self.updated(rf"^{h} finished"))
+
     def test_steer_cuts_a_running_claude_turn_short_with_its_own_priority_now(self):
         h = self.orch.handle("claude", CID)
         self.orch.call("send_message", {"session": h, "text": "slow work"})
