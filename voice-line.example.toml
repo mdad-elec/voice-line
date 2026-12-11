@@ -122,9 +122,10 @@ model = ""
 # only the call's own tool calls (the talker's). Variable: VOICE_LINE_ORCHESTRA_SESSION_TOOLS.
 #session_tools = false
 # Open a terminal window for each session the talker runs, showing live what it was asked, its tool calls, what it
-# writes and when it waits for an OK (macOS: Terminal, which asks once to let the line control it). The sessions run
-# headless either way; the windows only show them. Variable: VOICE_LINE_ORCHESTRA_SHOW_SESSIONS.
-#show_sessions = false
+# writes and when it waits for an OK (macOS: Terminal, which asks once to let the line control it). On by default;
+# off: no windows. The sessions run headless either way; the windows only show them, and closing one changes nothing.
+# Variable: VOICE_LINE_ORCHESTRA_SHOW_SESSIONS.
+#show_sessions = true
 # A turn of a session the talker runs that puts out nothing at all for this long has hung and is ended. Long, because
 # one slow command (a build, a test run, a remote check) can be silent for minutes; the talker's own bound is
 # copy.silent_turn_s. Unit: s. Variable: VOICE_LINE_ORCHESTRA_SESSION_QUIET_S.

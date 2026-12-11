@@ -386,6 +386,24 @@ class Orchestrator:
         except Exception:  # noqa: BLE001
             return {}
 
+    def t_show_session(self, session):
+        """Open a window on the caller's screen that follows a session (orchestra.show_sessions)."""
+        cli, sid = self.resolve(session)
+        h = self.handle(cli, sid)
+        if self.follow is None:
+            return "session windows are off in the line's settings (orchestra.show_sessions)."
+        w = self._writers(cli).get(sid)
+        if w is not None and getattr(w, "kind", "") == "terminal":
+            return f"{h} is already open in a terminal of its own on the screen."
+        try:
+            recent = self.t_read_session(session, turns=3)
+        except Exception:  # noqa: BLE001 (the window opens anyway)
+            recent = ""
+        title = self.title_of(f"{cli}:{sid}") or self.adapters[cli].label
+        if self.follow.show(cli, sid, h, title, recent):
+            return f"opened a window for {h} on the screen: its recent exchanges, then what it does from now on."
+        return f"{h} already has its window open."
+
     def t_read_session(self, session, turns=None, since=None, before=None, full=None, at=None):
         cli, sid = self.resolve(session)
         n = max(1, min(int(turns or self.read_turns), 40))

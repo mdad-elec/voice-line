@@ -199,6 +199,17 @@ class Tools(Base):
         self.assertIn("· ", log)                                # (its tool call)
         self.assertEqual(log.count("■ turn finished"), 2)
 
+    def test_show_session_opens_a_window_for_any_session_once_with_its_recent_exchanges(self):
+        from voice_line.orchestra import follow as FW
+        opened = []
+        h = self.orch.handle("codex", XID)
+        self.assertIn("off", self.orch.call("show_session", {"session": h}))      # (no windows when the setting is off)
+        self.orch.follow = FW.Follow(self.dir / "follow", opener=lambda path, title: opened.append(title))
+        self.assertIn("opened a window", self.orch.call("show_session", {"session": h}))
+        self.assertIn("already has its window", self.orch.call("show_session", {"session": h}))
+        self.assertEqual(len(opened), 1)
+        self.assertIn("--- recent ---", (self.dir / "follow" / f"codex-{XID}.log").read_text())
+
     def test_a_window_that_cannot_open_never_stops_the_work(self):
         from voice_line.orchestra import follow as FW
         def boom(path, title):

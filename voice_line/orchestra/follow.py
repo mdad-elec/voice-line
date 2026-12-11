@@ -69,6 +69,23 @@ class Follow:
             except Exception as x:  # noqa: BLE001 (a window that cannot open never stops the work)
                 self.log(f"follow window: {type(x).__name__}: {x}")
 
+    def show(self, cli, sid, handle, title, recent=""):
+        """Open the window for any session on request (one I did not start too): its recent exchanges first, then what
+        it does from now on when I run it. -> True when a window was opened now, False when it already had one."""
+        if (cli, sid) in self.opened:
+            return False
+        self._write(cli, sid, f"\n=== {handle} · {title} · {cli} session {sid} ===\n"
+                              f"(opened on request; what I run in it from now on shows here, live)")
+        if recent:
+            self._write(cli, sid, "--- recent ---\n" + recent.strip() + "\n--- now ---")
+        with self.mu:
+            self.opened.add((cli, sid))
+        try:
+            self.opener(self.path(cli, sid), f"{handle} · {title}")
+        except Exception as x:  # noqa: BLE001
+            self.log(f"follow window: {type(x).__name__}: {x}")
+        return True
+
     def tool(self, cli, sid, line):
         self._write(cli, sid, f"[{_now()}]   · {line}")
 

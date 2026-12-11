@@ -125,9 +125,10 @@ SCHEMA = [
                      "reaches the talker between turns."),
         "session_tools": S(False, "bool", "", "Under the orb (and as tool sounds): also the tool calls of the sessions "
                            "the talker sent work to on the call. Off: only the call's own tool calls (the talker's)."),
-        "show_sessions": S(False, "bool", "", "Open a terminal window for each session the talker runs, showing live what "
+        "show_sessions": S(True, "bool", "", "Open a terminal window for each session the talker runs, showing live what "
                             "it was asked, its tool calls, what it writes and when it waits for an OK (macOS: Terminal, which asks "
-                            "once to let the line control it). The sessions run headless either way; the windows only show them."),
+                            "once to let the line control it). On by default; off: no windows. The sessions run headless "
+                            "either way; the windows only show them, and closing one changes nothing."),
         "session_quiet_s": S(900.0, "float", "s", "A turn of a session the talker runs that puts out nothing at all for this "
                              "long has hung and is ended. Long, because one slow command (a build, a test run, a remote check) "
                              "can be silent for minutes; the talker's own bound is copy.silent_turn_s."),

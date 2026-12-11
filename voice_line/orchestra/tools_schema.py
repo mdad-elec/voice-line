@@ -13,6 +13,12 @@ TOOLS = {
                        "in the title or first prompt, or folder. older=true reaches sessions older than the index shows.",
         "properties": {"cli": {"type": "string", "enum": list(CLIS)}, "query": {"type": "string"},
                        "folder": {"type": "string"}, "limit": {"type": "integer"}, "older": {"type": "boolean"}}},
+    "show_session": {
+        "description": "Open a window on the caller's screen that follows a session: its recent exchanges, then live what "
+                       "it is asked, its tool calls, what it writes and when it waits for an OK. Sessions I run open one by "
+                       "themselves; this opens one for any session the caller wants to watch.",
+        "properties": {"session": {"type": "string", "description": "handle (c3) or cli:id"}},
+        "required": ["session"]},
     "read_session": {
         "description": "Read a session's full transcript, a page at a time: its state, model, effort, permission mode, "
                        "folder and running turn, then its exchanges (the user's prompts, its replies, tool calls counted; "

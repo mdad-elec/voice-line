@@ -22,6 +22,10 @@ import time
 
 from .. import system
 
+BG_NUDGES = 3           # a turn that ends with its own background work still running is sent on to wait for it, this often
+BG_WAIT = ("Your background work ({n}) is still running, and this process ends when your turn ends, which would stop it "
+           "unfinished. Wait for it to finish now (block on its output with the task-output tools, or poll its output "
+           "files), then report what it found. Do not start anything new.")
 CLOSE_GRACE_S = 2.0     # stream-json (Claude Code): stdin stays open this long after a turn's result with nothing new, so
                         # input the CLI queued itself (a command or a message that came after the turn) starts its next turn
 
@@ -51,6 +55,7 @@ class Run:
         self.end = None                     # (status, detail) from the CLI's own end event
         self.done = threading.Event()
         self.tools, self.texts = 0, []
+        self.bg_open, self.bg_nudges = 0, 0      # background work it started and not yet told ended; times sent on to wait
         self.asks = {}                      # request_id -> (tool, input, extra): the CLI waits for each answer
         self.replies = {}                   # request_id -> [Event, ok, why]: a control request of mine awaiting its reply
         self.started = time.time()
@@ -295,10 +300,16 @@ class Run:
             self.on_event(self, ev)
         elif kind == "tool":
             self.tools += 1
+            inp = ev[2] if len(ev) > 2 and isinstance(ev[2], dict) else {}
+            if str(inp.get("run_in_background", "")).lower() in ("true", "1"):
+                self.bg_open += 1           # (background work it started: its process must outlive the turn)
             self.on_event(self, ev)
         elif kind == "ask":
             self.asks[ev[1]] = (ev[2], ev[3], ev[4], time.time())
             self.on_event(self, ev)
+        elif kind == "bg_note":
+            if ev[1] in ("completed", "failed", "stopped", "killed", "error", "cancelled", ""):
+                self.bg_open = max(0, self.bg_open - 1)
         elif kind == "control_reply":
             slot = self.replies.get(ev[1])
             if slot is not None:
@@ -308,6 +319,14 @@ class Run:
             if self.asks.pop(ev[1], None) is not None:
                 self.on_event(self, ev)
         elif kind == "end":
+            # (mdad 2026-12-11: sessions "keep stopping unfinished". A turn that launched background work (an agent or a shell
+            # run in the background) and then ended had its process closed 2 s later, which killed that work; Claude Code
+            # recorded "didn't finish before the previous session ended". The run is sent on, in the same process, to wait
+            # for it and report.)
+            if (ev[1] == "finished" and self.bg_open > 0 and self.bg_nudges < BG_NUDGES and self.adapter.live_input
+                    and self.steer(BG_WAIT.format(n=f"{self.bg_open} task{'s' if self.bg_open != 1 else ''}"))):
+                self.bg_nudges += 1
+                return
             with self._w:
                 self.end = (ev[1], ev[2])
             if self.adapter.prompt_via == "stream":
