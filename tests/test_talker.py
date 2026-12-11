@@ -55,6 +55,14 @@ class Fork_process(unittest.TestCase):
         self.assertEqual(self.said, ["Let me check.", "Two sessions are running."])
         self.assertGreater(at[1] - at[0], 0.8)          # (the first was said before the 1 s tool ran, not with the answer)
 
+    def test_the_thinking_is_passed_on_and_never_spoken(self):
+        thought = []
+        self.t.on_thinking = thought.append
+        self.t.send("thinksfirst please")
+        self.assertTrue(wait(lambda: self.ends))
+        self.assertEqual("".join(thought), "I should read the open pull requests first.")
+        self.assertEqual(self.said, ["I heard you.", "Here is my answer."])
+
     def test_a_turn_with_no_text_says_nothing(self):
         self.t.send("stay silent please")
         self.assertTrue(wait(lambda: self.ends))

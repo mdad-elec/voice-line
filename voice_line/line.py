@@ -76,6 +76,9 @@ TAKEOVER = ("(call note: the talker before you on this call stopped: its provide
             "usage limit, then carry on. The call so far, from its record:\n{record}\n"
             "The caller's last words, not answered yet: «{words}»)")
 BUSY_STALE_S = 900.0        # a tool call counts as running at most this long after the last line of the session's record
+TOOL_FRESH_S = 6.0          # a tool call is shown as what is going on for this long after it started (a quick one has no result to wait for)
+THINKING_FRESH_S = 8.0      # the talker's thinking is shown for this long after its last piece
+ACTIVITY_CHARS = 90         # the line under the orb: the end of the thinking, about this many characters
                             # (a session that died in the middle of a tool call writes no result)
 
 
@@ -231,6 +234,7 @@ class Line:
         self.session_busy = False       # the working session is in a turn (any line of its record but a turn end)
         self.there_why = ""             # why the working session is away (the door's word), for the page
         self.tools, self.tools_n = collections.deque(maxlen=page_state.TOOL_KEEP), 0
+        self.thinking_text, self.thinking_at = "", -1e9    # the talker's latest thinking (shown under the orb, never spoken)
         self.core = C.Core(transcript.load())
         self.mouth = None
         self.log = log or (lambda *a: None)
@@ -389,7 +393,28 @@ class Line:
         if cfg.make is not None:        # (another provider's copy: providers.codex.CodexForkTalker)
             return cfg.make(call, sentence, end, self.log, tool, usage, tag)
         return claude.ForkTalker(cfg.command(call), sentence, end, log=self.log, on_tool=tool, on_usage=usage,
-                                 on_text=first_text, on_tag=tag)
+                                 on_text=first_text, on_tag=tag, on_thinking=live(self.note_thinking))
+
+    def note_thinking(self, text, now=None):
+        """(the talker's reader thread) A piece of the talker's thinking: kept, the latest only, for the line under the orb."""
+        now = time.monotonic() if now is None else now
+        if now - self.thinking_at > THINKING_FRESH_S:
+            self.thinking_text = ""
+        self.thinking_text = (self.thinking_text + text)[-400:]
+        self.thinking_at = now
+
+    def activity(self, now=None):
+        """What the work under the orb is doing now, in a few words: the tool call running (or just started), else the
+        talker's latest thinking, else None (the page then says "Thinking")."""
+        now = time.monotonic() if now is None else now
+        if self.tools and (self.tools_running(now) or now - self.tools[-1]["seen"] < TOOL_FRESH_S):
+            return self.tools[-1]["text"]
+        if self.thinking_text and now - self.thinking_at < THINKING_FRESH_S:
+            words = " ".join(self.thinking_text.split())
+            if len(words) > ACTIVITY_CHARS:
+                words = "…" + words[-ACTIVITY_CHARS:].split(" ", 1)[-1]
+            return "Thinking: " + words
+        return None
 
     def _switch_talker(self):
         """The talker's turn ended on its provider's usage limit: the next talker of copy.fallback takes the call over,

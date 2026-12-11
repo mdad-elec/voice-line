@@ -536,7 +536,7 @@ function drawView(v) {
 	if (partialEl && lastHeId !== partialBase) dropPartial();
 	else if (partialEl) column.appendChild(partialEl);
 	chatState.working = !!v.thinking;
-	chatState.activity = null;
+	chatState.activity = v.activity || null;
 	chatState.connector = null;
 }
 
