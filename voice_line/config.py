@@ -165,6 +165,21 @@ SCHEMA = [
         "offline": S(True, "bool", "", "Never reach the model hub at run time (sets HF_HUB_OFFLINE and "
                      "TRANSFORMERS_OFFLINE). Fetch the models first."),
     }),
+    ("speaker", "Speaker verification: answer only enrolled voices (a video or TV in the room is not taken)", {
+        "on": S(False, "bool", "", "Check each caller turn against the enrolled voices (voice-line voice enroll) and do not "
+                "take a turn that matches none. Until a voice is enrolled every turn is taken and the longer ones are kept "
+                "to enrol from."),
+        "model": S("~/.local/share/voice-line/models/speaker/voxceleb_resnet34_LM.onnx", "path", "", "The voice-print "
+                   "model (WeSpeaker ResNet34-LM, CC-BY-4.0; voice-line fetch-models gets it when speaker.on)."),
+        "voices_dir": S("~/.config/voice-line/voices", "path", "", "The enrolled voices, one NAME.npy each."),
+        "threshold": S(0.5, "float", "", "A turn is taken when its voice print's cosine similarity with an enrolled voice "
+                       "reaches this (same speaker on test speech: 0.83-0.89; different speakers: at most 0.55). Each check "
+                       "logs its score, to tune it."),
+        "min_s": S(1.0, "float", "s", "Turns shorter than this are taken unchecked (a print of under a second is not "
+                   "reliable, and a missed \"stop\" costs more than a stray word)."),
+        "collect": S(20, "int", "turns", "Until a voice is enrolled, the newest this many turns of 1.5 s or more are kept "
+                     "for enrolment (under the line's state folder, voices-collect/)."),
+    }),
     ("speech", "The line's voice", {
         "voice": S("alba", "str", "", "The Pocket TTS voice. alba is CC-BY-4.0; see THIRD_PARTY.md before choosing "
                    "another (some voices are non-commercial)."),

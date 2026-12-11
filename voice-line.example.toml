@@ -173,6 +173,28 @@ model = ""
 # Variable: VOICE_LINE_MODELS_OFFLINE.
 #offline = true
 
+# ---- Speaker verification: answer only enrolled voices (a video or TV in the room is not taken)
+[speaker]
+# Check each caller turn against the enrolled voices (voice-line voice enroll) and do not take a turn that matches
+# none. Until a voice is enrolled every turn is taken and the longer ones are kept to enrol from. Variable:
+# VOICE_LINE_SPEAKER_ON.
+#on = false
+# The voice-print model (WeSpeaker ResNet34-LM, CC-BY-4.0; voice-line fetch-models gets it when speaker.on). Variable:
+# VOICE_LINE_SPEAKER_MODEL.
+#model = "~/.local/share/voice-line/models/speaker/voxceleb_resnet34_LM.onnx"
+# The enrolled voices, one NAME.npy each. Variable: VOICE_LINE_SPEAKER_VOICES_DIR.
+#voices_dir = "~/.config/voice-line/voices"
+# A turn is taken when its voice print's cosine similarity with an enrolled voice reaches this (same speaker on test
+# speech: 0.83-0.89; different speakers: at most 0.55). Each check logs its score, to tune it. Variable:
+# VOICE_LINE_SPEAKER_THRESHOLD.
+#threshold = 0.5
+# Turns shorter than this are taken unchecked (a print of under a second is not reliable, and a missed "stop" costs
+# more than a stray word). Unit: s. Variable: VOICE_LINE_SPEAKER_MIN_S.
+#min_s = 1.0
+# Until a voice is enrolled, the newest this many turns of 1.5 s or more are kept for enrolment (under the line's
+# state folder, voices-collect/). Unit: turns. Variable: VOICE_LINE_SPEAKER_COLLECT.
+#collect = 20
+
 # ---- The line's voice
 [speech]
 # The Pocket TTS voice. alba is CC-BY-4.0; see THIRD_PARTY.md before choosing another (some voices are
