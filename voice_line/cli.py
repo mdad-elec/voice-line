@@ -59,6 +59,10 @@ def _parser():
     so.add_argument("--play", action="store_true", help="play them on this machine, at the line's levels")
     so.add_argument("--set", dest="set_name", metavar="NAME", help="this set instead of sounds.set")
     so.add_argument("--state", metavar="LIST", help="only these states, comma-separated")
+    v = sub.add_parser("voice", help="speaker verification: enrol, list, remove or test voices (speaker.on)")
+    v.add_argument("action", choices=["enroll", "list", "remove", "test"])
+    v.add_argument("name", nargs="?", help="the voice's name (enroll, remove)")
+    v.add_argument("--wav", nargs="*", default=None, help="enroll/test from these WAV files instead of the kept call turns")
     d = sub.add_parser("doctor", help="check the line: configuration, sessions, held messages, CLIs, services, models, key")
     d.add_argument("--fix", action="store_true", help="add the settings an older configuration file lacks (backed up first)")
     r = sub.add_parser("restart", help="restart the line and WebRTC services, waiting for any active call to finish first")
@@ -123,6 +127,9 @@ def main(argv=None):
     elif a.command == "fetch-models":
         from . import fetch_models
         return fetch_models.main(cfg, yes=a.yes)
+    elif a.command == "voice":
+        from . import voice_cmd
+        return voice_cmd.main(cfg, a.action, a.name, a.wav)
     elif a.command == "check-config":
         print(f"# configuration file: {cfg.source or 'none (defaults and VOICE_LINE_* variables only)'}")
         print(config.render(cfg))

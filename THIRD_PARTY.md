@@ -130,3 +130,7 @@ Installed or downloaded by whoever reruns the comparison; nothing of these is in
 | psutil | memory measurement helper in the LiveKit environment | 7.2.2 | BSD-3-Clause | pip |
 | ESC-50 (Piczak 2015), 160 clips: coughing, keyboard typing, engine, car horn | noise bursts in the caller audio | as published | **CC BY-NC 3.0** (non-commercial) | Downloaded by the user, never committed. Neither the clips nor sessions mixed from them may be redistributed commercially. |
 | Pocket TTS voices marius, javert (CC0) and george, vera, fantine (VCTK, CC-BY) | the synthetic callers' voices | as in Pocket TTS 4.0.1 | CC0 / CC-BY | Caller audio is generated locally by `benchmarks/harness/make_sessions.py` and not committed. |
+
+## WeSpeaker ResNet34-LM (speaker verification, only with speaker.on)
+
+https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM, CC-BY-4.0. A voice-print model by WeSpeaker (wenet-e2e), trained on VoxCeleb; downloaded by `voice-line fetch-models` only when `speaker.on` is true.

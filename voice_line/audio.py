@@ -12,6 +12,7 @@ speech (one voice stream per utterance). The page protocol is the one the WebRTC
 from __future__ import annotations
 
 import asyncio
+import pathlib
 import json
 import collections
 from dataclasses import dataclass
@@ -182,6 +183,21 @@ def voiced_level_db(windows, vad_on=None):
     vad_on = E.VAD_ON if vad_on is None else vad_on
     es = [x[1] for x in windows if x[2] >= vad_on] or [x[1] for x in windows]
     return round(10.0 * math.log10(max(sum(es) / len(es), 1e-12)), 1)
+
+
+SPEAKER = {}
+
+
+def speaker_gate(log=lambda *a: None):
+    """speaker.on: the one speaker-verification gate (speaker.Gate), made on first use; off: None."""
+    if not CFG.speaker.on:
+        return None
+    if "g" not in SPEAKER:
+        from . import speaker as SP
+        SPEAKER["g"] = SP.Gate(pathlib.Path(CFG.speaker.model).expanduser(), CFG.speaker.voices_dir,
+                               pathlib.Path(CFG.line.state_dir).expanduser() / "voices-collect",
+                               threshold=CFG.speaker.threshold, min_s=CFG.speaker.min_s, collect=CFG.speaker.collect, log=log)
+    return SPEAKER["g"]
 
 
 PARTIAL_EVERY_S = CFG.hearing.partial_every_s   # a reading of the caller's open turn for the page this often
@@ -1030,6 +1046,15 @@ class Audio:
             self.reader_busy = False
             near, near_any = self.turn_near.popleft() if self.turn_near else (None, None)
             self.prepare_voice()
+            gate = speaker_gate(self.log)
+            if gate is not None:                # (speaker.on: a voice that is not enrolled is not taken, e.g. a video)
+                taken, why = await asyncio.get_running_loop().run_in_executor(None, gate.check, audio)
+                self.log(f"speaker: {why}")
+                if not taken:
+                    ev = K.decide(acoustic, tuple(readings), caller_floor_secs=C.YIELD_SECS).evidence
+                    self.log(f"hearing not admitted: {why}")
+                    self.emit(C.HearingUncertain({**ev, "reason": why, "clarify": False}, more=more))
+                    continue
             self._emit_hearing(acoustic, tuple(readings), more, t_end, near=near, near_any=near_any)
             try:                                # (measured beside, never acted on; no words in the log)
                 m = NF.shadow(acoustic, tuple(readings), list(done_s), C.YIELD_SECS)

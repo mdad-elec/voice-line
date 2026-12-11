@@ -43,6 +43,10 @@ LICENCES = """Licences of what will be downloaded:
 """
 
 
+SPEAKER = ("Wespeaker/wespeaker-voxceleb-resnet34-LM", "f0c48c298fd835726c27956a5d617bad7115627e", "voxceleb_resnet34_LM.onnx")
+SPEAKER_LICENCE = "CC-BY-4.0: WeSpeaker ResNet34-LM trained on VoxCeleb. Credit WeSpeaker (wenet-e2e) and the VoxCeleb authors."
+
+
 def main(cfg, yes=False):
     hub = pathlib.Path(cfg.models.hf_home) / "hub"
     parakeet = pathlib.Path(cfg.models.parakeet_dir)
@@ -64,6 +68,14 @@ def main(cfg, yes=False):
     for name in files:
         print(f"fetching {repo}@{rev[:8]}  {name}", flush=True)
         hf_hub_download(repo, name, revision=rev, local_dir=str(parakeet))
+    if cfg.speaker.on:                      # (speaker verification: the voice-print model, only when it is on)
+        target = pathlib.Path(cfg.speaker.model).expanduser()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        repo, rev, name = SPEAKER
+        print(f"fetching {repo}@{rev[:8]}  {name}  ({SPEAKER_LICENCE})", flush=True)
+        got = pathlib.Path(hf_hub_download(repo, name, revision=rev, local_dir=str(target.parent)))
+        if got != target:
+            got.replace(target)
     print(f"""
 Done. The line loads these from models.hf_home ({cfg.models.hf_home}) and models.parakeet_dir ({parakeet}),
 with models.offline = true. Credits to keep with any copy you distribute are in THIRD_PARTY.md.""")
