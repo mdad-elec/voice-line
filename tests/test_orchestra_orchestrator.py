@@ -131,6 +131,53 @@ class Tools(Base):
         self.assertEqual(self.prompts(), ["slow work"])         # (one process: nothing was resumed)
         self.assertEqual(self.steers(), [("use the other file", None)])     # (the CLI's own default: no priority)
 
+    def test_a_message_for_a_run_whose_input_closed_waits_for_its_end_without_holding_the_caller(self):
+        # (mdad 2026-12-11: sends to a lingering run blocked 60 s each, then failed "kept starting and ending")
+        h = self.orch.handle("claude", CID)
+        self.orch.call("send_message", {"session": h, "text": "slow work"})
+        self.assertTrue(wait(lambda: self.orch.busy()))
+        run = self.orch.runs[("claude", CID)]
+        run.steer = lambda text, priority=None: False       # (its input has closed: the process is ending)
+        t0 = time.monotonic()
+        ans = self.orch.call("send_message", {"session": h, "text": "then the tests"})
+        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertEqual(ans, f"sent to {h}: it is finishing its turn and takes this as its next one.")
+        self.assertTrue(wait(lambda: "then the tests" in self.prompts(), 15))
+        self.assertEqual(self.prompts(), ["slow work", "then the tests"])
+
+    def test_a_goal_for_a_cli_without_a_remote_goal_is_kept_by_me_and_sends_it_on(self):
+        # (mdad 2026-12-11: no goal could be set on Antigravity / Codex sessions from the call)
+        h = self.orch.handle("codex", XID)
+        old = O.GOAL_MAX_TURNS
+        O.GOAL_MAX_TURNS = 2
+        try:
+            ans = self.orch.call("run_command", {"session": h, "command": "goal", "args": "make the tests pass"})
+            self.assertTrue(ans.startswith(f"{h} is on that goal now"), ans)
+            self.assertTrue(self.updated(rf"^{h} took 2 turns on its goal"), self.updates)
+        finally:
+            O.GOAL_MAX_TURNS = old
+        goal_turns = [x for x in self.prompts() if x.startswith("Keep going toward this goal: make the tests pass")]
+        self.assertEqual(len(goal_turns), 2)
+        self.assertNotIn(("codex", XID), self.orch.goals)
+
+    def test_a_kept_goal_ends_when_the_session_leads_with_goal_done_and_off_clears_it(self):
+        class Run:
+            texts = ["Not yet, the GOAL DONE marker comes later."]
+        key = ("codex", XID)
+        self.orch.goals[key] = ["ship it", 1]
+        sent = []
+        self.orch._goal_turn = lambda cli, sid: sent.append(sid) or "sent"
+        self.orch._goal_after(Run(), key, "x1", "finished")      # (a quote of the marker is not the end)
+        self.assertEqual(sent, [XID])
+        Run.texts = ["GOAL DONE: all 40 tests pass, checked twice."]
+        self.orch._goal_after(Run(), key, "x1", "finished")
+        self.assertNotIn(key, self.orch.goals)
+        self.assertTrue(self.updated(r"^x1 says its goal is done: ship it"))
+        self.orch.goals[key] = ["again", 0]
+        self.assertIn("cleared", self.orch.call("run_command", {"session": self.orch.handle("codex", XID),
+                                                                 "command": "goal", "args": "off"}))
+        self.assertNotIn(key, self.orch.goals)
+
     def test_steer_cuts_a_running_claude_turn_short_with_its_own_priority_now(self):
         h = self.orch.handle("claude", CID)
         self.orch.call("send_message", {"session": h, "text": "slow work"})
