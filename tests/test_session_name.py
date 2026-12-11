@@ -194,6 +194,9 @@ class OnThePage(unittest.IsolatedAsyncioTestCase):
                 hello = json.loads(await asyncio.wait_for(ws.recv(), 10))
                 self.assertEqual(hello["type"], "hello")
                 self.assertEqual((hello["chat"]["label"], hello["chat"]["title"]), ("Voice line W", "Named session"))
+                # (the first view says whether work goes on and what it is, as every later one does: a page opened
+                # mid-work showed nothing under the orb until the work changed)
+                self.assertEqual((hello["view"]["thinking"], hello["view"]["activity"]), (False, None))
                 (d / "door" / "name").write_text("Renamed session\n")
                 for _ in range(50):                                  # (the protocol line is ready at once; wait if not)
                     await ws.send(json.dumps({"type": "call_start", "ua": "test"}))

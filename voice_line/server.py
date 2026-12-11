@@ -422,10 +422,15 @@ class Server:
         busy = ln.call_rec is not None and bool(ln.core.call) and (ln.thinking(now) or ln.tools_running(now))
         return busy, (ln.activity(now) if busy else None)
 
-    def _view(self):
-        self.view_due = False
+    def view(self):
+        """The view the page draws: the call's rows, with whether work goes on and what it is (working)."""
         v = self.line.core.screen(tail=40)
         v["thinking"], v["activity"] = self.working_sent = self.working()
+        return v
+
+    def _view(self):
+        self.view_due = False
+        v = self.view()
         for p in list(self.pages):
             p.post(v)
 
@@ -441,7 +446,7 @@ class Server:
 
     def hello(self):
         return {"type": "hello", "chat": {"title": self.title, "label": CFG.line.label, "ready": True, "error": None}, "rows": [],
-                "view": self.line.core.screen(tail=40), "ready": self.ready["audio"], "protocol_only": NO_AUDIO,
+                "view": self.view(), "ready": self.ready["audio"], "protocol_only": NO_AUDIO,
                 "readiness": self.readiness(), "tools": self.tools_message()}
 
     def current_call(self, page):
