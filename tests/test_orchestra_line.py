@@ -193,12 +193,14 @@ class LineDelivers(unittest.TestCase):
         self.assertTrue(sent[0].rstrip().endswith(T.UPDATE_RULE))
         self.assertNotIn("before the call", sent[0])
 
-    def test_the_working_sound_follows_the_runs(self):
+    def test_runs_in_the_background_are_not_thinking(self):
         self.line.feed(C.CallStart("c1"))
         self.assertTrue(wait(lambda: (self.look(), not self.line.turn_open)[1]))
         self.assertFalse(self.line.thinking())
         self.busy[0] = True
-        self.assertTrue(self.line.thinking())
+        # (work running in the background is shown, never thinking: it kept the orb and the sound on all call long)
+        self.assertFalse(self.line.thinking())
+        self.assertTrue(self.line.background())
 
     def test_callers_words_carry_the_orchestra_rule(self):
         self.line.feed(C.CallStart("c1"))

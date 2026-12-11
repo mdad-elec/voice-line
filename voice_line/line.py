@@ -938,16 +938,20 @@ class Line:
                 self.tools_open = 0
 
     def thinking(self, now=None):
-        """The work goes on with no tool call running: the copy is in a turn, or the working session is in one (seen in
-        its record lately)."""
+        """I am working on what the caller said, with no tool call running: the copy is in a turn, or (one working session)
+        that session is in one (seen in its record lately). Sessions I started that run on in the background are NOT
+        thinking (background): they run for hours, and counting them kept the orb and the thinking sound on all call long
+        (mdad 2026-12-11: "it's like you're in a constant thinking state")."""
         now = time.monotonic() if now is None else now
         if self.tools_running(now):
             return False
         f = self.fork
         copy = f is not None and self.call_rec is not None and (bool(getattr(f, "in_turn", False)) or self.turn_open)
-        if self.talker.work_busy is not None and self.call_rec is not None and self.talker.work_busy():
-            return True
         return copy or (self.session_busy and now - self.session_seen < BUSY_STALE_S and self.core.there is not False)
+
+    def background(self):
+        """Sessions I started or sent work to are running (orchestra): shown quietly under the orb, never as thinking."""
+        return bool(self.talker.work_busy is not None and self.call_rec is not None and self.talker.work_busy())
 
     def tools_running(self, now=None):
         """A tool call of the working session is running: started, no result yet, its record written to lately (a session

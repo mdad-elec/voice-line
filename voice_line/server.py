@@ -419,8 +419,10 @@ class Server:
         started) and what it is now (line.activity), or None for the page's plain "Thinking"."""
         now = time.monotonic() if now is None else now
         ln = self.line
-        busy = ln.call_rec is not None and bool(ln.core.call) and (ln.thinking(now) or ln.tools_running(now))
-        return busy, (ln.activity(now) if busy else None)
+        call = ln.call_rec is not None and bool(ln.core.call)
+        busy = call and (ln.thinking(now) or ln.tools_running(now))
+        # (sessions running in the background: their latest step is shown quietly, with no thinking orb and no sound)
+        return busy, (ln.activity(now) if busy or (call and ln.background()) else None)
 
     def view(self):
         """The view the page draws: the call's rows, with whether work goes on and what it is (working)."""
