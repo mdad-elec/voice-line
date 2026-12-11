@@ -27,6 +27,28 @@ RESULT_CUT = 300            # a tool result in a page of read_session
 TURN_CUT = 4000             # ... in one whole turn (at=)
 READ_MAX_CHARS = 16000      # hard character budget for a multi-turn read_session page (~4k tokens)
 QUIET_REPLIES = {"NO_REPLY", "HEARTBEAT_OK"}     # a routine check's "nothing to say": not news
+# The line's own nudge to a session it runs ("your background work is still running", runs.BG_WAIT) starts a turn whose
+# reply is about the nudge, not the work: never the headline. (2026-12-11: the fast-trader session wrote "Codex's verdict
+# is NO-GO", then answered three nudges; the pick-up quoted only "Nothing I started is still running", and the caller
+# was never told the verdict.)
+LINE_NUDGES = ("Your background work (",)
+OUTSIDE_S = 5.0                 # watched folders and outside Codex runs are looked at this often
+VERDICT = re.compile(r"\b(NO[- ]GO|GO|verdict|review(?:ed)?|reply|replied|blockers?|PASS(?:ED)?|FAIL(?:ED)?|approved|rejected)\b",
+                     re.I)
+
+
+def headline(ex):
+    """-> (the exchange whose words say what came of the work, its last words) for a session's latest exchanges: the last
+    one not started by the line's own nudge, else the last."""
+    nudged, prev = [], False
+    for t in ex:                            # (its answer can land in a turn of its own, with no prompt, after the nudge's)
+        prev = str(t["user"]).startswith(LINE_NUDGES) or (prev and not t["user"])
+        nudged.append(prev)
+    for t, n in zip(reversed(ex), reversed(nudged)):
+        if t["said"] and not n and t["said"][-1].strip() not in QUIET_REPLIES:
+            return t, t["said"][-1]
+    t = ex[-1] if ex else None
+    return t, (t["said"][-1] if t and t["said"] else "")
 STALL_S = 900.0             # a turn quiet this long without an end has stopped (as transcript.running reads it)
 # A launch is the WHOLE result's own opening line (an agent launch, a background command), never text quoted further in:
 # 2026-12-10 a `grep` whose output held another transcript's "running in background with ID: …" was told as stalled work.
@@ -158,6 +180,7 @@ class Digester:
         self.stalls_told = set()        # (key, line head) already told as stopped unfinished (in the seed or an update)
         self.last_head = None           # the head of the last seed (what was new at the last pick-up), for /calls
         self.warmed = None              # when the last refresh ended (None: never; the first pass is the slow one)
+        self.outside = None             # outside.Outside: reply files in watched folders, Codex runs outside the sessions
         self.mu = threading.Lock()
 
     def floor(self, now=None):
@@ -387,14 +410,20 @@ class Digester:
             if ex and ex[-1]["ended"] and ex[-1]["last"] >= since and \
                     not (ex[-1]["said"] and ex[-1]["said"][-1].strip() in QUIET_REPLIES):
                 t = ex[-1]
-                said = f": «{X.clip(t['said'][-1], 160)}»" if t["said"] else ""
+                ht, words = headline([x for x in ex if x["last"] >= since] or ex[-1:])
+                big = bool(VERDICT.search(words or ""))
+                said = f": «{X.clip(words, 320 if big else 160)}»" if words else ""
                 bad = failed_end(t)
                 if bad:
                     cats["failed"].append(f"- {label} at {X.hm(t['last'])}: {bad}{said}")
+                elif big:                   # (a verdict, a review, a reply: what the caller waits on, first)
+                    cats["done"].insert(0, f"- {label} finished at {X.hm(t['last'])} WITH A RESULT{said}")
                 else:
                     cats["done"].append(f"- {label} finished at {X.hm(t['last'])}{said}")
         out = [f"## New since the last call you heard ({X.hm(since)}, {X.age(now - since)} ago)",
                "Told first, in this order; stopped-unfinished work is news even when nothing runs."]
+        if self.outside is not None:        # (reply files and outside runs: the head's first news)
+            out += self.outside.news(since, now)
         empty = []
         for k, title in (("wait", "Waiting on you"), ("failed", "Failed"), ("stalled", "Stopped unfinished"),
                          ("done", "Finished since then"),
@@ -475,7 +504,11 @@ class Digester:
                 if line:
                     out.append(line)
             if ends:
-                out.append(f"{h}: its turn ended.")
+                words = said[-1]["text"] if said else ""
+                if words and VERDICT.search(words):
+                    out.append(f"{h} finished its turn WITH A RESULT: «{X.clip(words, 400)}» (tell the caller now, first)")
+                else:
+                    out.append(f"{h}: its turn ended.")
         out += self.waits_news()
         out += self.stalls_news(mine)
         return out
@@ -631,7 +664,7 @@ class Warm:
 
     def start(self):
         def loop():
-            last = tools = 0.0
+            last = tools = outside = 0.0
             while not self._stop.wait(0.5):
                 now = time.monotonic()
                 try:
@@ -643,6 +676,12 @@ class Warm:
                                 self.on_tool(name, inp)
                         if urgent:
                             for line in self.d.watch(refresh=False):
+                                self.on_update(line)
+                    if self.d.outside is not None and now - outside >= OUTSIDE_S:
+                        outside = now
+                        news = self.d.outside.poll()        # (between calls too: the pick-up reads files by time)
+                        if self.in_call():
+                            for line in news:
                                 self.on_update(line)
                     if self.in_call():
                         if now - last >= self.watch_s:

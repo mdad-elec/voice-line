@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import pathlib
+import shutil
 import sys
 import time
 
@@ -15,6 +16,7 @@ from . import digest as DG
 from . import guide as G
 from . import index as ix
 from . import orchestrator as O
+from . import outside as OU
 
 PROMPT = pathlib.Path(__file__).resolve().parent.parent / "prompts" / "orchestra.md"
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -32,11 +34,16 @@ TURN_RULE = ("(phone rule: I answer the caller in one short sentence, two at mos
 UPDATE_HEAD = "(from my work in progress, since the last update. None of it has been spoken on this call.)"
 UPDATE_RULE = ("(I speak only if the caller would want to hear it now, in my own voice: the answer to something they asked "
                "for, work finished, failed or stopped, or something they must answer; and only what my sentences on this "
-               "call do not already hold. Otherwise I reply exactly [silent] and nothing else.)")
+               "call do not already hold. A result comes first, before any other news and unasked: an entry marked WITH A "
+               "RESULT, a new file in a watched folder (a review's reply, a report), or an outside Codex run that ended; "
+               "I say what it concluded (the verdict and its main reasons), not only that it finished, and read the file "
+               "when the entry gives only its opening. Otherwise I reply exactly [silent] and nothing else.)")
 PICKUP = ("(call note: the call has started (call {call}). The caller is on the phone now and hears only what I say. "
           "Before they ask, I greet them and tell them what is new since the last call they heard, from the head of my "
-          "seed («New since the last call you heard»), in its order: work waiting on them, work that failed, work that stopped "
-          "unfinished (when it stopped and what was left), what finished, then what is running now; naming each piece "
+          "seed («New since the last call you heard»), in its order: replies and reports written to the watched folders and "
+          "work that finished WITH A RESULT (what it concluded: a verdict, a review's findings) first, then work waiting on "
+          "them, work that failed, work that stopped unfinished (when it stopped and what was left), what else finished, then "
+          "what is running now; naming each piece "
           "of work by what it is about, in two to four short spoken sentences; then I offer more. Only when every list "
           "there says none do I say nothing new happened. \"Nothing is running\" never stands alone: if work stopped "
           "unfinished, I say so in the same breath.)")
@@ -135,6 +142,8 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     orch.digester = digester
     if on_tool is not None:
         orch.on_tool = on_tool
+    if cfg.orchestra.watch_folders or "codex" in cfg.orchestra.clis or shutil.which("codex"):
+        digester.outside = OU.Outside(cfg.orchestra.watch_folders, own_pids=orch._own_pids)
     warm = DG.Warm(digester, on_update, in_call, watch_s=cfg.orchestra.watch_s, on_tool=orch.on_tool).start()
     atexit.register(warm.close)
     atexit.register(orch.close)          # (the line stops: its runs are interrupted, then killed)
