@@ -360,7 +360,10 @@ class Server:
                                           for t in self.line.tools]}
 
     def page_state(self):
-        """Level: the readiness and the tool lines go to every page when they changed."""
+        """Level: the readiness and the tool lines go to every page when they changed; the view, when what the work is
+        doing (thinking, its tool call, its thinking text) changed."""
+        if self.working() != getattr(self, "working_sent", None):
+            self.view_soon()
         r = self.readiness()
         if r != self.readiness_sent:
             self.readiness_sent = r
@@ -411,9 +414,18 @@ class Server:
             self.view_due = True
             asyncio.get_running_loop().call_later(0.12, self._view)
 
+    def working(self, now=None):
+        """(thinking, activity) for the page: whether work goes on in a call (the talker's turn, a tool call, work it
+        started) and what it is now (line.activity), or None for the page's plain "Thinking"."""
+        now = time.monotonic() if now is None else now
+        ln = self.line
+        busy = ln.call_rec is not None and bool(ln.core.call) and (ln.thinking(now) or ln.tools_running(now))
+        return busy, (ln.activity(now) if busy else None)
+
     def _view(self):
         self.view_due = False
         v = self.line.core.screen(tail=40)
+        v["thinking"], v["activity"] = self.working_sent = self.working()
         for p in list(self.pages):
             p.post(v)
 

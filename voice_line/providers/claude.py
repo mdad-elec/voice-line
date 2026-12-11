@@ -168,11 +168,12 @@ class ForkTalker:
     queues_mid_turn = True              # one stream for the call: the caller's next words can be written while a turn runs
 
     def __init__(self, argv, on_sentence, on_turn_end, env=None, log=lambda *a: None, on_tool=None, on_usage=None, on_text=None,
-                 on_tag=None):
+                 on_tag=None, on_thinking=None):
         self.argv, self.on_sentence, self.on_turn_end, self.env, self.log = argv, on_sentence, on_turn_end, env, log
         self.on_tool = on_tool or (lambda name, inp: None)       # the talker's own tool calls (for the call transcript)
         self.on_usage = on_usage or (lambda usage, cost: None)   # each turn's token usage (seat cost)
         self.on_text = on_text or (lambda: None)                 # the first text of each turn (the call's numbers: first token)
+        self.on_thinking = on_thinking or (lambda text: None)    # the talker's thinking as it streams (shown under the orb, never spoken)
         self.text_seen = False
         self.p = None
         self.speech = Speech(on_sentence, on_tag)
@@ -273,6 +274,8 @@ class ForkTalker:
                 if e.get("type") == "content_block_stop" and self.in_turn:
                     self.speech.flush()             # (the block's last sentence goes now, before a tool call that follows it)
                 d = e.get("delta") or {}
+                if d.get("type") == "thinking_delta" and self.in_turn and d.get("thinking"):
+                    self.on_thinking(d["thinking"])
                 if d.get("type") == "text_delta" and self.in_turn:
                     if not self.text_seen:
                         self.text_seen = True

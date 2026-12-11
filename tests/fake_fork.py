@@ -143,6 +143,10 @@ def answer(text):
         emit({"type": "result", "subtype": "success", "is_error": True, "num_turns": 1,
               "result": "Claude AI usage limit reached|1800000000", "usage": {}})
         return
+    if "thinksfirst" in low:       # (thinking streams before the reply, as Claude puts it out with thinking on)
+        for piece in ("I should read ", "the open pull requests first."):
+            emit({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                                                     "delta": {"type": "thinking_delta", "thinking": piece}}})
     if "checkfirst" in low:
         _check_first()
         return

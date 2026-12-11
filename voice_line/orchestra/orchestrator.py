@@ -41,6 +41,8 @@ ACTIVE_TURNS = 12           # read_session's default for an active session (runn
 CLAUDE_MODELS = "Claude Code takes an alias (fable, opus, sonnet, haiku) or a full model name."
 START_WAIT_S = 20.0         # start and fork wait this long for the new session's id, so the answer carries its handle
 HELD_POLL_S = 0.5           # how often a session that was sent a message through its inbox is read for a held notice
+GOAL_MAX_TURNS = 30         # a goal I keep for a session sends it on at most this many turns
+GOAL_DONE = "GOAL DONE"     # what the session says when the goal I keep for it is verified done
 WHEN = {"queue": "queue", "steer": "steer", "now": "steer", "after_turn": "queue"}     # (now, after_turn: older names)
 
 
@@ -106,6 +108,7 @@ class Orchestrator:
         self.pending = set()        # runs of new sessions whose id has not come yet
         self.queue = {}             # (cli, id) -> [text]: its next turn, where its CLI takes nothing from outside mid-turn
         self.urgent = {}            # (cli, id) -> [text]: to send the moment its interrupted turn has stopped (steer, no steer)
+        self.goals = {}             # (cli, id) -> [goal, turns sent]: a goal I keep for a CLI that takes /goal only on its screen
         self.settings = {}          # (cli, id) -> Settings: for its next turn
         self.folders = {}           # (cli, id) -> the folder a session started here runs in
         self.terminal_wait = {}     # (cli, id) -> [text]: kept from before a restart (pending.json); goes in at once
@@ -534,9 +537,17 @@ class Orchestrator:
                 said = self._to_run(cli, sid, h, run, text, mode)
                 if said:
                     return said
-                run.done.wait(10.0)         # (its input is closed: the process is ending, the next turn is a resume)
-                time.sleep(0.05)
-                continue
+                # (its input is closed: the process is ending. The message waits for its end, which sends it as the next
+                # turn (_done). Waiting here for the end instead held the caller in silence up to a minute per send while a
+                # process lingered, then failed with "kept starting and ending"; mdad heard 70 s and 130 s silences.)
+                with self.mu:
+                    ending = self.runs.get(key) is run
+                    if ending:
+                        (self.urgent if mode == "steer" else self.queue).setdefault(key, []).append(text)
+                if ending:
+                    self._save_pending()
+                    return f"sent to {h}: it is finishing its turn and takes this as its next one."
+                continue                    # (it ended meanwhile: the message goes in now)
             try:
                 return self._go_in(cli, sid, text, mode)
             except Running:
@@ -879,6 +890,8 @@ class Orchestrator:
             return f"/{name} needs {a.label}'s own screen (a picker or dialog); I can't run it from here."
         key, h = (cli, sid), self.handle(cli, sid)
         self.driven.add(key)
+        if name == "goal" and where != "any":
+            return self._keep_goal(cli, sid, h, args)
         line = a.command_line(name, args)
         with self.mu:
             run = self.runs.get(key)
@@ -906,6 +919,63 @@ class Orchestrator:
                 except Held:
                     w = self._writers(cli).get(sid)
         return self._command_terminal(cli, sid, h, name, args, line, w, where)
+
+    def _keep_goal(self, cli, sid, h, goal):
+        """/goal for a CLI that takes it only typed on its own screen (Antigravity, Codex): I keep the goal myself. After
+        each turn the session finishes, I send it on toward the goal until it says the goal is verified done
+        ("GOAL DONE"), at most GOAL_MAX_TURNS turns. "off" (or no goal) clears it. (mdad 2026-12-11: no goal could be
+        set on Antigravity sessions from the call, so they went idle while he was away.)"""
+        key = (cli, sid)
+        if not goal or goal.lower() in ("off", "clear", "stop", "none"):
+            with self.mu:
+                had = self.goals.pop(key, None)
+            return f"cleared the goal I kept for {h}." if had else f"{h} has no goal of mine to clear."
+        with self.mu:
+            self.goals[key] = [goal, 0]
+            running = key in self.runs
+        if running:
+            return f"{h} will keep going toward that goal: after each turn it finishes, I send it on until it says it is done."
+        return f"{h} is on that goal now: " + self._goal_turn(cli, sid)
+
+    def _goal_turn(self, cli, sid):
+        """The next turn toward the goal I keep for a session -> what happened."""
+        key = (cli, sid)
+        with self.mu:
+            g = self.goals.get(key)
+            if g is None:
+                return "no goal."
+            g[1] += 1
+            goal, n = g
+        text = (f"Keep going toward this goal: {goal}\nWork on the next step now. When the goal is fully done and verified, "
+                f"begin your reply with \"{GOAL_DONE}\" and say how you verified it; until then, do not stop to ask.")
+        try:
+            return self._go_in(cli, sid, text)
+        except (Running, LookupError) as x:
+            with self.mu:
+                self.queue.setdefault(key, []).append(text)
+            self._save_pending()
+            return f"it takes it as its next turn ({type(x).__name__})."
+
+    def _goal_after(self, run, key, h, status):
+        """A turn of a session I keep a goal for ended: done -> cleared and told; else the next turn toward it."""
+        with self.mu:
+            g = self.goals.get(key)
+        if g is None:
+            return
+        if any(str(t).strip().upper().startswith(GOAL_DONE) for t in run.texts):     # (it must lead with it, not quote it)
+            with self.mu:
+                self.goals.pop(key, None)
+            self.on_update(f"{h} says its goal is done: {g[0]}")
+            return
+        if status != "finished":
+            self.on_update(f"{h} {status} while on its goal; I'll send it on when it is sent a message or the goal is set again.")
+            return
+        if g[1] >= GOAL_MAX_TURNS:
+            with self.mu:
+                self.goals.pop(key, None)
+            self.on_update(f"{h} took {GOAL_MAX_TURNS} turns on its goal without saying it is done; I stopped sending it on.")
+            return
+        self.on_update(f"{h}: sending it on toward its goal (turn {g[1] + 1}): {self._goal_turn(*key)}")
 
     def _command_terminal(self, cli, sid, h, name, args, line, w, where):
         """A command for a session another process holds: its OpenCode server, else typed into its terminal (its own
@@ -1068,6 +1138,8 @@ class Orchestrator:
                 self.queue.setdefault(key, [])[:0] = nxt
             self._save_pending()
             self.on_update(f"{h}: {len(nxt)} message(s) for its next turn kept (it failed); send again to retry.")
+        if not nxt and sid:
+            self._goal_after(run, key, h, status)
 
     def busy(self):
         with self.mu:
