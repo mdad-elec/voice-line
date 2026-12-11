@@ -87,6 +87,11 @@ class Adapter:
     def fork_argv(self, session, prompt, settings, folder=None):
         return None
 
+    def screen_argv(self, session, settings, prompt=None, new_id=None):
+        """The CLI's own interactive screen for a session (session None: a new one, prompt its first message), as the
+        caller runs it in a terminal; the session windows (desk.py) run it. None: this CLI has none the line can open."""
+        return None
+
     def new_parser(self):
         """A per-Run parser callable so concurrent runs of stateful adapters never share parse state."""
         return self.parse
@@ -127,6 +132,17 @@ class Claude(Adapter):
 
     def fork_argv(self, session, prompt, settings, folder=None):
         return self._base(settings) + ["--resume", session, "--fork-session"]
+
+    def screen_argv(self, session, settings, prompt=None, new_id=None):
+        cmd = [self.binary, "--allow-dangerously-skip-permissions"]
+        if settings.model:
+            cmd += ["--model", settings.model]
+        if settings.effort:
+            cmd += ["--effort", settings.effort]
+        if settings.permission:
+            cmd += ["--permission-mode", settings.permission]
+        cmd += ["--resume", session] if session else (["--session-id", new_id] if new_id else [])
+        return cmd + (["--", prompt] if prompt else [])
 
     def user_line(self, text, priority=None):
         """priority (Claude Code's own field on a user message, 2.1.337): None = the session's default (taken in at the
@@ -229,6 +245,16 @@ class Codex(Adapter):
     def fork_argv(self, session, prompt, settings, folder=None):
         return [self.binary, "exec", "fork", *self._conf(settings), session, "-"]
 
+    def screen_argv(self, session, settings, prompt=None, new_id=None):
+        cmd = [self.binary] + (["resume"] if session else [])
+        if settings.model:
+            cmd += ["-m", settings.model]
+        if settings.effort:
+            cmd += ["-c", f'model_reasoning_effort="{settings.effort}"']
+        if settings.permission:
+            cmd += ["-c", f'sandbox_mode="{settings.permission}"']
+        return cmd + ([session] if session else []) + ([prompt] if prompt else [])
+
     def parse(self, line):
         try:
             ev = json.loads(line)
@@ -288,6 +314,13 @@ class OpenCode(Adapter):
     def resume_argv(self, session, text, settings, folder=None):
         return [self.binary, "run", *self._conf(settings), "--session", session] + \
             (["--dir", str(folder)] if folder else []) + ["--", text]
+
+    def screen_argv(self, session, settings, prompt=None, new_id=None):
+        cmd = [self.binary] + (["-m", settings.model] if settings.model else [])
+        if settings.permission in ("plan", "build", "auto"):
+            cmd += ["--agent", "plan" if settings.permission == "plan" else "build"]
+        cmd += ["--session", session] if session else []
+        return cmd + (["--prompt", prompt] if prompt else [])
 
     def fork_argv(self, session, prompt, settings, folder=None):
         return [self.binary, "run", *self._conf(settings), "--session", session, "--fork"] + \
@@ -371,6 +404,11 @@ class Agy(Adapter):
 
     def start_argv(self, folder, prompt, settings, title=None, new_id=None):
         return [self.binary, "-p", prompt, *self._conf(settings)]
+
+    def screen_argv(self, session, settings, prompt=None, new_id=None):
+        cmd = [self.binary, *self._conf(settings)[2:]]      # (no --output-format: that is print mode's)
+        cmd += ["--conversation", session] if session else []
+        return cmd + (["-i", prompt] if prompt else [])
 
     def resume_argv(self, session, text, settings, folder=None):
         return [self.binary, "-p", text, "--conversation", session, *self._conf(settings)]

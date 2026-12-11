@@ -265,6 +265,17 @@ class Tools(Base):
         self.assertTrue(self.updated(rf"^{h} wrote: echo: then the tests", 20))
         self.assertEqual(self.prompts(), ["slow job", "then the tests"])
 
+    def test_a_permission_change_on_a_running_antigravity_turn_applies_at_once(self):
+        # (2026-12-11: bypass set on an Antigravity session in its first turn was "from its next turn"; it now cuts the
+        # turn and resumes it at once with the new setting and a note to carry on)
+        self.orch.call("send_message", {"session": "agy:conv1", "text": "slow job"})
+        self.assertTrue(wait(lambda: len(self.prompts()) == 1))
+        h = self.orch.handle("agy", "conv1")
+        said = self.orch.call("set_permission", {"session": h, "permission": "bypass"})
+        self.assertIn("carries on at once with permission bypass", said)
+        self.assertTrue(wait(lambda: len(self.prompts()) == 2, 20))
+        self.assertIn("changed this session's permission to bypass", self.prompts()[1])
+
     def test_steer_goes_alone_first_and_the_rest_is_the_turn_after(self):
         self.orch.call("send_message", {"session": "agy:conv1", "text": "slow job"})
         self.assertTrue(wait(lambda: len(self.prompts()) == 1))
@@ -536,13 +547,14 @@ class OneWriter(Base):
             p.kill()
             p.wait()
 
-    def test_a_terminal_opencode_session_with_no_way_in_says_so(self):
+    def test_a_terminal_opencode_session_with_no_way_in_is_handed_to_a_fork(self):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "opencode", "-s", "ses_t"])
         try:
             self.orch.stores["opencode"] = S.OpenCodeStore(self.bins["opencode"], lambda argv, timeout=30: [
                 {"id": "ses_t", "title": "t", "updated": time.time() * 1000, "directory": "/w"}])
-            self.assertIn("no way into", self.orch.call("send_message", {"session": "opencode:ses_t", "text": "x"}))
-            self.assertEqual(self.prompts(), [])
+            # (mdad 2026-12-11: hand the work over instead of saying it can't)
+            ans = self.orch.call("send_message", {"session": "opencode:ses_t", "text": "x"})
+            self.assertIn("handed the work to a fork", ans)
         finally:
             p.kill()
             p.wait()
@@ -554,9 +566,11 @@ class OneWriter(Base):
         self.assertEqual(self.orch.call("send_message", {"session": h, "text": "x"}), f"sent to {h}: it takes it at its next step.")
         self.orch.inbox_post = lambda sid, text, priority=None: (False, "no registry file for the session")
         ans = self.orch.call("send_message", {"session": h, "text": "y"})
-        self.assertIn("no way into", ans)
-        self.assertNotRegex(ans.split("[")[0], r"busy|wait|refus|held")
-        self.assertEqual(self.prompts(), [])
+        self.assertIn("handed the work to a fork", ans)            # (no way in: a fork carries it on, never "can't")
+        self.assertNotRegex(ans.split("(")[0], r"busy|wait|refus|held")
+        self.assertTrue(wait(lambda: any(p.endswith("y") and "Handed over from" in p for p in self.prompts())))
+        fork = [x for x in logged(self.log) if "Handed over from" in (x.get("prompt") or "")][0]["argv"]
+        self.assertIn("--fork-session", fork)
 
     def test_a_second_line_on_the_machine_cannot_run_the_same_session(self):
         # (Claude Code here: the fake registers no process, so only the lock stands between the two lines; for a real

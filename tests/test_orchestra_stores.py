@@ -65,8 +65,10 @@ class Claude(unittest.TestCase):
         self.home = pathlib.Path(self.tmp.name)
         write_jsonl(self.home / ".claude/projects/-w-app" / f"{CID}.jsonl", claude_rows())
         self.store = S.ClaudeStore(self.home)
+        self._real_processes, S._processes = S._processes, lambda: []    # (this machine's own Claude processes are not the test's)
 
     def tearDown(self):
+        S._processes = self._real_processes
         self.tmp.cleanup()
 
     def test_list_reads_name_folder_model_and_state(self):
@@ -85,6 +87,15 @@ class Claude(unittest.TestCase):
         self.assertEqual([s.id for s in self.store.list()], [CID])
         write_jsonl(self.home / ".claude/projects/-w-app" / f"{CID}.jsonl", claude_rows(ended=False))
         self.assertFalse(self.store.find(CID).ended)
+
+    def test_a_process_resuming_a_session_holds_it_with_no_registry_file(self):
+        # (2026-12-11: an interactive window wrote no registry file; the line ran the session headless beside it)
+        S._processes = lambda: [(4242, f"claude --resume {CID} --dangerously-skip-permissions"),
+                                                    (4243, f"claude -p --verbose --resume=bbbbbbbb-1111-2222-3333-444444444444"),
+                                (4244, f"claude -p --resume {CID} --fork-session")]
+        w = self.store.writers()
+        self.assertEqual((w[CID].pid, w[CID].kind), (4242, "terminal"))
+        self.assertEqual(w["bbbbbbbb-1111-2222-3333-444444444444"].kind, "background")
 
     def test_a_registry_file_counts_only_with_a_live_matching_process(self):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])

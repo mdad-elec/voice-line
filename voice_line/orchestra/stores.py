@@ -123,6 +123,13 @@ def tail_rows(path, size=TAIL):
     return _lines(path, start, n - start + 1)
 
 
+_CLAUDE_HOLD = re.compile(r"(?:^|/|\s)claude(?:\s.*?)?\s(?:--resume[= ]|-r\s+|--session-id[= ])"
+                         r"([\"']?)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})")
+
+
+AGY_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
 def _processes():
     """-> [(pid, command line)] of the live processes (system.py: /proc on Linux, ps on macOS)."""
     return system.HERE.processes()
@@ -332,6 +339,21 @@ class ClaudeStore:
                 continue
             kind = d.get("kind") if d.get("kind") in ("interactive", "background") else "unknown"
             out[sid] = Writer(pid, "terminal" if kind == "interactive" else kind, str(d.get("status") or ""), "registry")
+        # (2026-12-11: an interactive `claude --resume <id>` in a Terminal window wrote no registry file, so the session looked
+        # free and the line ran it headless beside the window: two writers. A process naming the session on its command line
+        # holds it too; a print-mode one is background work, an interactive one a terminal.)
+        try:
+            procs = _processes()
+        except Exception:  # noqa: BLE001
+            procs = []
+        for pid, cmd in procs:
+            if pid in own or pid == os.getpid() or "--fork-session" in cmd:
+                continue
+            m = _CLAUDE_HOLD.search(cmd)
+            if not m or m.group(2) in out:
+                continue
+            bg = " -p " in f" {cmd} " or "--print" in cmd
+            out[m.group(2)] = Writer(pid, "background" if bg else "terminal", "", "command line")
         return out
 
 
@@ -721,10 +743,71 @@ class AgyStore:
     def find(self, sid):
         return next((s for s in self.list() if s.id == sid), None)
 
+    def last_model(self, sid):
+        """-> (model, effort) its latest model step ran on, from its own step log (each model step records an id such as
+        gemini-4-neon-xhigh: the model, then the effort), or (None, None). (2026-12-11: the line could not tell which model
+        and effort an Antigravity turn ran on, and so could not show that a setting for the next turn had applied.)"""
+        log = self.step_log(sid)
+        if not log:
+            return None, None
+        try:
+            with open(log, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 262144))
+                tail = f.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            return None, None
+        for line in reversed(tail):
+            if '"model"' not in line:
+                continue
+            try:
+                m = json.loads(line).get("model")
+            except ValueError:
+                continue
+            if m:
+                head, _, eff = str(m).rpartition("-")
+                return (str(m), eff) if head and eff in AGY_EFFORTS else (str(m), None)
+        return None, None
+
+    def turn_state(self, sid):
+        """-> (ended, marker, text) of its last turn, from its step log: ended True when the last step (system notes
+        aside) is the model's finished reply with no tool call, False when anything else is last (the caller's input,
+        a tool step, a reply still being written), None with no log; marker: the last step's index; text: the reply."""
+        log = self.step_log(sid)
+        if not log:
+            return None, None, ""
+        try:
+            with open(log, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 262144))
+                tail = f.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            return None, None, ""
+        marker = None
+        for line in reversed(tail):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict):
+                continue
+            if marker is None:
+                marker = row.get("step_index", row.get("created_at"))
+            if row.get("source") == "SYSTEM":
+                continue
+            done = (row.get("source") == "MODEL" and row.get("type") == "PLANNER_RESPONSE"
+                    and row.get("status") == "DONE" and not row.get("tool_calls"))
+            return done, marker, (str(row.get("content") or "") if done else "")
+        return None, marker, ""
+
     def read(self, sid, turns=6):
         s = self.find(sid) or (Session("agy", sid) if sid in self.own_log else None)
         if s is None:
             return None
+        model, effort = self.last_model(sid)
+        if model:                           # (what its latest turn actually ran on)
+            s.model = model
+            s.effort = effort or s.effort
         view = _read_view(s, self.own_log.get(sid, [])[-turns:])
         if not self.own_log.get(sid):
             view["note"] = "Antigravity has no export command: only turns run from this line can be read."
@@ -761,7 +844,17 @@ class AgyStore:
                 pid = next((p for p in raw_pids if p not in own_set), None)
             else:
                 pid = None
-            out[sid] = Writer(pid, "terminal", "active", "agy list + presence lock")
+            # (a print-mode process holds it as background work, with no terminal to type into: it was reported as
+            # "open in a terminal" the caller could not find, 2026-12-11)
+            kind = "terminal"
+            if pid is not None:
+                try:
+                    cmd = dict(_processes()).get(pid, "")
+                except Exception:  # noqa: BLE001
+                    cmd = ""
+                if " -p " in f" {cmd} " or "--print" in cmd:
+                    kind = "background"
+            out[sid] = Writer(pid, kind, "active", "agy list + presence lock")
         return out
 
 

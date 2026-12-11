@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import subprocess
 import threading
 import time
@@ -42,6 +43,9 @@ ACTIVE_TURNS = 12           # read_session's default for an active session (runn
 CLAUDE_MODELS = "Claude Code takes an alias (fable, opus, sonnet, haiku) or a full model name."
 START_WAIT_S = 20.0         # start and fork wait this long for the new session's id, so the answer carries its handle
 HELD_POLL_S = 0.5           # how often a session that was sent a message through its inbox is read for a held notice
+DESK_WAIT_S = 20.0          # a session's window must hold the session within this long, else it runs without one
+DESK_POLL_S = 3.0           # sessions in windows (and goals I keep for sessions held elsewhere) are looked at this often
+KEY_SETTLE_S = 1.2          # after pressing keys, the screen is read this long after
 GOAL_MAX_TURNS = 30         # a goal I keep for a session sends it on at most this many turns
 GOAL_DONE = "GOAL DONE"     # what the session says when the goal I keep for it is verified done
 WHEN = {"queue": "queue", "steer": "steer", "now": "steer", "after_turn": "queue"}     # (now, after_turn: older names)
@@ -80,7 +84,7 @@ def _type_into(target, cli, text):
 class Orchestrator:
     def __init__(self, state_dir, *, clis=C.CLIS, on_update=None, on_busy=None, stores=None, adapters=None,
                  read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None,
-                 typer=None, oc_find=None, held_of=None, attest=True, on_event=None, follow=None):
+                 typer=None, oc_find=None, held_of=None, attest=True, on_event=None, follow=None, desk=None):
         self.state = pathlib.Path(state_dir)
         self.locks = self.state / "locks"
         self.clis = tuple(c for c in clis if c in C.CLIS)
@@ -97,7 +101,12 @@ class Orchestrator:
         self.held_of = held_of or (lambda sid: self.inbox_door(sid).held())
         self.held_watch = {}        # sid -> until when its record is read for a held notice about what went in
         self.on_tool = lambda name, inp: None     # (set by the line: a driven session's tool call, for the call page)
-        self.follow = follow                        # follow.Follow: a window per session I run, showing what it does (or None)
+        self.follow = follow                        # follow.Follow: a log window per session I run (the old way; or None)
+        self.desk = desk                            # desk.Desk: the sessions' real interactive screens, in windows (or None)
+        self.desked = {}                            # (cli, id) -> when its window was opened here
+        self.desk_after = set()                     # (cli, id): open its window when the run here (or elsewhere) ends
+        self.desk_failed = set()                    # (cli, id) whose window did not take it: not tried again by itself
+        self.turn_seen = {}                         # (cli, id) -> (ended, marker): its screen's last turn state, watched
         self.driven = set()                         # (cli, id) the talker sent to or started on this call
         self.digester = None                        # (set by talker.setup: the digests, for check_topic and freshness)
         self.flagged = set()                        # (source, other, at): freshness notes already given on this call
@@ -364,7 +373,7 @@ class Orchestrator:
 
     def turn_open(self, cli, sid, meta=None):
         """A turn is running in the session, by its own transcript (Claude Code, Codex: its last turn has no end;
-        OpenCode: its last reply is not completed). Antigravity keeps no readable transcript: never judged busy."""
+        OpenCode: its last reply is not completed; Antigravity: its step log's last step is not a finished reply)."""
         if cli in ("claude", "codex"):
             s = meta if meta is not None else self.stores[cli].find(sid)
             return bool(s is not None and s.ended is False)
@@ -374,6 +383,8 @@ class Orchestrator:
             except Exception:  # noqa: BLE001
                 v = None
             return bool(v is not None and v.get("ended") is False)
+        if cli == "agy":                    # (its step log: the last step is not a finished reply)
+            return self.stores[cli].turn_state(sid)[0] is False
         return False
 
     def _own_pids(self):
@@ -386,10 +397,89 @@ class Orchestrator:
         except Exception:  # noqa: BLE001
             return {}
 
+    # ------------------------------------------------------------------------------------------ session windows
+    def _desk_ok(self, cli):
+        return (self.desk is not None and self.desk.ready()
+                and self.adapters[cli].screen_argv("x", C.Settings()) is not None)
+
+    def _desk_settings(self, cli, sid):
+        s = self._resume_settings(cli, sid)
+        if cli == "agy" and not s.model:    # (its window runs on what its turns last ran on, as its own log shows)
+            model, _ = self.stores["agy"].last_model(sid)
+            if model:
+                s = s.merged(C.Settings(model=model))
+        return s
+
+    def _desk_title(self, cli, sid):
+        return f"{self.handle(cli, sid)} · {self.title_of(f'{cli}:{sid}') or self.adapters[cli].label}"
+
+    def _desk_open(self, cli, sid):
+        """Open the session's real screen in a window (desk.py) -> what happened, in words."""
+        argv = self.adapters[cli].screen_argv(sid, self._desk_settings(cli, sid))
+        said = self.desk.open(cli, sid, argv, self._folder(cli, sid), self._desk_title(cli, sid))
+        with self.mu:
+            self.desked.setdefault((cli, sid), time.time())
+            self.desk_after.discard((cli, sid))
+        self._watch_desk()
+        return said
+
+    def _desk_up(self, cli, sid, wait_s=DESK_WAIT_S):
+        """Open the session's window and wait until its process holds the session -> that Writer, or None (the window
+        did not come up holding it: closed again, so a headless turn is not a second writer)."""
+        try:
+            self._desk_open(cli, sid)
+        except LookupError as x:
+            self.on_update(f"{self.handle(cli, sid)}: its window did not open ({x}); it runs without one.")
+            return None
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end:
+            w = self._writers(cli).get(sid)
+            if w is not None:
+                if cli == "agy":                # (its first screen can show a notice that eats the first keys)
+                    time.sleep(1.5)
+                return w
+            time.sleep(0.5)
+        self.desk.close(cli, sid)
+        with self.mu:
+            self.desked.pop((cli, sid), None)
+            self.desk_failed.add((cli, sid))
+        why = (" (a Claude Code session made under another account opens as a new branch in a window, not as itself)"
+               if cli == "claude" else "")
+        self.on_update(f"{self.handle(cli, sid)}: its window did not take the session within {wait_s:.0f} s{why}; "
+                       f"it runs without a window.")
+        return None
+
     def t_show_session(self, session):
-        """Open a window on the caller's screen that follows a session (orchestra.show_sessions)."""
+        """Open the session itself (its CLI's own interactive screen, resumed) in a window on the caller's screen."""
         cli, sid = self.resolve(session)
         h = self.handle(cli, sid)
+        if self.desk is None:
+            return self._follow_show(cli, sid, h, session)
+        if not self._desk_ok(cli):
+            return f"{self.adapters[cli].label} sessions cannot open in a window here (tmux is needed)."
+        if self.desk.has(cli, sid):
+            return f"{h}: {self._desk_open(cli, sid)}."
+        key = (cli, sid)
+        with self.mu:
+            running = key in self.runs
+        if running:
+            with self.mu:
+                self.desk_after.add(key)
+            self._watch_desk()
+            return f"{h} is in the middle of a turn I run; its window opens the moment that turn ends."
+        w = self._writers(cli).get(sid)
+        if w is not None and w.kind == "terminal":
+            return f"{h} is already open in a terminal of its own on the screen."
+        if w is not None:
+            with self.mu:
+                self.desk_after.add(key)
+            self._watch_desk()
+            return (f"{h} is running {w.kind and 'in the ' + w.kind or 'elsewhere'} (pid {w.pid}); its window opens as soon "
+                    f"as that process lets go of it, so there are never two writers.")
+        return f"{h}: {self._desk_open(cli, sid)}."
+
+    def _follow_show(self, cli, sid, h, session):
+        """No real windows here: the log window that follows the session (follow.py), else off."""
         if self.follow is None:
             return "session windows are off in the line's settings (orchestra.show_sessions)."
         w = self._writers(cli).get(sid)
@@ -403,6 +493,125 @@ class Orchestrator:
         if self.follow.show(cli, sid, h, title, recent):
             return f"opened a window for {h} on the screen: its recent exchanges, then what it does from now on."
         return f"{h} already has its window open."
+
+    def t_session_screen(self, session):
+        """What the session's terminal shows right now (its window here, a tmux pane, a Terminal or iTerm tab)."""
+        cli, sid = self.resolve(session)
+        h = self.handle(cli, sid)
+        target = self._typer_of(cli, sid)
+        if target is None or not hasattr(target, "screen"):
+            return f"{h} is not open in a terminal I can read (show_session opens it in one)."
+        text = (target.screen() or "").rstrip()
+        lines = [ln.rstrip() for ln in text.splitlines()]
+        while lines and not lines[0]:
+            lines.pop(0)
+        return f"{h}'s screen now:\n" + "\n".join(lines[-60:]) if lines else f"{h}'s screen is empty."
+
+    def t_press_keys(self, session, keys):
+        """Keys pressed in the session's terminal, as the caller would (Escape, Enter, Up, Down, Tab, BTab = Shift-Tab,
+        C-c, a digit, a letter): pickers, dialogs and mode switches. -> its screen after them."""
+        cli, sid = self.resolve(session)
+        h = self.handle(cli, sid)
+        names = [k for k in re.split(r"[\s,]+", str(keys or "")) if k]
+        if not names:
+            raise LookupError("which keys?")
+        target = self._typer_of(cli, sid)
+        if target is None:
+            if self._desk_ok(cli) and self._writers(cli).get(sid) is None and self._desk_up(cli, sid) is not None:
+                target = self._typer_of(cli, sid)
+            if target is None:
+                return f"{h} is not open in a terminal I can press keys in."
+        if getattr(target, "how", "") != "tmux" and any(len(k) > 1 and not k.isdigit() for k in names):
+            return (f"{h} is open in {target.how}, which takes only typed text and digits from me; keys like "
+                    f"{names[0]} need its window here (show_session opens it in one).")
+        ok, why = target.press(*names)
+        if not ok:
+            return f"the keys did not go in to {h}: {why}"
+        self.driven.add((cli, sid))
+        time.sleep(KEY_SETTLE_S)
+        return f"pressed {' '.join(names)} in {h}. " + self.t_session_screen(session)
+
+    def _turn_state(self, cli, sid):
+        """-> (ended, marker, text): the session's last turn by its own record: ended True/False (None: cannot tell),
+        a marker that changes with each step, and what it last wrote."""
+        if cli == "agy":
+            return self.stores["agy"].turn_state(sid)
+        if cli == "opencode":
+            try:
+                v = self.stores[cli].read(sid, 1)
+            except Exception:  # noqa: BLE001
+                v = None
+            if not v:
+                return None, None, ""
+            last = (v.get("turns") or [{}])[-1]
+            return v.get("ended"), v.get("last"), str(last.get("said") or "")
+        try:
+            m = self.stores[cli].find(sid)
+        except Exception:  # noqa: BLE001
+            m = None
+        if m is None:
+            return None, None, ""
+        text = ""
+        if m.ended:
+            try:
+                text = self.t_read_session(f"{cli}:{sid}", turns=1)
+            except Exception:  # noqa: BLE001
+                text = ""
+            text = text.rsplit("it:", 1)[-1] if "it:" in text else text[-800:]
+        return m.ended, m.last, text
+
+    def _watch_desk(self):
+        if getattr(self, "_dw", None) and self._dw.is_alive():
+            return
+
+        def loop():
+            while not self._stop.wait(DESK_POLL_S):
+                with self.mu:
+                    keys = (set(self.desked) | set(self.goals) | set(self.desk_after)) - set(self.runs)
+                if not keys and not self.desked:
+                    return
+                for key in keys:
+                    try:
+                        self._desk_tick(*key)
+                    except Exception as x:  # noqa: BLE001
+                        self.on_update(f"{self.handle(*key)}: watching its window failed once: {type(x).__name__}")
+        self._dw = threading.Thread(target=loop, daemon=True)
+        self._dw.start()
+
+    def _desk_tick(self, cli, sid):
+        """One look at a session not run here: a window waiting to open opens once nothing holds the session; a window
+        whose session finished a turn tells the call, and a goal I keep sends it on (typed into its window)."""
+        key, h = (cli, sid), self.handle(cli, sid)
+        if key in self.desk_after:
+            if self._writers(cli).get(sid) is None:
+                try:
+                    self.on_update(f"{h}: {self._desk_open(cli, sid)}.")
+                except LookupError as x:
+                    with self.mu:
+                        self.desk_after.discard(key)
+                    self.on_update(f"{h}: its window did not open ({x}).")
+            return
+        if key in self.desked and not self.desk.has(cli, sid):
+            with self.mu:
+                self.desked.pop(key, None)
+            self.on_update(f"{h}: its window's session was quit.")
+        if key not in self.desked and key not in self.goals:
+            return
+        if key not in self.desked and self._writers(cli).get(sid) is None:
+            return                          # (a goal for a session nothing holds: a run here keeps it, _done)
+        ended, marker, text = self._turn_state(cli, sid)
+        before = self.turn_seen.get(key)
+        self.turn_seen[key] = (ended, marker)
+        if before is None or ended is not True or marker == before[1]:
+            return
+        if before[0] is not False and key not in self.goals:
+            return                          # (a turn end seen from the start: no running turn ended here)
+        said = " ".join(str(text).split())
+        if key in self.driven or key in self.goals:
+            more = "" if len(said) <= S.TEXT_CUT else f" … (read_session {h} for the rest)"
+            self.on_update(f"{h} finished its turn in its window" + (f": {said[:S.TEXT_CUT]}{more}" if said else "."))
+            self.event("finished")
+        self._goal_next(key, h, [said], "finished")
 
     def t_read_session(self, session, turns=None, since=None, before=None, full=None, at=None):
         cli, sid = self.resolve(session)
@@ -514,7 +723,8 @@ class Orchestrator:
             self.event("sent")
         return said
 
-    OPEN = {"claude": "claude --resume {id}", "codex": "codex resume {id}", "opencode": "opencode --session {id}"}
+    OPEN = {"claude": "claude --resume {id}", "codex": "codex resume {id}", "opencode": "opencode --session {id}",
+            "agy": "agy --conversation {id}"}
 
     def where(self, cli, sid):
         """-> (how it runs, in words; the command that opens it at a terminal, or ""): for the caller's question "where is
@@ -525,6 +735,9 @@ class Orchestrator:
             how = f"in the background on this computer, with no window (in {folder})"
         elif w is not None and w.kind == "terminal":
             how = f"in its open terminal or app (in {folder})"
+        elif w is not None and w.kind == "background":
+            how = (f"in the background on this computer with no window, in a process I did not start (pid {w.pid}); "
+                   f"a message for it goes to a fork that carries the work on (in {folder})")
         elif w is not None:
             how = f"as a {w.kind} process (in {folder})"
         else:
@@ -614,6 +827,10 @@ class Orchestrator:
             raise Running(f"{h} is already running here")
         if w is not None:
             return self._deliver_terminal(cli, sid, h, text, w, mode)
+        if self._desk_ok(cli) and (cli, sid) not in self.desk_failed:     # (the default: its real window, and in there)
+            w = self._desk_up(cli, sid)
+            if w is not None:
+                return self._deliver_terminal(cli, sid, h, text, w, mode)
         s = self._resume_settings(cli, sid)
         folder = self._folder(cli, sid)
         try:
@@ -767,9 +984,33 @@ class Orchestrator:
             said = way()
             if said:
                 return said
-        label = self.adapters[cli].label if cli in self.adapters else cli
-        return (f"{h} is open in {label} somewhere I have no way into from here (no tmux pane, Terminal.app or iTerm2 tab, inbox or server), so "
-                f"it did not go in." + (f" [{'; '.join(whys)}]" if whys else ""))
+        # (mdad 2026-12-11: "it should be able to start or fork a working session and hand the work over instead of saying
+        # it can't") No way into the process holding it: the work goes on in a fork of it, which has its whole history.
+        try:
+            return self._hand_over(cli, sid, h, text, whys)
+        except Exception as x:  # noqa: BLE001
+            label = self.adapters[cli].label if cli in self.adapters else cli
+            return (f"{h} is open in {label} somewhere I have no way into from here (no tmux pane, Terminal.app or iTerm2 tab, "
+                    f"inbox or server), and handing it over failed ({x}), so it did not go in."
+                    + (f" [{'; '.join(whys)}]" if whys else ""))
+
+    def _hand_over(self, cli, sid, h, text, whys=()):
+        """The session is held where I cannot write: the message goes to a fork of it (its full history, a new id) that
+        carries the work on, or, for a CLI with no headless fork (Antigravity), a new session in its folder that reads the
+        held one's transcript first. The held window keeps its own copy."""
+        a = self._ready(cli)
+        lead = (f"(Handed over from {h}, which is open in a window the voice line cannot write into; you carry its work on. "
+                f"The caller's message follows.)\n\n")
+        if a.fork_argv(sid, "", self._resume_settings(cli, sid), self._folder(cli, sid)) is not None:
+            said = self.t_fork_session(f"{cli}:{sid}", lead + text)
+            return (f"{h} is open in a window I cannot write into, so I handed the work to a fork of it with your message "
+                    f"({said})")
+        log = self.stores[cli].step_log(sid) if hasattr(self.stores[cli], "step_log") else ""
+        context = (f"Its full transcript is the file {log}; read its end first to pick up where it is." if log else
+                   f"Read what you can of {a.label} conversation {sid} first.")
+        said = self.t_start_session(cli, self._folder(cli, sid), lead + context + "\n\n" + text)
+        return (f"{h} is open in a window I cannot write into, so I started a new {a.label} session in its folder that "
+                f"reads its transcript and carries on with your message ({said})")
 
     def _watch_terminal(self):
         if getattr(self, "_tw", None) and self._tw.is_alive():
@@ -978,11 +1219,14 @@ class Orchestrator:
 
     def _goal_after(self, run, key, h, status):
         """A turn of a session I keep a goal for ended: done -> cleared and told; else the next turn toward it."""
+        self._goal_next(key, h, run.texts, status)
+
+    def _goal_next(self, key, h, texts, status):
         with self.mu:
             g = self.goals.get(key)
         if g is None:
             return
-        if any(str(t).strip().upper().startswith(GOAL_DONE) for t in run.texts):     # (it must lead with it, not quote it)
+        if any(str(t).strip().upper().startswith(GOAL_DONE) for t in texts):     # (it must lead with it, not quote it)
             with self.mu:
                 self.goals.pop(key, None)
             self.on_update(f"{h} says its goal is done: {g[0]}")
@@ -1025,14 +1269,17 @@ class Orchestrator:
         with self.mu:
             self.settings[key] = (self.settings.get(key) or C.Settings()).merged(C.Settings(**{field: value}))
             run = self.runs.get(key)
-        if run is None or not live_kind:
+        if run is None:
             return f"{h}: {field} {value} from its next turn."
+        if not live_kind or run.adapter.control_line(live_kind, value) is None:
+            if run.adapter.live_input:      # (Claude Code's effort: its next turn, never worth cutting a turn short)
+                return f"{h}: {field} {value} from its next turn."
+            return self._restart_with(run, key, h, field, value, "its CLI takes no change during a turn")
         ok, why = run.control(live_kind, value)
         if ok is None:
             return f"{h}: {field} {value} sent to its running turn, but it did not confirm ({why}); certain from its next turn."
         if not ok:
-            return (f"{h}: its running turn REFUSED {field} {value} ({why}). It applies from its next turn; until then "
-                    f"the running turn keeps its old {field}.")
+            return self._restart_with(run, key, h, field, value, f"its running turn refused it: {why}")
         said = f"{h}: {field} is {value} now, on its running turn and after."
         if field == "permission" and value == "bypassPermissions" and run.asks:
             n = 0
@@ -1041,6 +1288,20 @@ class Orchestrator:
             if n:
                 said += f" The {n} prompt{'s' if n > 1 else ''} it was waiting on {'were' if n > 1 else 'was'} allowed."
         return said
+
+    def _restart_with(self, run, key, h, field, value, why):
+        """A setting the running turn cannot take (Antigravity, Codex and OpenCode take none mid-turn; Claude Code refuses
+        bypassPermissions on a turn not launched to allow it): stop the turn and resume it at once with the new setting
+        and a note to carry on, instead of leaving it for a next turn the caller may never send. Before 2026-12-11 the
+        line said "from its next turn" and the running turn kept asking or kept its old model."""
+        note = (f"(The voice line changed this session's {field} to {value} and restarted the turn so it applies now. "
+                f"Carry on exactly where you left off.)")
+        with self.mu:
+            self.urgent.setdefault(key, []).insert(0, note)
+        self._save_pending()
+        run.interrupt()
+        return (f"{h}: {field} {value}. Its running turn could not take it ({why}), so I stopped that turn and it "
+                f"carries on at once with {field} {value}.")
 
     def t_set_model(self, session, model):
         return self._set(session, "model", model, "model")
@@ -1149,6 +1410,10 @@ class Orchestrator:
         tools = f", {run.tools} tool calls" if run.tools else ""
         word = {"finished": "finished its turn", "stopped": "stopped", "failed": "failed"}.get(status, status)
         self.on_update(f"{h} {word}{tools}" + (f": {detail}" if detail else "") + ".")
+        found = [t for t in run.texts if DG.VERDICT.search(t or "")]
+        if found and status == "finished":  # (its result, not the replies to the line's own nudges after it)
+            self.on_update(f"{h} finished WITH A RESULT: «{' '.join(found[-1].split())[:S.TEXT_CUT]}» (tell the caller now, "
+                           f"before other news)")
         if status in ("finished", "failed"):
             self.event("finished" if status == "finished" else "error")
         if cli == "agy" and sid:
@@ -1156,6 +1421,9 @@ class Orchestrator:
             log.append({"user": run.prompt, "said": list(run.texts), "tools": run.tools})
         run.got_id.set()
         self.on_busy()
+        if (sid and status != "failed" and self._desk_ok(cli) and key not in self.desk_failed
+                and (key in self.desk_after or key not in self.desked)):
+            self._desk_up(cli, sid)         # (the session goes on in its real window; what waits goes in there)
         if nxt and status != "failed":
             try:
                 said = self._go_in(cli, sid, "\n\n".join(nxt))

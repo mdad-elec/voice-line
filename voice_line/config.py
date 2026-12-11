@@ -129,6 +129,10 @@ SCHEMA = [
                             "it was asked, its tool calls, what it writes and when it waits for an OK (macOS: Terminal, which asks "
                             "once to let the line control it). On by default; off: no windows. The sessions run headless "
                             "either way; the windows only show them, and closing one changes nothing."),
+        "watch_folders": S([], "list", "", "Folders where finished work lands outside the sessions (review replies, "
+                           "reports): a new or changed .md/.txt/.json/.html file there is told on the call at once, as a result, "
+                           "and at the next pick-up. Codex runs started outside the sessions are watched too (when Codex is "
+                           "installed): their end, and their answer file."),
         "session_quiet_s": S(900.0, "float", "s", "A turn of a session the talker runs that puts out nothing at all for this "
                              "long has hung and is ended. Long, because one slow command (a build, a test run, a remote check) "
                              "can be silent for minutes; the talker's own bound is copy.silent_turn_s."),
