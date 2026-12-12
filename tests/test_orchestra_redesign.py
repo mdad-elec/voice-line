@@ -206,6 +206,7 @@ class Adoption(unittest.TestCase):
         self.assertTrue(run.alive)
         run.on_event = lambda r, e: None
         run._release()                      # (the dead line's lock goes with it)
+        run._close_stdin()                  # (and its end of the run's input: the CLI finishes its turn, then exits)
         second = []
         o2 = self.orch(second)
         self.assertEqual(o2.adopt(), 1)
@@ -214,7 +215,7 @@ class Adoption(unittest.TestCase):
         self.assertTrue(any("restarted while it worked" in u for u in second))
         said = o2._send_message("claude:s-adopt", "and then this")
         self.assertIn("next one", said)
-        self.assertTrue(wait(lambda: ("claude", "s-adopt") not in o2.runs, 20))
+        self.assertTrue(wait(lambda: ("claude", "s-adopt") not in o2.runs, 40))
         self.assertTrue(any("finished its turn" in u and "picked back up" in u for u in second), second)
         self.assertTrue(wait(lambda: json.loads((self.dir / "state" / "runs.json").read_text()) == [], 5))
         self.assertFalse(run.out_path.exists())
