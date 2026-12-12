@@ -57,38 +57,34 @@ class PolishPass20261213(unittest.TestCase):
             self.assertEqual(len(calls), 1, f"expected 1 writers() call, got {len(calls)}")
             o.close()
 
-    def test_tool_progress_for_and_fork_talker_breaks_long_tool_silence(self):
-        self.assertEqual(PC.progress_for("Bash", {"description": "Check key files on server"}),
-                         "Still working: Check key files on server.")
-        self.assertEqual(PC.progress_for("Bash", {"command": "ssh pm-ams 'ls /root'"}),
-                         "Still checking on the remote server.")
-        self.assertEqual(PC.progress_for("mcp__sessions__search_sessions", {"query": "wallet"}),
-                         "Still searching earlier sessions.")
-        said = []
-        ft = PC.ForkTalker(["true"], on_sentence=said.append, on_turn_end=lambda *a: None)
+    def test_tool_calls_never_inject_hardcoded_phrases_or_suppress_talker_speech(self):
+        said, tools = [], []
+        ft = PC.ForkTalker(["true"], on_sentence=said.append, on_turn_end=lambda *a: None, on_tool=lambda n, i: tools.append(n))
         ft.started_at = time.monotonic()
-        ft.progress_s = 0.05
         ft.in_turn = True
-        ft._last_spoke_at = time.monotonic() - 0.1  # simulate elapsed silence
-        ev1 = json.dumps({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Bash", "input": {"description": "Find wallet address"}}
-        ]}})
-        ev2 = json.dumps({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Bash", "input": {"description": "Find wallet address"}}
-        ]}})
+        events = [
+            json.dumps({"type": "stream_event", "event": {
+                "type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__sessions__read_session"}
+            }}),
+            json.dumps({"type": "stream_event", "event": {
+                "type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__sessions__send_message"}
+            }}),
+            json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Bash", "input": {"description": "Find wallet address"}}
+            ]}}),
+        ]
         class FakeProc:
             def __init__(self, lines):
                 self.stdout = io.StringIO("\n".join(lines) + "\n")
                 self.stdin = io.StringIO()
             def poll(self): return None
-        ft.p = FakeProc([ev1, ev2])
+        ft.p = FakeProc(events)
         ft._events()
-        self.assertEqual(said, ["Still working: Find wallet address."])
-        # After another silence window with the same description, falls back to varied phrase instead of repeating verbatim
-        ft._last_spoke_at = time.monotonic() - 0.1
-        ft.p = FakeProc([ev2])
-        ft._events()
-        self.assertEqual(said[-1], "Still working on it.")
+        self.assertEqual(tools, ["Bash"])
+        # Zero hardcoded spoken phrases ("Let me check.", "On it.", "Still working...") injected by the provider
+        self.assertEqual(said, [])
+        # Multiline markdown bullets inside a sentence are stripped cleanly
+        self.assertEqual(PC.clean_spoken("I did two things:\n- First item here."), "I did two things: First item here.")
 
     def test_dismiss_stall_persists_across_restarts_and_rearms_on_new_work_plus_auto_ack(self):
         with tempfile.TemporaryDirectory() as d:
@@ -243,42 +239,6 @@ class PolishPass20261213(unittest.TestCase):
             card_txt = cd.card(("claude", s_stalled), NOW, writers={"claude": {}})
             self.assertIn("SUPERSEDED by", card_txt)
             o.close()
-
-    def test_silent_internal_tools_do_not_blurt_let_me_check(self):
-        said = []
-        ft = PC.ForkTalker(["true"], on_sentence=said.append, on_turn_end=lambda *a: None)
-        ft.started_at = time.monotonic()
-        ft.in_turn = True
-        ev_remember = json.dumps({"type": "stream_event", "event": {
-            "type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__sessions__remember"}
-        }})
-        ev_read = json.dumps({"type": "stream_event", "event": {
-            "type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__sessions__read_session"}
-        }})
-        class FakeProc:
-            def __init__(self, lines):
-                self.stdout = io.StringIO("\n".join(lines) + "\n")
-                self.stdin = io.StringIO()
-            def poll(self): return None
-        ft.p = FakeProc([ev_remember])
-        ft._events()
-        self.assertEqual(said, [])
-        self.assertFalse(ft.acked)
-        # Slow read tool still gets its opener on caller turns
-        ft.p = FakeProc([ev_read])
-        ft._events()
-        self.assertEqual(said, ["Let me check."])
-        # Never blurt "Let me check." on pickup or background update turns
-        for kind in ("pickup", "update"):
-            said.clear()
-            ft.acked = False
-            ft.text_seen = False
-            ft.turn_kind = kind
-            ft.p = FakeProc([ev_read])
-            ft._events()
-            self.assertEqual(said, [], f"must not auto-ack on {kind} turn")
-        # Multiline markdown bullets inside a sentence are stripped cleanly
-        self.assertEqual(PC.clean_spoken("I did two things:\n- First item here."), "I did two things: First item here.")
 
 
 class _StubFork:
