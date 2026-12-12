@@ -451,7 +451,7 @@ def pid_alive(pid, exe=""):
     except (OSError, subprocess.SubprocessError):
         return True                         # (cannot tell: taken as alive; the output file still ends it)
     cmd = r.stdout.strip()
-    return bool(cmd) and exe in cmd
+    return bool(cmd) and exe.lower() in cmd.lower()       # (a framework Python shows as "Python")
 
 
 class Adopted(Run):
