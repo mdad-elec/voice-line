@@ -29,7 +29,11 @@ from . import waiting as W
 ITEMS = 6                   # a card's newest consequential steps (limits.card_items)
 # a message the session sent the caller: OpenClaw's own send, or the Telegram Bot API (a command that only mentions
 # Telegram is not one: 2026-12-12 an `rm` of helper files showed as "the last message it sent you")
-SENT = re.compile(r"\bopenclaw\s+message\s+send\b|api\.telegram\.org/bot\S*/send", re.I)
+# Only where a command starts (the line's start, or after ; && || | $( or a newline): text that merely quotes such a
+# command (a commit message, a heredoc) is not a send.
+_CMD = r"(?:^|[;&|\n]|\$\()\s*(?:\w+=\S*\s+)*"
+SENT = re.compile(_CMD + r"(?:\S*/)?openclaw\s+message\s+send\b|" + _CMD + r"curl\b[^\n;&|]*api\.telegram\.org/bot\S*/send",
+                  re.I)
 WRITES = ("edit", "commit", "push", "merge", "deploy", "pr")
 
 
@@ -45,7 +49,7 @@ def _sent(e):
     if e["k"] != "tool":
         return None
     what = e.get("cmd") or e.get("what") or ""
-    if not SENT.search(what):
+    if not SENT.search(what) or re.search(r"openclaw\s+message\s+send\s+(?:-h|--help)\b", what):
         return None
     m = re.search(r"--(?:message|text)\s+(?:\"([^\"]*)\"|'([^']*)'|(\S+))", what)
     return X.clip(next((g for g in (m.groups() if m else ()) if g), what), 200)
