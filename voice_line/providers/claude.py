@@ -171,6 +171,8 @@ class TalkerConfig:
     session_title: object = None    # a session's handle or cli:id -> its title (the talker's tool lines name it by it)
     fallbacks: tuple = ()           # (label, make) talkers to switch to, in order, on a usage limit (copy.fallback)
     fallback_hold_s: float = 3600.0 # after a limit, calls start on the fallback this long
+    pre_turn: object = None         # () -> a call note for the caller's next message ("": none): verify-before-speak
+                                    # (the orchestrator's fresh check: sessions that wrote since the talker last read them)
 
 
 class ForkTalker:

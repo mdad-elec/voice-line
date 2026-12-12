@@ -213,6 +213,31 @@ class LineDelivers(unittest.TestCase):
         self.assertTrue(sent[0].endswith(T.TURN_RULE))
         self.assertNotIn("[flag:", sent[0])
 
+    def test_the_fresh_check_goes_before_the_callers_words_and_never_on_updates(self):
+        notes = ["(call note: fresh check: c1 wrote at 10:05, after I last read it at 10:00. read it again)"]
+        self.line.talker.pre_turn = lambda: notes.pop() if notes else ""
+        self.line.feed(C.CallStart("c1"))
+        self.assertTrue(wait(lambda: (self.look(), not self.line.turn_open)[1]))
+        sent = []
+        real = self.line.fork.send
+        self.line.fork.send = lambda text: (sent.append(text), real(text))[1]
+        self.line.feed(C.CallerTurnEnd("is the deploy done", evidence={"lexical_uncertain": False}))
+        self.assertTrue(wait(lambda: sent))
+        self.assertTrue(sent[0].startswith("(call note: fresh check: c1 wrote at 10:05"))
+        self.assertIn("is the deploy done", sent[0])
+        self.assertEqual(self.line.last_caller[1], "is the deploy done")    # (the note is not the caller's words)
+
+    def test_a_failing_fresh_check_never_holds_the_callers_words(self):
+        self.line.talker.pre_turn = lambda: 1 / 0
+        self.line.feed(C.CallStart("c1"))
+        self.assertTrue(wait(lambda: (self.look(), not self.line.turn_open)[1]))
+        sent = []
+        real = self.line.fork.send
+        self.line.fork.send = lambda text: (sent.append(text), real(text))[1]
+        self.line.feed(C.CallerTurnEnd("hello", evidence={"lexical_uncertain": False}))
+        self.assertTrue(wait(lambda: sent))
+        self.assertIn("hello", sent[0])
+
 
 if __name__ == "__main__":
     unittest.main()

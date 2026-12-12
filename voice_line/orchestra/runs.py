@@ -10,15 +10,23 @@ machine runs the same session at once. Events go to `on_event(run, event)` on th
                                  answer (answer()); while one waits, the quiet watchdog does not count
     ("ask_cancel", request_id)   the CLI dropped a request it had made
     ("done", status, detail)     the run is over: finished | stopped | failed, with why; the lock is released before this
+
+Spooled runs (orchestra.adopt_runs): the CLI writes its output to files in a spool folder instead of a pipe to the line,
+so a restart of the line does not kill it (a pipe's reader gone, its next write would). The line notes each spooled run
+in a registry (Orchestrator: runs.json); after a restart, Adopted(entry) follows the same files: it replays what was
+written while the line was down, then reads on until the process ends. An adopted run takes no input (its stdin went with
+the old line): what is sent to it waits for its turn's end, as for any session busy elsewhere.
 """
 from __future__ import annotations
 
 import json
 import os
 import pathlib
+import signal
 import subprocess
 import threading
 import time
+import uuid
 
 from .. import system
 
@@ -27,6 +35,7 @@ BG_NUDGES = 1           # a turn that ends with its own background work still ru
 BG_WAIT = ("Your background work ({n}) is still running, and this process ends when your turn ends, which would stop it "
            "unfinished. Wait for it to finish now (block on its output with the task-output tools, or poll its output "
            "files), then report what it found. Do not start anything new.")
+SPOOL_POLL_S = 0.05     # a spooled run's output file is looked at this often for new lines
 CLOSE_GRACE_S = 2.0     # stream-json (Claude Code): stdin stays open this long after a turn's result with nothing new, so
                         # input the CLI queued itself (a command or a message that came after the turn) starts its next turn
 
@@ -47,8 +56,11 @@ def _lock(path):
 
 
 class Run:
-    def __init__(self, adapter, argv, cwd, prompt, on_event, *, locks=None, session=None, quiet_s=180.0, env=None):
+    def __init__(self, adapter, argv, cwd, prompt, on_event, *, locks=None, session=None, quiet_s=180.0, env=None,
+                 spool=None):
         self.adapter, self.argv, self.cwd, self.prompt = adapter, list(argv), cwd, prompt
+        self.spool = pathlib.Path(spool) if spool else None     # (output to files here: the run outlives the line)
+        self.out_path = self.err_path = None
         self.on_event, self.locks, self.quiet_s, self.env = on_event, locks, quiet_s, env
         self.session_id = session
         self.p, self.lock_fd = None, None
@@ -95,13 +107,29 @@ class Run:
         """Raises Busy (another process holds the session) or OSError (the CLI did not start)."""
         self._take_lock(self.session_id)
         via = self.adapter.prompt_via
+        out = err = None
+        if self.spool is not None:
+            self.spool.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(self.spool, 0o700)
+            except OSError:
+                pass
+            tag = f"{self.adapter.name}-{uuid.uuid4().hex[:12]}"
+            self.out_path, self.err_path = self.spool / f"{tag}.out", self.spool / f"{tag}.err"
+            out = open(os.open(self.out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb")
+            err = open(os.open(self.err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb")
         try:
             self.p = subprocess.Popen(self.argv, cwd=self.cwd, env=self.env, **system.HERE.child_options(),
                                       stdin=subprocess.PIPE if via in ("stream", "stdin") else subprocess.DEVNULL,
-                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                      stdout=out or subprocess.PIPE, stderr=err or subprocess.PIPE)
         except OSError:
             self._release()
+            self.drop_spool()
             raise
+        finally:
+            for f in (out, err):
+                if f is not None:
+                    f.close()
         if via == "stream":
             self._stdin_open = True
             self._write(self.adapter.user_line(self.prompt))
@@ -112,9 +140,26 @@ class Run:
             except OSError:
                 pass
         threading.Thread(target=self._read, daemon=True).start()
-        self._err_thread = threading.Thread(target=self._read_err, daemon=True)
-        self._err_thread.start()
+        if self.spool is None:
+            self._err_thread = threading.Thread(target=self._read_err, daemon=True)
+            self._err_thread.start()
         threading.Thread(target=self._watch, daemon=True).start()
+
+    def drop_spool(self):
+        """The run is over and told: its output files go."""
+        for p in (self.out_path, self.err_path):
+            if p is not None:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+
+    def entry(self):
+        """What the registry keeps of a spooled run (Adopted reads it back after a restart)."""
+        return {"cli": self.adapter.name, "sid": self.session_id, "pid": self.pid, "exe": os.path.basename(self.argv[0]),
+                "out": str(self.out_path) if self.out_path else "", "err": str(self.err_path) if self.err_path else "",
+                "cwd": str(self.cwd or ""), "prompt": (self.prompt or "")[:2000], "started": self.started,
+                "tools": self.tools}
 
     def _write(self, line):
         with self._w:
@@ -253,9 +298,16 @@ class Run:
             self._err = (self._err + chunk)[-4096:]
         self.p.stderr.close()
 
+    def _lines(self):
+        """The CLI's output, line by line, as it comes (a pipe, or the spool file followed until the process ends)."""
+        if self.out_path is None:
+            yield from self.p.stdout
+            return
+        yield from tail(self.out_path, lambda: self.alive)
+
     def _read(self):
         try:
-            for raw in self.p.stdout:
+            for raw in self._lines():
                 self.last_out = time.monotonic()
                 for ev in self._parse(raw.decode("utf-8", "replace")):
                     self._event(ev)
@@ -264,20 +316,28 @@ class Run:
                 self.end = self.end or ("failed", f"reader: {type(x).__name__}")
             self._hard_stop(True)
         self._close_stdin()
-        rc = self.p.wait()
-        self.p.stdout.close()
+        rc = self._exit_code()
+        if self.err_path is not None:
+            self._err = _tail_bytes(self.err_path)
         if self._err_thread is not None:
             self._err_thread.join(timeout=0.5)
         self._cancel_timers()
         with self._w:
             end = self.end
         status, detail = end or (("stopped", "") if self.cut else ("finished", "") if rc == 0
-                                 else ("failed", f"exit {rc}: {self._err_tail()}"))
+                                 else ("failed", "it ended without a result while the line was restarting or after")
+                                 if rc is None else ("failed", f"exit {rc}: {self._err_tail()}"))
         if self.cut and status != "finished":
             status, detail = "stopped", ""
         self._release()
         self.done.set()
         self.on_event(self, ("done", status, detail))
+
+    def _exit_code(self):
+        rc = self.p.wait()
+        if self.p.stdout is not None:
+            self.p.stdout.close()
+        return rc
 
     def _err_tail(self):
         lines = [ln for ln in self._err.decode("utf-8", "replace").splitlines() if ln.strip()]
@@ -336,3 +396,147 @@ class Run:
                 self._close_later()         # (the turn is over: the process ends, unless the CLI starts what it queued)
         elif kind == "error" and self.end is None:
             self._err = (self._err + ev[1].encode())[-4096:]
+
+
+def tail(path, alive, poll_s=None):
+    """A growing file's complete lines (bytes) as they are written, until alive() is False; then what is left."""
+    poll_s = SPOOL_POLL_S if poll_s is None else poll_s
+    buf = b""
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if chunk:
+                buf += chunk
+                *lines, buf = buf.split(b"\n")
+                for ln in lines:
+                    yield ln + b"\n"
+                continue
+            if not alive():
+                rest = f.read()
+                buf += rest
+                if rest:
+                    continue
+                if buf.strip():
+                    yield buf
+                return
+            time.sleep(poll_s)
+
+
+def _tail_bytes(path, n=4096):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - n))
+            return f.read()
+    except OSError:
+        return b""
+
+
+def pid_alive(pid, exe=""):
+    """Is `pid` running, and (when `exe` is given) is it still that program (not a reused pid)?"""
+    if not pid:
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    except OSError:
+        return False
+    if not exe:
+        return True
+    try:
+        r = subprocess.run(["ps", "-p", str(int(pid)), "-o", "command="], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return True                         # (cannot tell: taken as alive; the output file still ends it)
+    cmd = r.stdout.strip()
+    return bool(cmd) and exe in cmd
+
+
+class Adopted(Run):
+    """A spooled run started by an earlier life of the line, followed again from its registry entry. Its output so far is
+    replayed silently (its texts, tool count, asks, end), then followed live. It takes no input."""
+
+    def __init__(self, adapter, entry, on_event, *, locks=None, quiet_s=180.0):
+        super().__init__(adapter, [entry.get("exe") or adapter.name], entry.get("cwd") or None, entry.get("prompt") or "",
+                         on_event, locks=locks, session=entry.get("sid") or None, quiet_s=quiet_s)
+        self.entry_ = dict(entry)
+        self._pid = int(entry.get("pid") or 0)
+        self.exe = entry.get("exe") or ""
+        self.out_path = pathlib.Path(entry["out"]) if entry.get("out") else None
+        self.err_path = pathlib.Path(entry["err"]) if entry.get("err") else None
+        self.spool = self.out_path.parent if self.out_path else None
+        self.started = float(entry.get("started") or time.time())
+        self.adopted = True
+        self._alive_cache = (0.0, True)
+
+    @property
+    def pid(self):
+        return self._pid or None
+
+    @property
+    def alive(self):
+        at, ok = self._alive_cache
+        if ok and time.monotonic() - at > 0.5:      # (ps at most twice a second)
+            ok = pid_alive(self._pid, self.exe)
+            self._alive_cache = (time.monotonic(), ok)
+        return ok
+
+    def replay(self):
+        """What it wrote while the line was down, read without telling anyone -> how many bytes were read."""
+        if self.out_path is None or not self.out_path.exists():
+            return 0
+        tell, self.on_event = self.on_event, (lambda run, ev: None)
+        try:
+            data = self.out_path.read_bytes()
+            done = data.rfind(b"\n") + 1
+            for raw in data[:done].split(b"\n")[:-1]:
+                for ev in self._parse(raw.decode("utf-8", "replace") + "\n"):
+                    self._event(ev)
+        finally:
+            self.on_event = tell
+        return done
+
+    def start(self):
+        """Raises Busy when another process holds the session's lock."""
+        if getattr(self, "_offset", None) is None:
+            self._offset = self.replay()
+        self._take_lock(self.session_id)
+        threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def _lines(self):
+        if self.out_path is None or not self.out_path.exists():
+            return
+        gen = tail(self.out_path, lambda: self.alive)
+        skipped = 0
+        for raw in gen:                     # (the replayed part is skipped: its events are counted already)
+            if skipped < getattr(self, "_offset", 0):
+                skipped += len(raw)
+                continue
+            yield raw
+
+    def _exit_code(self):
+        return None                         # (not this line's child: its exit code is not known; its end event says)
+
+    def _read(self):
+        super()._read()
+
+    def _write(self, line):
+        return False                        # (its input went with the line that started it)
+
+    def _hard_stop(self, force):
+        if self.alive:
+            try:
+                os.killpg(self._pid, signal.SIGKILL if force else signal.SIGINT)
+            except OSError:
+                try:
+                    os.kill(self._pid, signal.SIGKILL if force else signal.SIGINT)
+                except OSError:
+                    pass
+            if not force:
+                self._schedule_timer(10.0, self._hard_stop, args=(True,))
+
+    def stop(self):
+        self.interrupt()

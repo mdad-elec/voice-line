@@ -846,12 +846,13 @@ class Wizard:
             self.say("  the self-test needs Claude Code (claude) installed")
             return
         if not self.a.yes("self_test", "Run the self-test: a throwaway Claude Code session in an empty folder, on the "
-                                       "cheapest model; one message queued and one steered, both confirmed?", False,
+                                       "model you pick (default the cheapest); one message queued and one steered, both confirmed?", False,
                           outside=True):
             self.say("  skipped")
             return
         run = self.self_test or (lambda cli, model: __import__("voice_line.selftest", fromlist=["run"]).run(cli, model))
-        ok, lines = run(self.m.which("claude"), "haiku")
+        model = self.a.text("self_test_model", "The model for the self-test (Enter: the cheapest, haiku)", "haiku") or "haiku"
+        ok, lines = run(self.m.which("claude"), model)
         for ln in lines:
             self.say(f"  {ln}")
         self.say("  self-test passed" if ok else "  self-test FAILED")

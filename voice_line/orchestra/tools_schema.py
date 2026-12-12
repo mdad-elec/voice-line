@@ -32,11 +32,37 @@ TOOLS = {
                        "full=true lists each tool call and its result, cut; notice-only turns are counted, not shown) "
                        "and background work; an active session is read in full by default (its last 12 exchanges with "
                        "their tool calls), an idle one briefly. The last `turns` exchanges, or by time: since= / before= ('3h', '40m', "
-                       "'1d' or an ISO time); at=<a turn's time> gives that one turn whole.",
+                       "'1d' or an ISO time); at=<a turn's time> gives that one turn whole. A page stops at the line's character budget; "
+                       "chars=<n> asks for a bigger page, chars=0 for no limit at all (any number of turns).",
         "properties": {"session": {"type": "string", "description": "handle (c3) or cli:id"},
                        "turns": {"type": "integer"}, "since": {"type": "string"}, "before": {"type": "string"},
-                       "full": {"type": "boolean"}, "at": {"type": "string"}},
+                       "full": {"type": "boolean"}, "at": {"type": "string"},
+                       "chars": {"type": "integer", "description": "page size in characters; 0: no limit"}},
         "required": ["session"]},
+    "read_cards": {
+        "description": "Where work stands NOW: a session's live state card (rebuilt from its transcript every few seconds; "
+                       "each line has its time): what it is doing or since when it is idle, its goal, what it was last asked, "
+                       "its last result and whether later turns may have superseded it, what waits on the caller, what "
+                       "stopped unfinished, the last message it sent the caller, its last write. No session: every card "
+                       "active since `since` ('2h', '1d'; default: the whole digest window). Read it before stating a "
+                       "session's state, and again when a fresh-check note says it wrote since.",
+        "properties": {"session": {"type": "string", "description": "handle (c3) or cli:id"}, "since": {"type": "string"}}},
+    "remember": {
+        "description": "Keep one line in this call's working memory: a decision, a promise to the caller, something to "
+                       "check before the call ends. Kept for this call only.",
+        "properties": {"text": {"type": "string"}}, "required": ["text"]},
+    "recall": {
+        "description": "This call's working memory: the lines kept, and each session read on this call, when, and whether "
+                       "it wrote since (then read it again before speaking about it).",
+        "properties": {}},
+    "session_screen": {
+        "description": "What a session's terminal shows right now (its window, a tmux pane, a Terminal or iTerm tab).",
+        "properties": {"session": {"type": "string"}}, "required": ["session"]},
+    "press_keys": {
+        "description": "Press keys in a session's terminal as the caller would (Escape, Enter, Up, Down, Tab, BTab = "
+                       "Shift-Tab, C-c, a digit, a letter; several separated by spaces): pickers, dialogs, mode switches. "
+                       "Returns its screen after them.",
+        "properties": {"session": {"type": "string"}, "keys": {"type": "string"}}, "required": ["session", "keys"]},
     "answer_prompt": {
         "description": "Answer what a session waits on (a permission prompt, its question, a plan to approve: shown as "
                        "WAITING ON YOU in the index, digests and updates), ONLY on the caller's own word. decision: allow "

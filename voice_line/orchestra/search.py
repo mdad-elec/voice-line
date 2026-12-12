@@ -10,11 +10,15 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import time
 
 READ_TAIL = 6 << 20         # the last 6 MB of a transcript are read (its recent weeks; older turns: read_session)
 EXCERPT = 700
 PER_SESSION = 2
+MAX_HITS = 25               # the most hits one search returns (limits.search_max)
+SINCE = "2d"                # how far back by default (limits.search_since)
+OPENCLAW_DB = ""            # orchestra.openclaw_db: OpenClaw's agent database, whose transcripts are searched too
 SKIP_TYPES = ("api-request", "attachment", "file-history", "summary", "system")   # (raw request copies and bookkeeping)
 
 
@@ -122,6 +126,7 @@ def search(orch, query, since_s=2 * 86400, limit=8):
                 if text and all(w in text.lower() for w in words):
                     hits.append((_when(row, mtime), cli, sid, who, _excerpt(text, words)))
                     break
+    hits += openclaw(words, since_s)
     if not hits:
         return f"nothing in the sessions of the last {since_s / 86400:g} days contains all of: {' '.join(words)}."
     hits.sort(key=lambda h: h[0], reverse=True)
@@ -135,6 +140,35 @@ def search(orch, query, since_s=2 * 86400, limit=8):
     out = [f"{len(hits)} match{'es' if len(hits) != 1 else ''}, newest first"
            + (f" (the {limit} newest shown)" if len(hits) > limit else "") + ":"]
     for when, cli, sid, who, ex in hits[:limit]:
-        out.append(f"- {orch.handle(cli, sid)} · {when} · {who}: {ex}")
-    out.append("(times are the transcript's own; read_session <session> at=<time> reads that turn whole.)")
+        name = f"openclaw:{sid}" if cli == "openclaw" else orch.handle(cli, sid)
+        out.append(f"- {name} · {when} · {who}: {ex}")
+    out.append("(times are the transcript's own; read_session <session> at=<time> reads that turn whole; an openclaw: hit "
+               "is OpenClaw's own conversation (Telegram, cron), quoted whole here.)")
     return "\n".join(out)
+
+
+def openclaw(words, since_s, db=None):
+    """Hits in OpenClaw's own transcripts (orchestra.openclaw_db: its Telegram conversations, cron runs, the main
+    session), read only, through its full-text index -> [(when, "openclaw", label, role, excerpt)]."""
+    db = OPENCLAW_DB if db is None else db
+    if not db or not os.path.exists(db):
+        return []
+    cut_ms = (time.time() - since_s) * 1000
+    q = " AND ".join('"' + w.replace('"', '""') + '"' for w in words)
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+        try:
+            names = {sid: key for key, sid in con.execute("select session_key, current_session_id from session_nodes")}
+            rows = con.execute("select session_id, role, timestamp, text from session_transcript_fts where "
+                               "session_transcript_fts match ? and cast(timestamp as real) >= ? "
+                               "order by cast(timestamp as real) desc limit ?", (q, cut_ms, MAX_HITS * 4)).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    out = []
+    for sid, role, ts, text in rows:
+        when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts) / 1000))
+        label = names.get(sid, sid).replace("agent:main:", "")
+        out.append((when, "openclaw", label, "the caller" if role == "user" else "it", _excerpt(text or "", words)))
+    return out

@@ -111,6 +111,12 @@ class Orchestrator:
         self.driven = set()                         # (cli, id) the talker sent to or started on this call
         self.digester = None                        # (set by talker.setup: the digests, for check_topic and freshness)
         self.flagged = set()                        # (source, other, at): freshness notes already given on this call
+        self.cards = None                           # cards.Cards: each session's live state card (set by talker.setup)
+        # the call's working memory (orchestra.memory / orchestra.verify): reset at each call's start (call_start)
+        self.memory_on, self.verify_on = True, True
+        self.wm_notes = []                          # [(at, text)]: what the talker chose to keep for this call (remember)
+        self.wm_read = {}                           # (cli, id) -> when the talker last read it (read_session, read_cards)
+        self.wm_told = {}                           # (cli, id) -> its last write already told as newer than that read
         self.oc_find = oc_find or ocserver.find     # (an OpenCode TUI's process, a session -> its server, or None)
         self.typer = typer or keys.find      # (the CLI's process -> a way to type into its terminal, or None)
         self.mu = threading.RLock()
@@ -127,6 +133,10 @@ class Orchestrator:
         # every list above is kept on disk too (pending.json, 0600 in the state folder): a restart loses nothing; what
         # was waiting goes in once the session's turn has ended, as when it was waiting for a terminal
         self.pending_file = self.state / "pending.json"
+        self.adopt_runs = False                     # (orchestra.adopt_runs: runs write to spool files and outlive a restart)
+        self.spool = self.state / "spool"
+        self.runs_file = self.state / "runs.json"   # the spooled runs now (0600): what a restart picks back up (adopt)
+        self._reg_mu = threading.Lock()
         self._index, self._index_at = None, 0.0
         self._stop = threading.Event()
         self._load_pending()
@@ -450,10 +460,106 @@ class Orchestrator:
                        f"it runs without a window.")
         return None
 
-    def t_search_sessions(self, query, since="2d", limit=8):
+    def t_search_sessions(self, query, since=None, limit=None):
         """Find what any session said, was asked, ran or sent (search.py), newest first."""
-        secs = max(3600.0, self.clock() - X_since(since or "2d", self.clock()))
-        return SR.search(self, query, secs, max(1, min(int(limit or 8), 25)))
+        secs = max(3600.0, self.clock() - X_since(since or SR.SINCE, self.clock()))
+        return SR.search(self, query, secs, max(1, min(int(limit or SR.MAX_HITS), SR.MAX_HITS)))
+
+    # ------------------------------------------------------------------------- the call's working memory, the cards
+    def call_start(self):
+        """A call starts: its working memory starts empty."""
+        with self.mu:
+            self.wm_notes, self.wm_read, self.wm_told = [], {}, {}
+
+    def memory_read(self, cli, sid, at=None):
+        """The talker has just read this session (its transcript or its card): what it knows of it is as of now."""
+        with self.mu:
+            self.wm_read[(cli, sid)] = self.clock() if at is None else at
+
+    def last_write(self, cli, sid):
+        """When the session last wrote anything (its transcript's last event; else its store's last change), or 0."""
+        d = self.digester
+        evs = d.events((cli, sid)) if d is not None else []
+        if evs:
+            return max(e["at"] for e in evs)
+        try:
+            s = self.stores[cli].find(sid)
+        except Exception:  # noqa: BLE001
+            s = None
+        return float(s.last) if s else 0.0
+
+    def fresh_check(self):
+        """Verify before speaking: the sessions read on this call that wrote since that read -> one call note (or "").
+        Runs of mine are left out (their updates carry what they write). Each newer write is told once."""
+        if not self.verify_on:
+            return ""
+        with self.mu:
+            read = dict(self.wm_read)
+            mine = set(self.runs)
+        stale = []
+        for key, at in read.items():
+            if key in mine:
+                continue
+            try:
+                lw = self.last_write(*key)
+            except Exception:  # noqa: BLE001
+                continue
+            if lw > at + 1 and self.wm_told.get(key) != lw:
+                self.wm_told[key] = lw
+                stale.append(f"{self.handle(*key)} wrote at {X.hm(lw)}, after I last read it at {X.hm(at)}")
+        if not stale:
+            return ""
+        return ("(call note: fresh check: " + "; ".join(stale) + ". What I know of it may be out of date: I read its card "
+                "(read_cards) or its transcript before I state where that work stands.)")
+
+    def t_remember(self, text):
+        """Keep a line in this call's working memory (what was decided, promised, or asked to be checked)."""
+        if not self.memory_on:
+            return "working memory is off in the line's settings (orchestra.memory)."
+        text = " ".join(str(text or "").split())
+        if not text:
+            raise LookupError("remember what?")
+        with self.mu:
+            self.wm_notes.append((self.clock(), text))
+            n = len(self.wm_notes)
+        return f"kept ({n} in this call's memory)."
+
+    def t_recall(self):
+        """This call's working memory: what I kept, and each session I read, when, and whether it wrote since."""
+        if not self.memory_on:
+            return "working memory is off in the line's settings (orchestra.memory)."
+        with self.mu:
+            notes, read = list(self.wm_notes), dict(self.wm_read)
+        out = ["Kept on this call:"] + ([f"- [{X.hm(at)}] {t}" for at, t in notes] or ["- nothing yet"])
+        out.append("Sessions I read on this call:")
+        if not read:
+            out.append("- none yet")
+        for key, at in sorted(read.items(), key=lambda kv: -kv[1]):
+            lw = self.last_write(*key)
+            newer = f"; it wrote since, at {X.hm(lw)}: read it again before stating its state" if lw > at + 1 else \
+                "; nothing new since"
+            out.append(f"- {self.handle(*key)} read at {X.hm(at)}{newer}")
+        return "\n".join(out)
+
+    def t_read_cards(self, session=None, since=None):
+        """The live state card of one session, or of every session active since `since` (default: the digest window)."""
+        if self.cards is None:
+            return "state cards are off in the line's settings (orchestra.cards)."
+        now = self.clock()
+        if session:
+            cli, sid = self.resolve(session)
+            self.memory_read(cli, sid, now)
+            c = self.cards.card((cli, sid), now)
+            return c or f"{self.handle(cli, sid)}: no card (it is not followed: read_session reads it)."
+        secs = X_since(since, now) if since else None
+        keys = self.cards.keys(secs, now)
+        out = []
+        for key in keys:
+            c = self.cards.card(key, now)
+            if c:
+                self.memory_read(*key, now)
+                out.append(c)
+        return "\n\n".join(out) if out else "no session was active in that time."
 
     def t_show_session(self, session):
         """Open the session itself (its CLI's own interactive screen, resumed) in a window on the caller's screen."""
@@ -619,9 +725,10 @@ class Orchestrator:
             self.event("finished")
         self._goal_next(key, h, [said], "finished")
 
-    def t_read_session(self, session, turns=None, since=None, before=None, full=None, at=None):
+    def t_read_session(self, session, turns=None, since=None, before=None, full=None, at=None, chars=None):
         cli, sid = self.resolve(session)
-        n = max(1, min(int(turns or self.read_turns), 40))
+        n = max(1, int(turns or self.read_turns))
+        self.memory_read(cli, sid)
         active = (cli != "agy" or bool(self.stores[cli].step_log(sid))) and self._active(cli, sid)
         if full is None:                    # (an active session is read deep by default: enough to discuss it)
             full = active
@@ -642,7 +749,8 @@ class Orchestrator:
         if s is None:
             raise LookupError(f"{cli}:{sid} is not in {self.adapters[cli].label}'s store")
         head = self._read_head(cli, sid, s.name(), s.folder, s.model, s.effort, s.permission, s.last, meta=s)
-        return "\n".join(head + DG.read(self, cli, sid, n, since, before, bool(full), at, meta=s))
+        cap = None if chars is None else (int(chars) if int(chars) > 0 else 10 ** 9)   # (chars=0: no limit)
+        return "\n".join(head + DG.read(self, cli, sid, n, since, before, bool(full), at, meta=s, max_chars=cap))
 
     def _active(self, cli, sid):
         if (cli, sid) in self.runs or self.turn_open(cli, sid):
@@ -1332,7 +1440,8 @@ class Orchestrator:
     def _launch(self, cli, sid, argv, cwd, prompt, settings, fresh=False):
         a = self.adapters[cli]
         key = (cli, sid) if sid else None
-        run = R.Run(a, argv, cwd, prompt, self._event, locks=self.locks, session=sid, quiet_s=self.quiet_s)
+        run = R.Run(a, argv, cwd, prompt, self._event, locks=self.locks, session=sid, quiet_s=self.quiet_s,
+                    spool=self.spool if self.adopt_runs else None)
         run.got_id, run.steered, run.settings, run.fresh = threading.Event(), [], settings, fresh
         if sid:
             run.got_id.set()
@@ -1349,8 +1458,74 @@ class Orchestrator:
                 self.runs[key] = run
             else:
                 self.pending.add(run)
+        self._reg_save()
         self.on_busy()
         return run
+
+    # ------------------------------------------------------------------------- runs that outlive a restart
+    def _reg_save(self):
+        """runs.json <- every spooled run now (its pid, its output files, its session)."""
+        if not self.adopt_runs:
+            return
+        with self.mu:
+            runs = [r for r in list(self.runs.values()) + list(self.pending) if getattr(r, "out_path", None)]
+        entries = [r.entry() for r in runs]
+        with self._reg_mu:
+            try:
+                self.state.mkdir(parents=True, exist_ok=True)
+                tmp = self.runs_file.with_suffix(".tmp")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    json.dump(entries, f)
+                os.replace(tmp, self.runs_file)
+            except OSError:
+                pass
+
+    def adopt(self):
+        """At the line's start: the runs an earlier life of the line left running (runs.json) are followed again; those
+        that ended while it was down are told as ended (their result, from their output). -> how many were picked up."""
+        try:
+            entries = json.loads(self.runs_file.read_text())
+        except (OSError, ValueError):
+            entries = []
+        n = 0
+        for e in entries if isinstance(entries, list) else []:
+            a = self.adapters.get(e.get("cli"))
+            if a is None or not e.get("out") or not os.path.exists(e["out"]):
+                continue
+            run = R.Adopted(a, e, self._event, locks=self.locks, quiet_s=self.quiet_s)
+            run.got_id, run.steered, run.settings, run.fresh = threading.Event(), [], C.Settings(), False
+            run.got_id.set()
+            run.where_shown = True
+            alive = run.alive
+            run._offset = run.replay()      # (what it wrote while the line was down: its id, texts, tools, end)
+            sid = run.session_id
+            key = (run.adapter.name, sid) if sid else None
+            with self.mu:
+                if key is not None and key in self.runs:
+                    continue
+                if key is not None:
+                    self.runs[key] = run
+                else:
+                    self.pending.add(run)
+            try:
+                run.start()                 # (follows it on; a dead one ends at once, told through _done)
+            except R.Busy:                  # (another process holds the session: not this line's to follow)
+                with self.mu:
+                    self.pending.discard(run)
+                    if key is not None and self.runs.get(key) is run:
+                        del self.runs[key]
+                continue
+            if alive:
+                n += 1
+                h = self.handle(run.adapter.name, sid) if sid else f"a new {a.label} session"
+                self.on_update(f"{h}: the line restarted while it worked; I follow its turn again (it takes no new "
+                               f"message until this turn ends: what is sent to it now goes in then).")
+        self._reg_save()
+        if n:
+            self.on_busy()
+        return n
+
 
     def _event(self, run, ev):
         cli = run.adapter.name
@@ -1366,6 +1541,8 @@ class Orchestrator:
                 if run.fresh and run.settings != C.Settings():   # (a new session's settings carry to its next turns)
                     self.settings.setdefault((cli, ev[1]), run.settings)
             self.handle(cli, ev[1])
+            if getattr(run, "out_path", None):
+                self._reg_save()
             run.got_id.set()
             if not getattr(run, "where_shown", False):
                 run.where_shown = True
@@ -1413,7 +1590,12 @@ class Orchestrator:
             # what was steered by interrupting goes alone, at once; the rest is the turn after that one
             nxt = (self.urgent.pop(key, None) or self.queue.pop(key, [])) if sid else []
         self._save_pending()
+        if getattr(run, "out_path", None):
+            self._reg_save()
+            run.drop_spool()
         tools = f", {run.tools} tool calls" if run.tools else ""
+        if getattr(run, "adopted", False):
+            tools += " (a run picked back up after the line restarted)"
         word = {"finished": "finished its turn", "stopped": "stopped", "failed": "failed"}.get(status, status)
         self.on_update(f"{h} {word}{tools}" + (f": {detail}" if detail else "") + ".")
         found = [t for t in run.texts if DG.VERDICT.search(t or "")]
@@ -1475,8 +1657,12 @@ class Orchestrator:
         threading.Thread(target=loop, daemon=True).start()
 
     def close(self):
+        """The line stops: its runs are interrupted, then killed; spooled runs (orchestra.adopt_runs) are left to finish
+        their turn (their input closes with the line) and are picked back up by the next start (adopt)."""
         self._stop.set()
         with self.mu:
             runs = list(self.runs.values()) + list(self.pending)
         for r in runs:
+            if self.adopt_runs and getattr(r, "out_path", None):
+                continue
             r.stop()
