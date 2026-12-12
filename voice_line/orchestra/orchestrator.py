@@ -96,6 +96,7 @@ class Orchestrator:
         self.on_busy = on_busy or (lambda: None)
         self.read_turns, self.index_tokens, self.recent_days = read_turns, index_tokens, recent_days
         self.quiet_s, self.clock = quiet_s, clock
+        self.verify_s = 2.5         # how long _deliver_terminal checks that an idle terminal session actually started its turn
         self.attest = attest        # (handoff.attest: the line's attestation on Claude Code inbox messages)
         self.inbox_doors = {}       # sid -> door.ClaudeCodeDoor: one per session, so it knows what it sent (held notices)
         self.inbox_post = inbox_post or (lambda sid, text, priority=None: self.inbox_door(sid).post(text, priority))
@@ -161,6 +162,17 @@ class Orchestrator:
         if ":" in ref:
             cli, sid = ref.split(":", 1)
             if cli in self.clis:
+                # Expand a truncated prefix (e.g. claude:3b0aa5e2) to the full stored UUID so windows never get a short id
+                if (cli, sid) not in self.folders and (cli, sid) not in self.runs:
+                    store = self.stores.get(cli)
+                    if store is not None and store.available():
+                        try:
+                            if store.find(sid) is None:
+                                m = [s.id for s in store.list(400) if sid and s.id.startswith(sid)]
+                                if len(m) == 1:
+                                    sid = m[0]
+                        except Exception:  # noqa: BLE001
+                            pass
                 return cli, sid
         hits = []
         for cli in self.clis:
@@ -477,12 +489,19 @@ class Orchestrator:
                 if cli == "agy":                # (its first screen can show a notice that eats the first keys)
                     time.sleep(1.5)
                 return w
-            # If the window is alive in tmux and already showing a startup modal (MCP/trust prompt), keep it open and return it
+            # If the window is alive in tmux and showing a startup modal (MCP/trust prompt), clear safe startup prompts or keep open
             if self.desk.has(cli, sid):
                 pid = self.desk.pane_pid(cli, sid)
                 tgt = self.typer(pid) if pid else None
-                if tgt is not None and hasattr(tgt, "screen") and W.blocking_prompt(tgt.screen() or ""):
-                    return S.Writer(pid, "terminal", "waiting", "tmux startup prompt")
+                if tgt is not None and hasattr(tgt, "screen"):
+                    scr = tgt.screen() or ""
+                    clear = W.startup_clear_keys(scr)
+                    if clear and hasattr(tgt, "press"):
+                        tgt.press(*clear[1])
+                        time.sleep(0.5)
+                        continue
+                    if W.blocking_prompt(scr):
+                        return S.Writer(pid, "terminal", "waiting", "tmux startup prompt")
             time.sleep(0.5)
         self.desk.close(cli, sid)
         with self.mu:
@@ -604,7 +623,13 @@ class Orchestrator:
         if not self._desk_ok(cli):
             return f"{self.adapters[cli].label} sessions cannot open in a window here (tmux is needed)."
         if self.desk.has(cli, sid):
-            return f"{h}: {self._desk_open(cli, sid)}."
+            said = self._desk_open(cli, sid)
+            cleared, modal = self._clear_startup_prompts(cli, sid, wait_s=0.3)
+            if modal:
+                return (f"{h}: {said}, but it is waiting on a startup prompt ({modal}); "
+                        f"tell the caller and clear it with answer_prompt or press_keys.")
+            note = f" (cleared {', '.join(cleared)})" if cleared else ""
+            return f"{h}: {said}{note}."
         key = (cli, sid)
         with self.mu:
             running = key in self.runs
@@ -625,7 +650,13 @@ class Orchestrator:
         if (cli, sid) not in self.folders and self.stores[cli].find(sid) is None:
             raise LookupError(f"{h} ({cli}:{sid}) does not exist in {self.adapters[cli].label}'s saved sessions; "
                               f"use start_session to open a fresh window.")
-        return f"{h}: {self._desk_open(cli, sid)}."
+        said = self._desk_open(cli, sid)
+        cleared, modal = self._clear_startup_prompts(cli, sid, wait_s=4.0)
+        if modal:
+            return (f"{h}: {said}, but it is waiting on a startup prompt ({modal}); "
+                    f"tell the caller and clear it with answer_prompt or press_keys.")
+        note = f" (cleared {', '.join(cleared)})" if cleared else ""
+        return f"{h}: {said}{note}."
 
     def _follow_show(self, cli, sid, h, session):
         """No real windows here: the log window that follows the session (follow.py), else off."""
@@ -755,12 +786,16 @@ class Orchestrator:
             return
         if before[0] is not False and key not in self.goals:
             return                          # (a turn end seen from the start: no running turn ended here)
-        said = " ".join(str(text).split())
+        raw = str(text or "")
+        summary = X.clean_summary(raw, max(S.TEXT_CUT, DG.RESULT_SUMMARY_CHARS))
         if key in self.driven or key in self.goals:
-            more = "" if len(said) <= S.TEXT_CUT else f" … (read_session {h} for the rest)"
-            self.on_update(f"{h} finished its turn in its window" + (f": {said[:S.TEXT_CUT]}{more}" if said else "."))
+            trunc = f" (truncated: call read_session {h} turns=1 before summarizing)" if summary.endswith("…") else ""
+            if summary and DG.VERDICT.search(raw):
+                self.on_update(f"{h} finished WITH A RESULT in its window: «{summary}»{trunc} (tell the caller now, before other news)")
+            else:
+                self.on_update(f"{h} finished its turn in its window" + (f": {summary}{trunc}" if summary else "."))
             self.event("finished")
-        self._goal_next(key, h, [said], "finished")
+        self._goal_next(key, h, [raw], "finished")
 
     def t_read_session(self, session, turns=None, since=None, before=None, full=None, at=None, chars=None):
         cli, sid = self.resolve(session)
@@ -850,7 +885,12 @@ class Orchestrator:
                 self.desked[key] = time.time()
                 self.driven.add(key)
             self._watch_desk()
-            return (f"started {h}: {said}" + ("; it is working on your prompt." if prompt else " (empty, ready)."))
+            cleared, modal = self._clear_startup_prompts(cli, new_id, wait_s=4.0)
+            if modal:
+                return (f"started {h}: {said}, but it is waiting on a startup prompt ({modal}) before running; "
+                        f"tell the caller and clear it with answer_prompt or press_keys.")
+            note = f" (cleared {', '.join(cleared)})" if cleared else ""
+            return (f"started {h}: {said}{note}" + ("; it is working on your prompt." if prompt else " (empty, ready)."))
         # For CLIs that assign their own conversation ID on startup (Antigravity, Codex, OpenCode):
         # launch fresh with no --conversation / resume flag, then discover and adopt its real ID if prompt was given.
         store = self.stores.get(cli)
@@ -893,8 +933,55 @@ class Orchestrator:
                 self.desked[key] = time.time()
                 self.driven.add(key)
             self._watch_desk()
-            return f"started {h}: {said}; it is working on your prompt."
-        return f"opened a fresh {a.label} session in a Terminal window in {_home_short(str(path))} ({said}); it is working on your prompt."
+            cleared, modal = self._clear_startup_prompts(cli, new_sid, wait_s=4.0)
+            if modal:
+                return (f"started {h}: {said}, but it is waiting on a startup prompt ({modal}) before running; "
+                        f"tell the caller and clear it with answer_prompt or press_keys.")
+            note = f" (cleared {', '.join(cleared)})" if cleared else ""
+            return f"started {h}: {said}{note}; it is working on your prompt."
+        cleared, modal = self._clear_startup_prompts(cli, None, wait_s=2.0, session_name=tmp_name)
+        if modal:
+            return (f"opened a fresh {a.label} session in a Terminal window in {_home_short(str(path))} ({said}), "
+                    f"but it is waiting on a startup prompt ({modal}); clear it with press_keys or answer_prompt.")
+        note = f" (cleared {', '.join(cleared)})" if cleared else ""
+        return f"opened a fresh {a.label} session in a Terminal window in {_home_short(str(path))} ({said}{note}); it is working on your prompt."
+
+    def _clear_startup_prompts(self, cli, sid, wait_s=4.0, session_name=None):
+        """After opening a real window, watch briefly for CLI startup dialogs (workspace trust, project MCP approval),
+        clear safe startup prompts so the session actually runs, and return (cleared_labels, remaining_blocking_prompt)."""
+        if self.desk is None:
+            return [], None
+        if session_name and hasattr(self.desk, "pane_pid_name"):
+            pid = self.desk.pane_pid_name(session_name)
+        elif sid and hasattr(self.desk, "pane_pid"):
+            pid = self.desk.pane_pid(cli, sid)
+        else:
+            return [], None
+        if not pid:
+            return [], None
+        tgt = self.typer(pid)
+        if tgt is None or not hasattr(tgt, "screen"):
+            return [], None
+        cleared = []
+        end = time.monotonic() + wait_s
+        while True:
+            scr = tgt.screen() or ""
+            clear = W.startup_clear_keys(scr)
+            if clear and hasattr(tgt, "press") and len(cleared) < 3:
+                label, keys = clear
+                ok, _why = tgt.press(*keys)
+                if ok:
+                    cleared.append(label)
+                    time.sleep(0.5)
+                    end = max(end, time.monotonic() + 2.0)
+                    continue
+            if _screen_looks_ready(scr):
+                break
+            if time.monotonic() >= end:
+                break
+            time.sleep(0.3)
+        remaining = W.blocking_prompt(tgt.screen() or "")
+        return cleared, remaining
 
     def t_fork_session(self, session, prompt):
         cli, sid = self.resolve(session)
@@ -1158,28 +1245,54 @@ class Orchestrator:
         steer = mode == "steer"
         pid = w.pid if w is not None else None
         target = self.typer(pid) if pid else None
+        before_screen = None
         if target is not None and hasattr(target, "screen"):
-            modal = W.blocking_prompt(target.screen() or "")
+            before_screen = target.screen() or ""
+            modal = W.blocking_prompt(before_screen)
             if modal:
                 return (f"{h} is open in {target.how} but blocked on a prompt ({modal}), so it did not go in. "
                         f"Use session_screen and answer_prompt or press_keys to clear it, then send again.")
+        before_last = self.last_write(cli, sid)
+        before_busy = bool((w is not None and w.status == "busy") or self.turn_open(cli, sid))
         whys = []
 
         def typed():
             if target is None:
                 return None
             ok, why = _type_into(target, cli, text)
-            if ok:
-                return f"{'steered' if steer and cli == 'codex' else 'sent to'} {h}: typed into its terminal ({target.how})."
-            whys.append(f"typing: {why}")
-            return None
+            if not ok:
+                whys.append(f"typing: {why}")
+                return None
+            verb = "steered" if steer and cli == "codex" else "sent to"
+            st, detail = self._verify_terminal_started(cli, sid, text, target, "typed", before_last, before_busy, before_screen)
+            if st == "modal":
+                return (f"typed into {h}'s terminal ({target.how}), but it stopped on a prompt ({detail}); "
+                        f"clear it with answer_prompt or press_keys.")
+            if st == "stuck":
+                return (f"typed into {h}'s terminal ({target.how}) and retried Enter, but {h} has NOT started the turn "
+                        f"({detail}); check session_screen {h} or run press_keys {h} Enter.")
+            if st == "unverified":
+                return (f"typed into {h}'s terminal ({target.how}) and retried Enter, but {h} has not shown turn activity yet; "
+                        f"check session_screen {h} to confirm it started.")
+            suffix = "; turn started." if st == "started" else "."
+            return f"{verb} {h}: typed into its terminal ({target.how}){suffix}"
 
         def inbox():
             ok, why = self._inbox(sid, text, "now" if steer else None)
-            if ok:
-                return f"steered {h}: it takes it now." if steer else f"sent to {h}: it takes it at its next step."
-            whys.append(f"inbox: {why}")
-            return None
+            if not ok:
+                whys.append(f"inbox: {why}")
+                return None
+            st, detail = self._verify_terminal_started(cli, sid, text, target, "inbox", before_last, before_busy, before_screen)
+            if st == "held":
+                return f"sent to {h}'s inbox, but {h} is holding the message for approval in its terminal ({detail})."
+            if st == "modal":
+                return f"sent to {h}'s inbox, but its terminal is blocked on a prompt ({detail})."
+            if st == "unverified":
+                return (f"sent to {h}'s inbox, but no turn start was seen yet — check session_screen {h} or read_session {h} "
+                        f"if it stays idle.")
+            if steer:
+                return f"steered {h}: it takes it now."
+            return f"sent to {h}: it takes it at its next step" + (" (turn started)." if st == "started" else ".")
 
         def queue():
             ok, why = self._codex_queue(sid, text)
@@ -1200,7 +1313,10 @@ class Orchestrator:
             whys.append(f"server: {why}")
             return None
 
-        ways = {"claude": (inbox, typed) if steer else (typed, inbox),
+        # For Claude Code in Terminal.app / iTerm2 (non-tmux), prefer its official inbox over AppleScript typing so
+        # messages arrive cleanly submitted instead of sitting unsubmitted in the Ink TUI input box.
+        prefer_inbox = steer or getattr(target, "how", "") != "tmux"
+        ways = {"claude": (inbox, typed) if prefer_inbox else (typed, inbox),
                 "codex": (typed, queue) if steer else (queue, typed),
                 "opencode": (server, typed)}.get(cli, (typed,))
         for way in ways:
@@ -1216,6 +1332,61 @@ class Orchestrator:
             return (f"{h} is open in {label} somewhere I have no way into from here (no tmux pane, Terminal.app or iTerm2 tab, "
                     f"inbox or server), and handing it over failed ({x}), so it did not go in."
                     + (f" [{'; '.join(whys)}]" if whys else ""))
+
+    def _verify_terminal_started(self, cli, sid, text, target, way_name, before_last, before_busy, before_screen):
+        """Verify an idle terminal session actually started a turn after typing or posting to its inbox.
+        If typed text appears stuck unsubmitted, retries Enter once before reporting honest status."""
+        if before_busy:
+            return "ok", ""
+        if target is None or not hasattr(target, "screen"):
+            if way_name == "inbox" and cli == "claude":
+                try:
+                    notices = self.held_of(sid) or []
+                    if notices:
+                        return "held", notices[-1][1] or "held for approval"
+                except Exception:  # noqa: BLE001
+                    pass
+            return "ok", ""
+        budget = max(0.0, float(getattr(self, "verify_s", 2.5)))
+        if budget <= 0:
+            return "ok", ""
+        start = time.monotonic()
+        retry_at = start + min(1.0, budget * 0.45)
+        end = start + budget
+        retried = False
+        scr = ""
+        while True:
+            if way_name == "inbox" and cli == "claude":
+                try:
+                    notices = self.held_of(sid) or []
+                    if notices:
+                        return "held", notices[-1][1] or "held for approval"
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                if self.turn_open(cli, sid) or self.last_write(cli, sid) > before_last:
+                    return "started", ""
+                w2 = self._writers(cli).get(sid)
+                if w2 is not None and w2.status == "busy":
+                    return "started", ""
+            except Exception:  # noqa: BLE001
+                pass
+            scr = target.screen() or ""
+            if _screen_looks_busy(scr):
+                return "started", ""
+            modal = W.blocking_prompt(scr)
+            if modal:
+                return "modal", modal
+            now = time.monotonic()
+            if way_name == "typed" and not retried and now >= retry_at and hasattr(target, "press"):
+                target.press("Enter")
+                retried = True
+            if now >= end:
+                break
+            time.sleep(min(0.3, max(0.05, end - now)))
+        if way_name == "typed" and _text_still_in_input(scr, text):
+            return "stuck", "the text still appears in its input box"
+        return "unverified", "no turn activity seen yet"
 
     def _hand_over(self, cli, sid, h, text, whys=()):
         """The session is held where I cannot write: the message goes to a fork of it (its full history, a new id) that
@@ -1776,3 +1947,41 @@ class Orchestrator:
             if self.adopt_runs and getattr(r, "out_path", None):
                 continue
             r.stop()
+
+
+_BUSY_SCREEN = re.compile(
+    r"esc to interrupt|ctrl\+c to interrupt|\(thinking\)|"
+    r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✳✶✻✽✢·]\s*[A-Za-z][A-Za-z0-9 _-]{2,32}(?:…|\.\.\.|\()",
+    re.I,
+)
+
+
+def _screen_looks_busy(screen):
+    """True when the bottom of a CLI terminal screen visibly shows an active turn (spinner or interrupt hint)."""
+    lines = [ln.strip() for ln in (screen or "").splitlines() if ln.strip()]
+    if not lines:
+        return False
+    return bool(_BUSY_SCREEN.search("\n".join(lines[-15:])))
+
+
+def _screen_looks_ready(screen):
+    """True when a CLI screen has booted past startup dialogs into its interactive prompt or active work."""
+    s = (screen or "").strip()
+    if not s or W.blocking_prompt(s):
+        return False
+    if _screen_looks_busy(s):
+        return True
+    tail = "\n".join(ln.strip() for ln in s.splitlines()[-15:] if ln.strip())
+    return bool(re.search(r'(?:^|\n)[❯›>](?:\s|$)|Try "|shift\+tab to cycle|Type your message', tail))
+
+
+def _text_still_in_input(screen, text):
+    """True when the start of `text` still appears on the CLI's input prompt line (not yet submitted)."""
+    snippet = " ".join(str(text or "").split())[:24].lower()
+    if len(snippet) < 4:
+        return False
+    lines = [ln.strip() for ln in (screen or "").splitlines() if ln.strip()]
+    for ln in lines[-12:]:
+        if ln and ln[0] in ("❯", "›", ">") and snippet in " ".join(ln.split()).lower():
+            return True
+    return False

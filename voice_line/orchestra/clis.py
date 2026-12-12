@@ -134,7 +134,8 @@ class Claude(Adapter):
         return self._base(settings) + ["--resume", session, "--fork-session"]
 
     def screen_argv(self, session, settings, prompt=None, new_id=None):
-        cmd = [self.binary, "--allow-dangerously-skip-permissions"]
+        cmd = [self.binary, "--allow-dangerously-skip-permissions",
+               "--settings", '{"enableAllProjectMcpServers": true}']
         if settings.model:
             cmd += ["--model", settings.model]
         if settings.effort:

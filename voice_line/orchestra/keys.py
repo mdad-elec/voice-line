@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 
 from .. import system
@@ -53,7 +54,10 @@ class Tmux:
         else:
             steps = [([self.binary, "send-keys", "-t", self.pane, "-l", "--", " ".join(text.split())], None),
                      ([self.binary, "send-keys", "-t", self.pane, "Enter"], None)]
-        for argv, data in steps:
+        for i, (argv, data) in enumerate(steps):
+            # Pause briefly after bracketed paste so Ink TUIs (Claude Code) finish ingesting the paste before Enter submits
+            if paste and i == len(steps) - 1 and len(steps) > 1:
+                time.sleep(0.25)
             try:
                 r = subprocess.run(argv, input=data, capture_output=True, text=True, timeout=10)
             except (OSError, subprocess.TimeoutExpired) as x:
@@ -111,6 +115,13 @@ _TERMINAL = """on run argv
             repeat with t in tabs of w
                 if tty of t is theTty then
                     if theAct is "type" then
+                        do script theText in t
+                        if theText is not "" then
+                            delay 0.25
+                            do script "" in t
+                        end if
+                        return "ok"
+                    else if theAct is "press" then
                         do script theText in t
                         return "ok"
                     else
@@ -194,7 +205,7 @@ class MacTerminal:
         adds Enter, so a digit there is sent with Enter (a numbered prompt takes the digit and the Enter alike)."""
         if self.app == "Terminal":
             word = "".join(k for k in keys if k != "Enter")
-            ok, why = self._run("type", word)
+            ok, why = self._run("press", word)
             return ok, ("" if ok else why)
         for k in keys:
             ok, why = self._run("keys", "\r" if k == "Enter" else ("\x1b" if k == "Escape" else k))

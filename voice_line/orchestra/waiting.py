@@ -93,7 +93,8 @@ OPTION = re.compile(r"^\s*(?:([❯›>])\s*)?(\d{1,2})[.)]\s+(\S.*?)\s*$")
 _BLOCKING_PATTERNS = (
     (re.compile(r"(\d+\s+new\s+MCP\s+servers?\s+found[^\n]*)", re.I), None),
     (re.compile(r"(space to select\s*[·•]\s*esc to reject all)", re.I), "MCP server selection prompt"),
-    (re.compile(r"(Do you trust the files in this folder[^\n]*|Trust this folder[^\n]*|workspace trust[^\n]*)", re.I), None),
+    (re.compile(r"(Quick safety check:\s*Is this a project you created or one you trust[^\n]*)", re.I), "workspace trust prompt"),
+    (re.compile(r"(Do you trust the files in this folder[^\n]*|Trust this folder[^\n]*|Yes,\s*I trust this folder[^\n]*|workspace trust[^\n]*)", re.I), "workspace trust prompt"),
     (re.compile(r"(Requesting permission for:[^\n]*)", re.I), None),
     (re.compile(r"(Run this command\?)", re.I), None),
     (re.compile(r"(Do you want to (?:proceed|run|allow)[^\n]*)", re.I), None),
@@ -147,6 +148,68 @@ def blocking_prompt(screen):
             return label or " ".join(m.group(1).split())[:120]
     if options(tail) and ("esc to cancel" in tail.lower() or "↑/↓" in tail):
         return "an interactive permission or selection prompt"
+    return None
+
+
+def startup_clear_keys(screen):
+    """If `screen` shows a known CLI startup dialog (workspace trust or project MCP approval) blocking a freshly opened
+    window, return `(label, keys_tuple)` to clear it safely; otherwise None. Never matches tool-execution permission prompts."""
+    s = (screen or "").strip()
+    if not s:
+        return None
+    tail_lines = s.splitlines()[-35:]
+    tail = "\n".join(tail_lines)
+    low = tail.lower()
+    # 1. Claude / CLI workspace trust dialog ("Quick safety check... ❯ No, exit / Yes, I trust this folder")
+    if (("quick safety check" in low and "trust" in low)
+            or "yes, i trust this folder" in low
+            or "do you trust the files in this folder" in low):
+        choices = []
+        for ln in tail_lines:
+            st = ln.strip()
+            if not st:
+                continue
+            cur = st[0] in ("❯", "›", ">")
+            body = re.sub(r"^[❯›>]\s*", "", st)
+            body = re.sub(r"^\d{1,2}[.)]\s*", "", body).strip().lower()
+            if (body.startswith("no, exit") or body.startswith("no, i don")
+                    or "yes, i trust" in body or body.startswith("yes, proceed") or body.startswith("trust this folder")):
+                choices.append((cur, body))
+        if choices:
+            cur_idx = next((i for i, (c, _) in enumerate(choices) if c), 0)
+            yes_idx = next((i for i, (_, b) in enumerate(choices) if "yes" in b or b.startswith("trust")), None)
+            if yes_idx is not None:
+                delta = yes_idx - cur_idx
+                nav = (("Down",) * delta) if delta > 0 else (("Up",) * (-delta))
+                return "workspace trust prompt", nav + ("Enter",)
+        return None
+    # 2. Claude project MCP server approval dialog (checkbox list with "Enable selected" OR numbered list)
+    if (("new mcp server" in low and "found in this project" in low)
+            or ("space to select" in low and "enable selected" in low)):
+        if "enable selected" in low:
+            rows = []
+            for ln in tail_lines:
+                st = ln.strip()
+                if not st:
+                    continue
+                cur = st[0] in ("❯", "›", ">")
+                body = re.sub(r"^[❯›>]\s*", "", st).strip()
+                if re.match(r"^\[[✔✓xX ]\]\s+", body) or body.lower().startswith("enable selected"):
+                    rows.append((cur, body.lower()))
+            if rows:
+                cur_idx = next((i for i, (c, _) in enumerate(rows) if c), 0)
+                en_idx = next((i for i, (_, b) in enumerate(rows) if b.startswith("enable selected")), None)
+                if en_idx is not None:
+                    delta = en_idx - cur_idx
+                    nav = (("Down",) * delta) if delta > 0 else (("Up",) * (-delta))
+                    return "MCP server approval prompt", nav + ("Enter",)
+        opts = options(tail)
+        if opts:
+            cur_idx = selected_option(tail)
+            yes_idx = next((i for i, (_n, lbl) in enumerate(opts) if "use this" in lbl.lower()), 0)
+            delta = yes_idx - cur_idx
+            nav = (("Down",) * delta) if delta > 0 else (("Up",) * (-delta))
+            return "MCP server approval prompt", nav + ("Enter",)
     return None
 
 

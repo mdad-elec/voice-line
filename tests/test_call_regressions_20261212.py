@@ -387,6 +387,192 @@ class DidntCatchVisibilityAndDesk(unittest.TestCase):
         self.assertEqual(len(res), 1)
         self.assertFalse(res[0]["error"])
 
+    def test_claude_in_terminal_app_prefers_inbox_and_mac_terminal_sends_followup_enter(self):
+        from voice_line.orchestra import keys as K
+        self.assertIn('delay 0.25\n                            do script "" in t', K._TERMINAL)
+        self.assertIn('else if theAct is "press" then', K._TERMINAL)
+        ran = []
+        class _R:
+            stdout, returncode, stderr = "ok", 0, ""
+        with unittest.mock.patch.object(K.subprocess, "run", lambda argv, **k: ran.append(argv) or _R()):
+            self.assertEqual(K.MacTerminal("Terminal", "/dev/ttys002").press("1", "Enter"), (True, ""))
+        self.assertEqual(ran[-1][1:], ["-", "/dev/ttys002", "press", "1"])
+        posts = []
+        class FakeMacTarget:
+            how = "Terminal.app"
+            def __init__(self):
+                self.typed = []
+                self.busy = False
+            def screen(self):
+                return "✳ Pondering… (esc to interrupt)" if self.busy else "❯ "
+            def type(self, text, paste=True):
+                self.typed.append(text)
+                return True, ""
+        tgt = FakeMacTarget()
+        def post_and_start(sid, txt, prio=None):
+            posts.append((sid, txt))
+            tgt.busy = True
+            return True, ""
+        with tempfile.TemporaryDirectory() as d:
+            o = O.Orchestrator(d, clis=("claude",), typer=lambda pid: tgt, inbox_post=post_and_start)
+            o.verify_s = 0.4
+            o.stores["claude"].writers = lambda own=(): {"s1": S.Writer(1234, "terminal", "idle", "registry")}
+            o.stores["claude"].find = lambda sid: S.Session("claude", sid, title="test", ended=True)
+            res = o.t_send_message("claude:s1", "run the query")
+            self.assertIn("sent to", res)
+            self.assertIn("turn started", res)
+            self.assertEqual(len(posts), 1)
+            self.assertEqual(tgt.typed, [])
+            o.close()
+
+    def test_typed_terminal_retries_enter_and_verifies_turn_started_or_reports_stuck(self):
+        # 1. Text sits in input box after first type(), then starts when retry Enter is pressed
+        class StickyThenStarts:
+            how = "Terminal.app"
+            def __init__(self):
+                self.typed, self.pressed = [], []
+                self.started = False
+            def type(self, text, paste=True):
+                self.typed.append(text)
+                return True, ""
+            def press(self, *keys):
+                self.pressed.extend(keys)
+                if "Enter" in keys:
+                    self.started = True
+                return True, ""
+            def screen(self):
+                if self.started:
+                    return "✳ Working… (esc to interrupt)"
+                return f"❯ {self.typed[-1]}" if self.typed else "❯ "
+        tgt1 = StickyThenStarts()
+        with tempfile.TemporaryDirectory() as d:
+            o = O.Orchestrator(d, clis=("agy",), typer=lambda pid: tgt1)
+            o.verify_s = 0.6
+            o.stores["agy"].writers = lambda own=(): {"a-1": S.Writer(2222, "terminal", "idle", "lock")}
+            o.stores["agy"].find = lambda sid: S.Session("agy", sid, title="t", ended=True)
+            res = o.t_send_message("agy:a-1", "check the tests")
+            self.assertIn("turn started", res)
+            self.assertIn("Enter", tgt1.pressed)
+            # 2. Text remains stuck even after retry Enter -> reports honestly instead of pretending it ran
+            class AlwaysStuck(StickyThenStarts):
+                def press(self, *keys):
+                    self.pressed.extend(keys)
+                    return True, ""
+            tgt2 = AlwaysStuck()
+            o.typer = lambda pid: tgt2
+            res2 = o.t_send_message("agy:a-1", "run the build now")
+            self.assertIn("NOT started the turn", res2)
+            self.assertIn("input box", res2)
+            self.assertIn("Enter", tgt2.pressed)
+            o.close()
+
+    def test_resolve_expands_truncated_cli_prefix_and_claude_screen_argv_enables_project_mcp(self):
+        from voice_line.orchestra import clis as C
+        full_uuid = "3b0aa5e2-d4f4-4770-9380-e9873bf9e1dd"
+        argv = C.Claude().screen_argv(full_uuid, C.Settings())
+        self.assertIn("--resume", argv)
+        self.assertIn(full_uuid, argv)
+        self.assertIn("--settings", argv)
+        self.assertIn('{"enableAllProjectMcpServers": true}', argv)
+        with tempfile.TemporaryDirectory() as d:
+            o = O.Orchestrator(d, clis=("claude",))
+            o.stores["claude"].available = lambda: True
+            o.stores["claude"].find = lambda sid: S.Session("claude", full_uuid) if sid == full_uuid else None
+            o.stores["claude"].list = lambda limit=400: [S.Session("claude", full_uuid, title="Sout Al Umma")]
+            self.assertEqual(o.resolve("claude:3b0aa5e2"), ("claude", full_uuid))
+            o.close()
+
+    def test_startup_prompts_auto_cleared_on_window_open_and_tool_prompts_never_auto_approved(self):
+        from voice_line.orchestra import waiting as W
+        # Real Claude Code 2.1.346 screens captured in tmux probe
+        trust_screen = (
+            "Accessing workspace:\n/tmp/proj\n"
+            "Quick safety check: Is this a project you created or one you trust?\n"
+            "❯ No, exit\n"
+            "  Yes, I trust this folder\n"
+            "enter to confirm · esc to cancel\n"
+        )
+        mcp_checkbox_screen = (
+            "  4 new MCP servers found in this project\n"
+            "  Select any you wish to enable.\n"
+            "  ❯ [✔] docker\n"
+            "    [✔] chrome-devtools\n"
+            "    [✔] shadcn\n"
+            "    [✔] browsermcp\n"
+            "       Enable selected\n"
+            "  space to select · esc to reject all\n"
+        )
+        tool_perm_screen = (
+            "Bash command\n  rm -rf build\nDo you want to proceed?\n"
+            "❯ 1. Yes\n  2. No\n"
+        )
+        self.assertEqual(W.startup_clear_keys(trust_screen), ("workspace trust prompt", ("Down", "Enter")))
+        self.assertEqual(W.startup_clear_keys(mcp_checkbox_screen),
+                         ("MCP server approval prompt", ("Down", "Down", "Down", "Down", "Enter")))
+        self.assertIsNone(W.startup_clear_keys(tool_perm_screen))  # NEVER auto-approve tool permissions!
+
+        # End-to-end: opening a window clears trust -> MCP -> boots to ready prompt
+        class BootingTarget:
+            how = "tmux"
+            def __init__(self):
+                self.stage = 0
+                self.pressed = []
+            def screen(self):
+                if self.stage == 0:
+                    return trust_screen
+                if self.stage == 1:
+                    return mcp_checkbox_screen
+                return '❯ Try "edit <filepath> to…"\n  ⏵⏵ auto mode on (shift+tab to cycle)'
+            def press(self, *keys):
+                self.pressed.append(keys)
+                self.stage += 1
+                return True, ""
+        tgt = BootingTarget()
+        class FakeDesk:
+            def ready(self): return True
+            def has(self, cli, sid): return True
+            def pane_pid(self, cli, sid): return 9999
+            def open(self, cli, sid, argv, folder, title):
+                return "opened it in a Terminal window"
+        updates = []
+        with tempfile.TemporaryDirectory() as d:
+            o = O.Orchestrator(d, clis=("claude",), desk=FakeDesk(),
+                               typer=lambda pid: tgt, on_update=updates.append)
+            o.adapters["claude"].installed = lambda: True
+            res_start = o.t_start_session("claude", d, prompt="check build")
+            self.assertIn("cleared workspace trust prompt, MCP server approval prompt", res_start)
+            self.assertIn("working on your prompt", res_start)
+            self.assertEqual(tgt.pressed, [("Down", "Enter"), ("Down", "Down", "Down", "Down", "Enter")])
+            # If a non-startup modal (e.g. tool permission) is showing, DO NOT auto-clear — alert the caller
+            class StuckToolTarget:
+                how = "tmux"
+                def __init__(self): self.pressed = []
+                def screen(self): return tool_perm_screen
+                def press(self, *keys): self.pressed.append(keys); return True, ""
+            stuck = StuckToolTarget()
+            o.typer = lambda pid: stuck
+            res_show = o.t_show_session("claude:s-desk")
+            self.assertIn("waiting on a startup prompt", res_show)
+            self.assertEqual(stuck.pressed, [])
+            # Also verify _desk_tick uses clean_summary + WITH A RESULT for multi-item reports
+            key = ("claude", "s-desk")
+            o.desked[key] = time.time()
+            o.driven.add(key)
+            o.turn_seen[key] = (False, 1.0)
+            report = (
+                "Fixed all 3 bugs.\n"
+                "1. **Window attach:** [desk.py](file:///Users/me/repo/desk.py#L10)\n"
+                "2. **Terminal Enter:** [keys.py](file:///Users/me/repo/keys.py#L50)\n"
+                "3. **Summaries:** [digest.py](file:///Users/me/repo/digest.py#L80)\n"
+            )
+            o._turn_state = lambda cli, sid: (True, 2.0, report)
+            o._desk_tick(*key)
+            self.assertTrue(any("WITH A RESULT" in u for u in updates))
+            self.assertTrue(all("file:///" not in u for u in updates))
+            for item in ("Window attach", "Terminal Enter", "Summaries"):
+                self.assertTrue(any(item in u for u in updates))
+            o.close()
+
 
 if __name__ == "__main__":
     unittest.main()
