@@ -43,6 +43,8 @@ def _texts(row):
                 rc = b.get("content")
                 rc = " ".join(x.get("text", "") for x in rc if isinstance(x, dict)) if isinstance(rc, list) else str(rc or "")
                 out.append(("tool result", rc))
+    if isinstance(row.get("response"), str) and row["response"].strip():    # (Antigravity PLANNER_RESPONSE)
+        out.append((role, row["response"]))
     for tc in row.get("tool_calls") or []:           # (Antigravity steps)
         if isinstance(tc, dict):
             out.append(("tool call " + str(tc.get("name") or tc.get("tool_name") or ""),
@@ -75,11 +77,13 @@ def _excerpt(text, words):
     return ("…" if start else "") + s + ("…" if start + EXCERPT < len(text) else "")
 
 
-def files(orch, since_s):
+def files(orch, since_s, cli_filter=None):
     """-> [(cli, sid, path)] of every session transcript written to within since_s."""
     cut = time.time() - since_s
     out = []
     for cli, store in orch.stores.items():
+        if cli_filter and cli != cli_filter:
+            continue
         try:
             ps = store.paths() or {}
         except Exception:  # noqa: BLE001
@@ -87,7 +91,19 @@ def files(orch, since_s):
         for sid, v in ps.items():
             path = v[0] if isinstance(v, tuple) else v
             if cli == "agy" and hasattr(store, "step_log"):
-                path = store.step_log(sid) or path
+                full_p = store.step_log(sid) or path
+                # Prefer compact transcript.jsonl when transcript_full.jsonl exceeds READ_TAIL so earlier turns stay searchable
+                compact_p = os.path.join(os.path.dirname(full_p), "transcript.jsonl") if full_p else ""
+                if compact_p and os.path.isfile(compact_p):
+                    try:
+                        if os.path.getsize(full_p) > READ_TAIL:
+                            path = compact_p
+                        else:
+                            path = full_p
+                    except OSError:
+                        path = compact_p
+                else:
+                    path = full_p
             try:
                 if path and os.path.getmtime(path) >= cut:
                     out.append((cli, sid, path))
@@ -96,39 +112,42 @@ def files(orch, since_s):
     return out
 
 
-def search(orch, query, since_s=2 * 86400, limit=8):
+def search(orch, query, since_s=2 * 86400, limit=8, cli=None):
     words = [w for w in (query or "").lower().split() if w]
     if not words:
         return "what to search for? give a few words that the text would contain."
     hits = []
-    for cli, sid, path in files(orch, since_s):
-        try:
-            size = os.path.getsize(path)
-            with open(path, "rb") as f:
-                if size > READ_TAIL:
-                    f.seek(size - READ_TAIL)
-                    f.readline()
-                data = f.read().decode("utf-8", "replace")
-        except OSError:
-            continue
-        mtime = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(path)))
-        for line in data.splitlines():
-            low = line.lower()
-            if not all(w in low for w in words):
-                continue
+    if cli != "openclaw":
+        for c, sid, path in files(orch, since_s, cli_filter=cli):
             try:
-                row = json.loads(line)
-            except ValueError:
+                size = os.path.getsize(path)
+                with open(path, "rb") as f:
+                    if size > READ_TAIL:
+                        f.seek(size - READ_TAIL)
+                        f.readline()
+                    data = f.read().decode("utf-8", "replace")
+            except OSError:
                 continue
-            if not isinstance(row, dict) or str(row.get("type", "")).startswith(SKIP_TYPES):
-                continue
-            for who, text in _texts(row):
-                if text and all(w in text.lower() for w in words):
-                    hits.append((_when(row, mtime), cli, sid, who, _excerpt(text, words)))
-                    break
-    hits += openclaw(words, since_s)
+            mtime = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(path)))
+            for line in data.splitlines():
+                low = line.lower()
+                if not all(w in low for w in words):
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict) or str(row.get("type", "")).startswith(SKIP_TYPES):
+                    continue
+                for who, text in _texts(row):
+                    if text and all(w in text.lower() for w in words):
+                        hits.append((_when(row, mtime), c, sid, who, _excerpt(text, words)))
+                        break
+    if not cli or cli == "openclaw":
+        hits += openclaw(words, since_s)
     if not hits:
-        return f"nothing in the sessions of the last {since_s / 86400:g} days contains all of: {' '.join(words)}."
+        scope = f"{cli} sessions" if cli else "sessions"
+        return f"nothing in the {scope} of the last {since_s / 86400:g} days contains all of: {' '.join(words)}."
     hits.sort(key=lambda h: h[0], reverse=True)
     per, kept = {}, []
     for h in hits:                          # (at most PER_SESSION per session, so one busy transcript does not hide the rest)

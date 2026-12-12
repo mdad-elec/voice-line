@@ -680,11 +680,72 @@ class AgyStore:
         self.binary, self.run_text = binary, run_text
         self.home = pathlib.Path(home) if home else AGY_HOME
         self._list, self._status, self._at = None, {}, 0.0
+        self._first_cache = {}      # sid -> (mtime, first_prompt)
         self.own_log = {}           # id -> [turn dict] of the line's own runs (filled by the orchestrator)
 
     def step_log(self, sid):
         p = self.home / "brain" / sid / ".system_generated" / "logs" / "transcript_full.jsonl"
-        return str(p) if p.is_file() else ""
+        if p.is_file():
+            return str(p)
+        p2 = self.home / "brain" / sid / ".system_generated" / "logs" / "transcript.jsonl"
+        return str(p2) if p2.is_file() else ""
+
+    def paths(self):
+        """sid -> (path, stat) for every non-subagent Antigravity conversation with a step log (used by search_sessions)."""
+        subs = self._subagents()
+        out = {}
+        brain = self.home / "brain"
+        if not brain.is_dir():
+            return out
+        try:
+            for d in os.scandir(brain):
+                if not d.is_dir() or d.name in subs:
+                    continue
+                p = self.step_log(d.name)
+                if not p:
+                    continue
+                try:
+                    out[d.name] = (p, os.stat(p))
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        return out
+
+    def _first_prompt(self, sid):
+        """Extract the initial USER_INPUT prompt text from the conversation's compact transcript (cached by mtime)."""
+        p = self.home / "brain" / sid / ".system_generated" / "logs" / "transcript.jsonl"
+        if not p.is_file():
+            p = self.home / "brain" / sid / ".system_generated" / "logs" / "transcript_full.jsonl"
+        if not p.is_file():
+            return ""
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            return ""
+        cached = self._first_cache.get(sid)
+        if cached and cached[0] == mt:
+            return cached[1]
+        first = ""
+        try:
+            with open(p, "rb") as f:
+                for _ in range(12):
+                    raw = f.readline()
+                    if not raw:
+                        break
+                    try:
+                        row = json.loads(raw.decode("utf-8", "replace"))
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict) and row.get("type") == "USER_INPUT" and isinstance(row.get("content"), str):
+                        txt = row["content"]
+                        m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", txt, re.S)
+                        first = " ".join((m.group(1) if m else txt).split())[:300]
+                        break
+        except OSError:
+            pass
+        self._first_cache[sid] = (mt, first)
+        return first
 
     def _subagents(self):
         return {f.stem for f in self.home.glob("brain/*/.system_generated/subagents/*.json")}
@@ -735,8 +796,8 @@ class AgyStore:
                 except OSError:
                     pass
             status[sid] = st
-            out.append(Session("agy", sid, title=title, folder=folders.get(sid, ""), last=last, ended=(st == "idle"),
-                               path=path))
+            out.append(Session("agy", sid, title=title, first=self._first_prompt(sid), folder=folders.get(sid, ""),
+                               last=last, ended=(st == "idle"), path=path))
         self._list, self._status, self._at = sorted(out, key=lambda s: s.last, reverse=True), status, time.monotonic()
         return self._list
 

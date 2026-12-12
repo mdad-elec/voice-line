@@ -171,6 +171,9 @@ model = ""
 # The talker's instructions in this mode. Empty: the packaged prompts/orchestra.md; a bare name (orchestra-v2.md) is
 # one of the packaged prompts; else a path. Variable: VOICE_LINE_ORCHESTRA_PROMPT_FILE.
 #prompt_file = ""
+# Let the talker run quick local shell commands itself (--help, git status, tmux ls) instead of refusing with Bash
+# disabled. Variable: VOICE_LINE_ORCHESTRA_BASH.
+#bash = true
 
 # ---- Sizes and times the talker's tools and the seed work with (none of them is fixed in the code)
 [limits]

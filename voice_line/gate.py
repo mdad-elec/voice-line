@@ -95,6 +95,7 @@ class BargeGate:
         self.ref_wav = collections.deque(maxlen=ONSET_WINS + COH_WINS + 1)     # 512-sample windows of what we played
         self.mic_wav = collections.deque(maxlen=COH_WINS)
         self.h = {(w, c): collections.deque(maxlen=HIST) for w in ("raw", "can") for c in ("onset", "steady")}
+        self._h_ver = {}
         self._pct_cache = {}
         self._ours_cache = None
         self.run = 0
@@ -112,16 +113,18 @@ class BargeGate:
     # ------------------------------------------------------------------ measurements
     def _record_h(self, key, val):
         self.h[key].append(val)
+        self._h_ver[key] = self._h_ver.get(key, 0) + 1
         self._pct_cache.pop(key, None)
 
     def _pct(self, key):
         d = self.h[key]
         if len(d) < MIN_SAMPLES:
             return None
+        ver = (self._h_ver.get(key, 0), len(d))
         hit = self._pct_cache.get(key)
-        if hit is None or hit[0] != len(d):
+        if hit is None or hit[0] != ver:
             val = float(np.percentile(np.fromiter(d, float, count=len(d)), PCT[key]))
-            self._pct_cache[key] = (len(d), val)
+            self._pct_cache[key] = (ver, val)
             return val
         return hit[1]
 
@@ -307,8 +310,8 @@ class BargeGate:
                 # proven ours (our own waveform): its level is our voice in this state. A cough or a door teaches nothing.
                 self.stats["released_ours_by_coherence"] += 1
                 for cls, r_raw, r_can in d["ratios"]:
-                    self.h[("raw", cls)].append(r_raw)
-                    self.h[("can", cls)].append(r_can)
+                    self._record_h(("raw", cls), r_raw)
+                    self._record_h(("can", cls), r_can)
         return "release" if was == "ducked" else None
 
     def done(self):

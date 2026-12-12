@@ -165,6 +165,8 @@ SCHEMA = [
                          "searched."),
         "prompt_file": S("", "path", "", "The talker's instructions in this mode. Empty: the packaged prompts/orchestra.md; a "
                          "bare name (orchestra-v2.md) is one of the packaged prompts; else a path."),
+        "bash": S(True, "bool", "", "Let the talker run quick local shell commands itself (--help, git status, tmux ls) "
+                  "instead of refusing with Bash disabled."),
     }),
     ("limits", "Sizes and times the talker's tools and the seed work with (none of them is fixed in the code)", {
         "text_cut": S(600, "int", "chars", "A session's message in an update is cut here (the rest: read_session)."),

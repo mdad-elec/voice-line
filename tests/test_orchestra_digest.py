@@ -182,7 +182,7 @@ class WithStores(unittest.TestCase):
         self.orch = O.Orchestrator(
             self.dir / "state", stores={"claude": S.ClaudeStore(self.home), "codex": S.CodexStore(self.home),
                                         "opencode": S.OpenCodeStore(bins["opencode"], lambda a, timeout=30: []),
-                                        "agy": S.AgyStore(bins["agy"], lambda a, timeout=30: "")},
+                                        "agy": S.AgyStore(bins["agy"], lambda a, timeout=30: "", home=self.home)},
             adapters={c: C.adapter(c, bins[c]) for c in C.CLIS}, clock=lambda: self.clock[0], on_update=self.updates.append)
         self.d = DG.Digester(self.orch, hours=24)
 

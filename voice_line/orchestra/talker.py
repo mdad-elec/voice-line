@@ -204,6 +204,8 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
                  cards=seed_cards)
         log(f"orchestra seed: {ix.tokens(t)} tokens, built in {time.monotonic() - t0:.2f} s")
         return t
+    claude_tools = claude.ORCHESTRA_TOOLS if getattr(cfg.orchestra, "bash", True) else claude.READ_TOOLS
+
     def maker(prov, mdl):
         if prov == "codex":
             from ..providers import codex
@@ -215,14 +217,15 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
             return make
 
         def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag):
-            return claude.ForkTalker(claude.orchestra_command(mdl, text(call), argv, env=env), on_sentence, on_end,
-                                     log=lg, on_tool=on_tool, on_usage=on_usage, on_tag=on_tag)
+            return claude.ForkTalker(claude.orchestra_command(mdl, text(call), argv, tools=claude_tools, env=env),
+                                     on_sentence, on_end, log=lg, on_tool=on_tool, on_usage=on_usage, on_tag=on_tag)
         return make
     fallbacks = tuple((f"{p}:{m}", maker(p, m)) for p, m in fallback_talkers(cfg.copy.fallback, log))
     common.update(fallbacks=fallbacks, fallback_hold_s=cfg.copy.fallback_hold_s)
     if provider == "codex":
         return orch, br, claude.TalkerConfig(command=None, make=maker("codex", model), **common)
-    return orch, br, claude.TalkerConfig(command=lambda call: claude.orchestra_command(model, text(call), argv, env=env),
+    return orch, br, claude.TalkerConfig(command=lambda call: claude.orchestra_command(model, text(call), argv,
+                                                                                       tools=claude_tools, env=env),
                                          **common)
 
 

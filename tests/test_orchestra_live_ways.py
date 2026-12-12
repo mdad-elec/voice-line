@@ -124,7 +124,7 @@ class Base(unittest.TestCase):
                       oc_rows if argv[1:3] == ["session", "list"] else
                       {"info": {"title": "t"}, "messages": [{"info": {"role": "assistant", "time": {"completed": 1}},
                                                              "parts": []}]})),
-                  "agy": S.AgyStore(self.bins["agy"], lambda a, timeout=30: "")}
+                  "agy": S.AgyStore(self.bins["agy"], lambda a, timeout=30: "", home=self.home)}
         return O.Orchestrator(self.dir / "state", stores=stores, adapters={c: C.adapter(c, self.bins[c]) for c in C.CLIS},
                               on_update=self.updates.append,
                               inbox_post=lambda sid, t, priority=None: (self.posts.append((sid, t)) or (True, "")),

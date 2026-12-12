@@ -54,7 +54,8 @@ def rows(orch, limit_read=READ_LIMIT):
             if not (s.title or s.first) and (cli, s.id) not in orch.keys:
                 continue
             state, _w = orch.state_of(cli, s.id, writers, meta=s)
-            out.append({"cli": cli, "id": s.id, "name": " ".join(s.name().split()), "folder": s.folder, "last": s.last,
+            out.append({"cli": cli, "id": s.id, "name": " ".join(s.name().split()),
+                        "first": " ".join((s.first or "").split()), "folder": s.folder, "last": s.last,
                         "state": state, "model": _model(s.model), "effort": s.effort})
     return sorted(out, key=lambda r: (r["state"] == "idle", -r["last"]))
 

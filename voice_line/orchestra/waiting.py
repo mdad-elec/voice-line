@@ -89,7 +89,15 @@ def asked_you(evs):
     return X.clip(last[cut + 1:].strip() if cut >= 0 else last, 200)
 
 
-OPTION = re.compile(r"^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s+(\S.*?)\s*$")
+OPTION = re.compile(r"^\s*(?:([❯›>])\s*)?(\d{1,2})[.)]\s+(\S.*?)\s*$")
+_BLOCKING_PATTERNS = (
+    (re.compile(r"(\d+\s+new\s+MCP\s+servers?\s+found[^\n]*)", re.I), None),
+    (re.compile(r"(space to select\s*[·•]\s*esc to reject all)", re.I), "MCP server selection prompt"),
+    (re.compile(r"(Do you trust the files in this folder[^\n]*|Trust this folder[^\n]*|workspace trust[^\n]*)", re.I), None),
+    (re.compile(r"(Requesting permission for:[^\n]*)", re.I), None),
+    (re.compile(r"(Run this command\?)", re.I), None),
+    (re.compile(r"(Do you want to (?:proceed|run|allow)[^\n]*)", re.I), None),
+)
 
 
 def options(screen):
@@ -98,10 +106,48 @@ def options(screen):
     for ln in (screen or "").splitlines():
         m = OPTION.match(ln)
         if m:
-            block.append((m.group(1), m.group(2)))
+            block.append((m.group(2), m.group(3)))
         elif block and ln.strip() and not ln.startswith(" " * 4):
             out, block = block, []
     return block or out
+
+
+def selected_option(screen):
+    """0-based index of the currently highlighted option (>, ❯, ›) in the last numbered menu on `screen`, else 0."""
+    block, out = [], []
+    for ln in (screen or "").splitlines():
+        m = OPTION.match(ln)
+        if m:
+            block.append(bool(m.group(1)))
+        elif block and ln.strip() and not ln.startswith(" " * 4):
+            out, block = block, []
+    chosen = block or out
+    for idx, marked in enumerate(chosen):
+        if marked:
+            return idx
+    return 0
+
+
+def uses_arrow_nav(screen):
+    """True when the terminal menu navigates with arrow keys + Enter rather than instant single-digit selection."""
+    s = screen or ""
+    return ("↑/↓" in s) or ("Navigate" in s and "esc to cancel" in s.lower()) or ("space to select" in s.lower())
+
+
+def blocking_prompt(screen):
+    """If `screen` shows an interactive startup modal or permission prompt that would eat typed chat text,
+    return a short description of it; otherwise None."""
+    s = (screen or "").strip()
+    if not s:
+        return None
+    tail = "\n".join(s.splitlines()[-35:])
+    for pat, label in _BLOCKING_PATTERNS:
+        m = pat.search(tail)
+        if m:
+            return label or " ".join(m.group(1).split())[:120]
+    if options(tail) and ("esc to cancel" in tail.lower() or "↑/↓" in tail):
+        return "an interactive permission or selection prompt"
+    return None
 
 
 def choose(opts, decision, text=""):

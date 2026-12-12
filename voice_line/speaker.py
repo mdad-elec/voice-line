@@ -138,16 +138,19 @@ class Gate:
             self.model = Model(self.model_path)
         return self.model
 
-    def check(self, pcm):
-        """int16 PCM at 16 kHz of one caller turn -> (taken, why)."""
+    def check(self, pcm, voiced_s=None):
+        """int16 PCM at 16 kHz of one caller turn -> (taken, why).
+        `voiced_s`: actual voiced duration in seconds (without leading pre-roll / trailing end-of-turn silence). When given,
+        short replies like 'yes' or 'stop' are judged on their voiced length so silence padding never pushes them over min_s."""
         try:
             secs = len(pcm) / 2 / RATE
+            dur = float(voiced_s) if voiced_s is not None else secs
             if not self.voices.prints:
-                if secs >= COLLECT_MIN_S:
+                if dur >= COLLECT_MIN_S:
                     self._keep(pcm)
                 return True, "no voice enrolled yet"
-            if secs < self.min_s:
-                return True, f"too short to check ({secs:.1f} s)"
+            if dur < self.min_s:
+                return True, f"too short to check ({dur:.2f} s voiced)"
             name, score = self.voices.best(self._model().embed(pcm))
             if score >= self.threshold:
                 return True, f"{name} ({score:.2f})"

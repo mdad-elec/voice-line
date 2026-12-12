@@ -47,6 +47,24 @@ _BRACKET = re.compile(r"[\[\]]")
 # runs (a 30 s command gave a 15.5 s silence). So the bound is the longest tool run allowed, set far above both.
 QUIET_S = config.settings().copy.silent_turn_s
 READ_TOOLS = "Read,Grep,Glob,WebSearch,WebFetch"   # the talker reads and looks up; passing work on is the flag tag, not a tool
+ORCHESTRA_TOOLS = READ_TOOLS + ",Bash"            # orchestrator talker can also run quick local shell checks (--help, git status, tmux ls)
+_GREET = re.compile(r"^(?:hi|hey|hello)(?:[,\s]+\w+){0,2}[.!]?$", re.I)
+_SOURCES_TAIL = re.compile(r"(?i)\b(?:sources|references)\s*:\s*(?:[\s,;()\-]*https?://\S+[\s,;()\-]*)+$")
+_URL_PAREN = re.compile(r"\(\s*(?:https?://|www\.)[^\s)]+\s*\)")
+_URL_BARE = re.compile(r"(?:https?://|www\.)\S+")
+_EMPTY_SOURCES = re.compile(r"(?i)\b(?:sources|references)\s*:\s*[.,;:\s]*$")
+
+
+def clean_spoken(sentence):
+    """Strip URLs, web-search Sources blocks, and markdown link residue so TTS never spells out links aloud."""
+    s = _SOURCES_TAIL.sub("", sentence or "")
+    s = _URL_PAREN.sub("", s)
+    s = _URL_BARE.sub("", s)
+    s = re.sub(r"\(\s*\)", "", s)
+    s = _EMPTY_SOURCES.sub("", s)
+    s = re.sub(r"\s+([,.;:!?])", r"\1", s)
+    s = re.sub(r"[,;]\s*[,;]+", ",", s)
+    return " ".join(s.split()).strip(" ,;:")
 
 
 class Speech:
@@ -88,8 +106,8 @@ class Speech:
         self._sentences()
 
     def _say(self, sentence):
-        sentence = " ".join(sentence.split())
-        if _WORD.search(sentence):              # (what a span leaves behind, a lone "." or ",", is not a sentence)
+        sentence = clean_spoken(sentence)
+        if _WORD.search(sentence):              # (what a span or URL strip leaves behind, a lone "." or ",", is not a sentence)
             self.on_sentence(sentence)
 
     def _sentences(self):
@@ -191,6 +209,7 @@ class ForkTalker:
         self.text_seen = False
         self.p = None
         self.acked = self.ack_spoken = False    # (this turn: the line said its own acknowledgement / then the talker's first)
+        self._greeted = False                   # (suppress a repeated "Hi mdad." after a tool call in the same turn)
         self._say_sentence = on_sentence
         self.speech = Speech(self._sentence, on_tag)
         self.in_turn = self.turn_started = False
@@ -225,16 +244,21 @@ class ForkTalker:
 
     def _sentence(self, text):
         """A sentence of the reply -> the voice; right after my own acknowledgement, the talker's own one is not said again."""
+        s = text.strip()
         if self.acked and not self.ack_spoken:
             self.ack_spoken = True
-            if _ACK_LIKE.match(text.strip()):
+            if _ACK_LIKE.match(s):
                 return
+        if _GREET.match(s):
+            if self._greeted:
+                return
+            self._greeted = True
         self._say_sentence(text)
 
     def send(self, text):
         self.last_out = time.monotonic()
         self.in_turn, self.turn_started, self.text_seen = True, False, False
-        self.acked = self.ack_spoken = False
+        self.acked = self.ack_spoken = self._greeted = False
         self._write({"type": "user", "message": {"role": "user", "content": text}})
 
     def interrupt(self):

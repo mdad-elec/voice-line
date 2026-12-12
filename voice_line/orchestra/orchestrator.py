@@ -290,23 +290,48 @@ class Orchestrator:
             left = len(held) - 1
             return f"answered {h}: {decision}" + (f"; {left} more waiting" if left else "")
         ws = self.waits_of(cli, sid)
-        if not ws:
+        target = self._typer_of(cli, sid)
+        screen = (target.screen() or "") if target is not None and hasattr(target, "screen") else ""
+        if not ws and not (screen and (W.options(screen) or W.blocking_prompt(screen))):
             return f"{h} is not waiting on anything I can see"
-        w = ws[0]
-        if w.kind == "asked" or (w.kind == "question" and decision == "answer" and not self._typer_of(cli, sid)):
+        w = ws[0] if ws else None
+        if w is not None and (w.kind == "asked" or (w.kind == "question" and decision == "answer" and target is None)):
             if not text:
                 raise LookupError("an answer needs the caller's words as text")
             return self.t_send_message(session, text)
-        target = self._typer_of(cli, sid)
         if target is None or not hasattr(target, "screen"):
+            what = w.what if w is not None else "a prompt in its terminal"
             return (f"{h} is waiting in a terminal or app I cannot type into, so its prompt can only be answered there "
-                    f"(it asks: {w.what})")
-        opts = W.options(target.screen() or "")
+                    f"(it asks: {what})")
+        # Handle Claude Code's project MCP checkbox modal ("space to select · esc to reject all")
+        if "space to select" in screen.lower() and "esc to reject all" in screen.lower():
+            if decision == "deny":
+                ok, why = target.press("Escape")
+                label = "rejected MCP servers (Escape)"
+            else:
+                # Move past all checkbox rows ("[✔]" / "[ ]") onto "Enable selected" and press Enter
+                box_rows = [ln for ln in screen.splitlines() if re.search(r"\[[✔✓xX ]\]", ln)]
+                cur_row = next((i for i, ln in enumerate(box_rows) if re.search(r"[❯›>]", ln)), 0)
+                steps = max(0, len(box_rows) - cur_row)
+                ok, why = target.press(*(["Down"] * steps + ["Enter"]))
+                label = "Enable selected"
+            if not ok:
+                return f"could not answer {h}'s prompt: {why}"
+            self.event("sent")
+            return f"answered {h}'s prompt: {label}"
+        opts = W.options(screen)
         n = W.choose(opts, decision, text or "")
         if n is None:
             shown = "; ".join(f"{k}. {v}" for k, v in opts) or "no numbered options"
             return f"no option of {h}'s prompt fits «{decision}{' ' + text if text else ''}»; it shows: {shown}"
-        ok, why = target.press(n)
+        if cli == "agy" or (cli != "claude" and W.uses_arrow_nav(screen)):
+            # Antigravity's TUI menu requires arrow navigation + Enter (a bare digit does not submit the prompt)
+            cur = W.selected_option(screen)
+            idx = next((i for i, (k, _) in enumerate(opts) if k == n), 0)
+            nav = ["Down"] * (idx - cur) if idx >= cur else ["Up"] * (cur - idx)
+            ok, why = target.press(*(nav + ["Enter"]))
+        else:
+            ok, why = target.press(n)
         if ok and decision == "deny" and text:
             ok, why = target.type(text)
         if not ok:
@@ -316,8 +341,11 @@ class Orchestrator:
 
     def _typer_of(self, cli, sid):
         w = self._writers(cli).get(sid)
+        pid = w.pid if w is not None else None
+        if not pid and self.desk is not None and self.desk.has(cli, sid):
+            pid = self.desk.pane_pid(cli, sid)
         try:
-            return self.typer(w.pid) if w is not None and w.pid else None
+            return self.typer(pid) if pid else None
         except Exception:  # noqa: BLE001
             return None
 
@@ -348,7 +376,7 @@ class Orchestrator:
             rows = [r for r in rows if r["folder"].startswith(f) or folder in _home_short(r["folder"])]
         if query:
             words = query.lower().split()
-            rows = [r for r in rows if all(w in (r["name"] + " " + r["folder"]).lower() for w in words)]
+            rows = [r for r in rows if all(w in (r["name"] + " " + r.get("first", "") + " " + r["folder"]).lower() for w in words)]
         if not older:
             horizon = self.clock() - self.recent_days * 86400
             rows = [r for r in rows if r["last"] >= horizon or r["state"] != "idle"] or rows
@@ -449,6 +477,12 @@ class Orchestrator:
                 if cli == "agy":                # (its first screen can show a notice that eats the first keys)
                     time.sleep(1.5)
                 return w
+            # If the window is alive in tmux and already showing a startup modal (MCP/trust prompt), keep it open and return it
+            if self.desk.has(cli, sid):
+                pid = self.desk.pane_pid(cli, sid)
+                tgt = self.typer(pid) if pid else None
+                if tgt is not None and hasattr(tgt, "screen") and W.blocking_prompt(tgt.screen() or ""):
+                    return S.Writer(pid, "terminal", "waiting", "tmux startup prompt")
             time.sleep(0.5)
         self.desk.close(cli, sid)
         with self.mu:
@@ -460,10 +494,10 @@ class Orchestrator:
                        f"it runs without a window.")
         return None
 
-    def t_search_sessions(self, query, since=None, limit=None):
+    def t_search_sessions(self, query, since=None, limit=None, cli=None):
         """Find what any session said, was asked, ran or sent (search.py), newest first."""
         secs = max(3600.0, self.clock() - X_since(since or SR.SINCE, self.clock()))
-        return SR.search(self, query, secs, max(1, min(int(limit or SR.MAX_HITS), SR.MAX_HITS)))
+        return SR.search(self, query, secs, max(1, min(int(limit or SR.MAX_HITS), SR.MAX_HITS)), cli=cli)
 
     # ------------------------------------------------------------------------- the call's working memory, the cards
     def call_start(self):
@@ -1054,6 +1088,11 @@ class Orchestrator:
         steer = mode == "steer"
         pid = w.pid if w is not None else None
         target = self.typer(pid) if pid else None
+        if target is not None and hasattr(target, "screen"):
+            modal = W.blocking_prompt(target.screen() or "")
+            if modal:
+                return (f"{h} is open in {target.how} but blocked on a prompt ({modal}), so it did not go in. "
+                        f"Use session_screen and answer_prompt or press_keys to clear it, then send again.")
         whys = []
 
         def typed():

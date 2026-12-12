@@ -821,6 +821,8 @@ class Audio:
                     return
                 other = texts[1].text if len(texts) > 1 else ""
                 differ = bool(other) and K.agreement_tokens(other) != K.agreement_tokens(texts[0].text)
+                if t_end is not None:
+                    self.hearing.gate.caller_back_by = t_end + G.CONTINUATION_S
                 self.emit(C.CallerTurnEnd(texts[0].text, other if differ else "", texts[0].confidence, None,
                                        acoustic.clip_secs, more,
                                        evidence={**result.evidence, "lexical_uncertain": differ, "near_end": True}))
@@ -837,6 +839,8 @@ class Audio:
         if result.accepted:
             if not over_me:
                 CALLER_LEVEL.add(level)     # (the caller's own voice, on clean sound: what a distant sound is measured against)
+            if t_end is not None:
+                self.hearing.gate.caller_back_by = t_end + G.CONTINUATION_S
             self.emit(C.CallerTurnEnd(result.text, result.other, result.confidence,
                                    result.confidence_other, acoustic.clip_secs, more,
                                    evidence=result.evidence))
@@ -931,8 +935,8 @@ class Audio:
             self.by_gate = self.candidate = None
             self.det.max_pause_secs = E.MAX_PAUSE_SECS
             self.hearing.gate.done()
-            if t_end is not None:               # (the caller's voice back soon after this: the rest of the caller's sentence, gate.window)
-                self.hearing.gate.caller_back_by = t_end + G.CONTINUATION_S
+            # (2026-12-12) caller_back_by is armed only in _emit_hearing once a turn is actually admitted as the caller,
+            # never on unconfirmed/rejected echo turns (arming it here disabled the onset guard on the next TTS piece).
             self.post({"type": "vad", "speaking": False})
             more = why.startswith("the turn reached")
             since = getattr(self, "cand_at", 0.0) - NEAR_BEFORE_S
@@ -1048,7 +1052,7 @@ class Audio:
             self.prepare_voice()
             gate = speaker_gate(self.log)
             if gate is not None:                # (speaker.on: a voice that is not enrolled is not taken, e.g. a video)
-                taken, why = await asyncio.get_running_loop().run_in_executor(None, gate.check, audio)
+                taken, why = await asyncio.get_running_loop().run_in_executor(None, gate.check, audio, speech_secs)
                 self.log(f"speaker: {why}")
                 if not taken:
                     ev = K.decide(acoustic, tuple(readings), caller_floor_secs=C.YIELD_SECS).evidence

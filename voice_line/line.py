@@ -763,6 +763,10 @@ class Line:
         k = entry.get("k")
         if k == "me" and entry.get("kind") == "talk":
             self.call_rec.add(SAID, entry.get("text", ""))
+        elif k == "me" and entry.get("kind") == "didnt_catch":
+            said = entry.get("text", "")
+            self.call_rec.add(SAID, said)
+            self.notes.append(f"(call note: I heard the caller speak but could not make out the words, so I said «{said}».)")
         elif k == "unsaid" and entry.get("texts"):
             self.call_rec.add(NOT_SAID, " ".join(entry["texts"]))
             self.never += list(entry["texts"])

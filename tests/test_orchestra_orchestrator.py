@@ -40,7 +40,7 @@ class Base(unittest.TestCase):
     def make(self, state=None):
         stores = {"claude": S.ClaudeStore(self.home), "codex": S.CodexStore(self.home),
                   "opencode": S.OpenCodeStore(self.bins["opencode"], lambda argv, timeout=30: []),
-                  "agy": S.AgyStore(self.bins["agy"], lambda argv, timeout=30: "")}
+                  "agy": S.AgyStore(self.bins["agy"], lambda argv, timeout=30: "", home=self.home)}
         adapters = {c: C.adapter(c, self.bins[c]) for c in C.CLIS}
         return O.Orchestrator(state or self.dir / "state", stores=stores, adapters=adapters,
                               on_update=self.updates.append, inbox_post=self._post,

@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 _SAFE = re.compile(r"[^A-Za-z0-9_-]")
 
@@ -91,8 +92,13 @@ class Desk:
                 if not ok:
                     raise LookupError(f"the session's screen did not start: {why}")
                 for opt in (("mouse", "on"), ("status-left", f"[{title[:40]}] "), ("status-left-length", "48"),
-                            ("history-limit", "50000")):
+                            ("history-limit", "50000"), ("window-size", "latest")):
                     self._tm("set-option", "-t", "=" + n, *opt)
+                self._tm("set-window-option", "-t", "=" + n, "aggressive-resize", "on")
+                # Confirm the command did not exit immediately before opening a Terminal window to attach to it
+                time.sleep(0.15)
+                if not self.has(cli, sid):
+                    raise LookupError(f"the session's screen exited immediately after starting ({argv[0]})")
                 started = True
             if self.attached(cli, sid):
                 return "its window is already open" if not started else "started it in its window"
