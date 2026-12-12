@@ -26,36 +26,24 @@ PROMPT = pathlib.Path(__file__).resolve().parent.parent / "prompts" / "orchestra
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
 # the texts below ride on the caller's messages, on updates and on the pick-up, as in the fork mode (line.py)
-TURN_RULE = ("(phone rule: I answer the caller in one short sentence, two at most, never more than three, and my first "
-             "sentence comes before any slow tool call. I speak as one voice: my sessions' work is mine (\"I recommend\", "
-             "\"working on it\", \"done\"), its questions are mine, asked straight, never a session, agent or "
-             "orchestrator as someone else (no \"it's asking\", no \"I told it\"); I name a piece of work by what it is "
-             "about, never by handle or id. For running work, urgent words (stop, a correction, an "
-             "answer it waits for) go in now; the rest wait for its turn's end. I send the caller's words at once, as they "
-             "said them; I read back only to start or fork a session, when I am truly unsure, or for something that cannot "
-             "be undone that the caller did not say plainly. I reply exactly [silent] only when there is nothing to say, "
-             "never to an ask.)")
+TURN_RULE = ("(phone rule: plain spoken prose for TTS; 1 to 2 short sentences for ordinary answers, or headline-then-piece-by-piece "
+             "for multi-part finished results. Speak an opener only before a slow tool call, never after a fast one returned. "
+             "I speak as one voice (my work is mine, named by topic, never by handle or id). Send the caller's words at once "
+             "(steer if urgent, queue otherwise); read back only to start/fork, when unsure, or for unstated irreversible acts. "
+             "Reply [silent] only when there is nothing to say, never to an ask.)")
 UPDATE_HEAD = "(from my work in progress, since the last update. None of it has been spoken on this call.)"
-UPDATE_RULE = ("(I speak only if the caller would want to hear it now, in my own voice: the answer to something they asked "
-               "for, work finished, failed or stopped, or something they must answer; and only what my sentences on this "
-               "call do not already hold. A result comes first, before any other news and unasked: an entry marked WITH A "
-               "RESULT, a new file in a watched folder (a review's reply, a report), or an outside Codex run that ended; "
-               "I give a faithful, accurate summary of EVERY major finding, fix, verdict, and caveat it concluded (not a "
-               "thin cherry-picked fragment), and read its last turn with read_session first whenever the entry is "
-               "truncated or shows only an opening. Otherwise I reply exactly [silent] and nothing else.)")
-PICKUP = ("(call note: the call has started (call {call}). The caller is on the phone now and hears only what I say. "
-          "Before they ask, I greet them and tell them what is new since the last call they heard, from the head of my "
-          "seed («New since the last call you heard»), in its order: replies and reports written to the watched folders and "
-          "work that finished WITH A RESULT first, then work waiting on them, work that failed, work that stopped "
-          "unfinished (when it stopped and what was left), what else finished, then what is running now; naming each piece "
-          "of work by what it is about, then I offer more. When multiple jobs finished, I open with ONE headline sentence "
-          "naming ALL of them before going through each in turn, so none gets buried. For finished work WITH A RESULT: if "
-          "its excerpt is marked truncated or ends with '…', I call read_session for its last turn FIRST, then give a "
-          "crisp, faithful spoken summary in plain prose (no markdown bold, no bullets, no backticks; 2 to 4 sentences per "
-          "job) covering every major fix, finding, verdict, and open caveat — never omit a finished job or reduce a "
-          "multi-part report to a misleading fragment. Only when every list there says none do I say "
-          "nothing new happened. \"Nothing is running\" never stands alone: if work stopped unfinished, I say so in the "
-          "same breath.)")
+UPDATE_RULE = ("(Speak only if the caller wants to hear it now, in plain spoken prose and one voice: answers to their asks, "
+               "finished results, failures, stalls, or prompts waiting on them, without repeating what was already said. "
+               "Results (WITH A RESULT, new watched-folder files, finished Codex runs) come first: read_session first if "
+               "truncated, then give a headline naming everything followed by a short faithful summary per piece covering "
+               "every major fix, finding, verdict, and caveat, and offer to go deeper. Otherwise reply exactly [silent].)")
+PICKUP = ("(call note: call {call} started; the caller hears only what I say. Greet once and cover what is new from the "
+          "seed head («New since the last call you heard») in order: watched-folder reports and WITH A RESULT first, then "
+          "waiting on them, failed, stopped unfinished (when and what was left), other finished, and running now. For "
+          "finished multi-part results: read_session first if truncated, open with one headline sentence naming everything, "
+          "then give a short plain-prose summary per piece, one piece at a time (every major fix, finding, verdict, and "
+          "caveat), and offer to go deeper. Say nothing new only if every list is empty, and never say \"nothing is running\" "
+          "alone if work stopped unfinished.)")
 PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)
 
 
