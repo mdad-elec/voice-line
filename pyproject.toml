@@ -46,7 +46,7 @@ dependencies = [
     "aioice>=0.10.2,<0.11",
     # (aiortc's DTLS handshake never completes with cryptography 51: tests/test_rtc_cue.py's real track times out)
     "cryptography>=50.0.2,<51",
-    "av>=17.1.0,<18",
+    "av>=17.1.0,<20",
     # audio
     "numpy>=2.5.4,<3",
     "soxr>=1.0.0,<2",
