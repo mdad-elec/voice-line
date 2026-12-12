@@ -59,7 +59,7 @@ SPLIT_PAUSE_SECS = CFG.hearing.split_pause_s
 PREROLL_SECS = 0.4
 MAX_TURN_SECS = CFG.hearing.max_turn_s                # Moonshine was trained on clips up to 30 s
 
-ENGINE = CFG.hearing.engine                           # moonshine (default) | whisper
+ENGINE = CFG.hearing.engine                           # parakeet (default) | moonshine | whisper
 MOONSHINE_SIZE = CFG.hearing.moonshine_size
 WHISPER_MODEL = CFG.hearing.whisper_model
 # gates (see transcribe()): measured on this machine, NOTES-voice-prototype.md
@@ -100,7 +100,9 @@ class Ears:
 
     def __init__(self, engine=ENGINE, model=None):
         self.engine = engine
-        self.model_name = f"moonshine {MOONSHINE_SIZE}" if engine == "moonshine" else f"whisper {model or WHISPER_MODEL}"
+        self.model_name = ("parakeet tdt int8" if engine == "parakeet"
+                           else f"moonshine {MOONSHINE_SIZE}" if engine == "moonshine"
+                           else f"whisper {model or WHISPER_MODEL}")
         self._whisper_name = model or WHISPER_MODEL
         self._model = None
         self._lock = threading.Lock()

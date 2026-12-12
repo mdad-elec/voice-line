@@ -88,7 +88,8 @@ class Reader(unittest.IsolatedAsyncioTestCase):
         def fast(pcm, secs):
             return r(M, "Merge the test.", "ok")
 
-        with patch.object(A, "second_candidate", slow), patch.object(A, "first_candidate", fast):
+        with patch.object(A.E, "ENGINE", "moonshine"), patch.object(A, "second_candidate", slow), \
+                patch.object(A, "first_candidate", fast):
             task = asyncio.ensure_future(audio._reader())
             audio.readings.put_nowait((b"\0\0" * 16000, CLEAN, time.monotonic(), False))
             for _ in range(200):
@@ -105,6 +106,52 @@ class Reader(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Merge", line)
         saved = float(line.split('"saved_s": ')[1].split(",")[0])
         self.assertGreater(saved, 0.25)
+
+    async def test_solo_parakeet_default_never_runs_moonshine(self):
+        audio = object.__new__(A.Audio)
+        audio.readings = asyncio.Queue()
+        audio.turn_near = collections.deque()
+        audio.reader_busy = False
+        logs, emitted = [], []
+        audio.log, audio.emit = logs.append, emitted.append
+        audio.det = type("D", (), {"open": False})()
+        audio.q = []
+        audio._echo_unread = lambda *a: False
+        audio._own_words = lambda *a: False
+
+        moonshine_calls = []
+
+        def parakeet_only(pcm):
+            return r(P, "Check the speech to text.")
+
+        def fail_if_called(pcm, secs):
+            moonshine_calls.append(1)
+            return r(M, "Should never run", "ok")
+
+        with patch.object(A.E, "ENGINE", "parakeet"), patch.object(A, "second_candidate", parakeet_only), \
+                patch.object(A, "first_candidate", fail_if_called):
+            task = asyncio.ensure_future(audio._reader())
+            audio.readings.put_nowait((b"\0\0" * 16000, CLEAN, time.monotonic(), False))
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                if any(x.startswith("first-reading measure") for x in logs):
+                    break
+            task.cancel()
+        self.assertEqual(moonshine_calls, [], "Moonshine must never run in solo Parakeet mode")
+        turns = [e for e in emitted if isinstance(e, C.CallerTurnEnd)]
+        self.assertEqual(len(turns), 1)
+        self.assertEqual((turns[0].text, turns[0].other), ("Check the speech to text.", ""))
+        self.assertFalse(turns[0].evidence.get("lexical_uncertain"))
+        # Early-read clean/merge works cleanly with 1 ear
+        from voice_line import early_read as ER
+        self.assertTrue(ER.clean((r(P, "hello"),)))
+        self.assertFalse(ER.clean((r(P, "hello", "unsure"),)))
+        merged = ER.merge([ER.Job(0, 16000, 10, 0.5, 0)], 16000, [(r(P, "part one"),), (r(P, "part two"),)])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual((merged[0].text, merged[0].verdict), ("part one part two", "read"))
+        # partial_reading reuses Parakeet directly without touching Moonshine
+        with patch.object(A.E, "ENGINE", "parakeet"), patch.object(A, "second_reading", return_value=("live preview", -0.1)):
+            self.assertEqual(A.partial_reading(b"\0\0" * 16000), "live preview")
 
 
 if __name__ == "__main__":

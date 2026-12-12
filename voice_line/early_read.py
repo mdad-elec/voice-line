@@ -46,13 +46,16 @@ class Plan:
 
 
 def clean(readings):
-    """Both recognisers read this part the same way: both found words, the first one confident ("ok"), or both found
-    nothing. Anything else (unsure, a short candidate, an error, one with words and one without) is a doubt."""
-    if not readings or len(readings) != 2:
+    """Active recogniser(s) read this part cleanly: all found words confidently, or all found nothing.
+    Supports both solo-primary (1 reading) and dual-ear (2 readings)."""
+    if not readings or len(readings) not in (1, 2):
         return False
+    if any(isinstance(r, BaseException) for r in readings):
+        return False
+    if len(readings) == 1:
+        r = readings[0]
+        return r.verdict in ("read", "ok") if K.normalized(r.text) else r.verdict == "nothing"
     second, first = readings
-    if isinstance(second, BaseException) or isinstance(first, BaseException):
-        return False
     words = (bool(K.normalized(second.text)), bool(K.normalized(first.text)))
     if words == (True, True):
         return second.verdict == "read" and first.verdict == "ok"
@@ -64,7 +67,8 @@ def merge(parts, last_len, readings_seq):
     each part's length, the verdict the parts' (all clean: "ok"/"read" if any part had words, else "nothing")."""
     out = []
     lens = [p.end - p.start for p in parts] + [last_len]
-    for i in range(2):
+    n_ears = len(readings_seq[0])
+    for i in range(n_ears):
         rs = [seq[i] for seq in readings_seq]
         text = " ".join(r.text.strip() for r in rs if r.text and r.text.strip())
         conf = [(r.confidence, n) for r, n in zip(rs, lens) if r.confidence is not None and K.normalized(r.text)]

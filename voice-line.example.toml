@@ -407,21 +407,23 @@ model = ""
 
 # ---- Hearing the caller: recognisers, and when the caller's turn starts and ends
 [hearing]
-# The first recogniser. whisper needs the whisper extra (faster-whisper), which the default install leaves out.
-# Variable: VOICE_LINE_HEARING_ENGINE.
-#engine = "moonshine"
-# Moonshine model size. fetch-models fetches base only. Variable: VOICE_LINE_HEARING_MOONSHINE_SIZE.
+# Speech recogniser mode. parakeet (default) runs Parakeet TDT 0.6B alone (no weak second listener, less RAM, less CPU
+# contention); moonshine or whisper adds a second ear beside Parakeet (whisper needs the whisper extra,
+# faster-whisper). Variable: VOICE_LINE_HEARING_ENGINE.
+#engine = "parakeet"
+# Moonshine model size, with engine = moonshine. fetch-models fetches base only. Variable:
+# VOICE_LINE_HEARING_MOONSHINE_SIZE.
 #moonshine_size = "base"
-# CPU threads for the first recogniser (Moonshine). Unit: threads. Variable: VOICE_LINE_HEARING_MOONSHINE_THREADS.
+# CPU threads for Moonshine, with engine = moonshine. Unit: threads. Variable: VOICE_LINE_HEARING_MOONSHINE_THREADS.
 #moonshine_threads = 6
 # Whisper model name, with engine = whisper. Variable: VOICE_LINE_HEARING_WHISPER_MODEL.
 #whisper_model = "small.en"
 # CPU threads for Whisper, with engine = whisper. Unit: threads. Variable: VOICE_LINE_HEARING_WHISPER_THREADS.
 #whisper_threads = 6
-# CPU threads for the second recogniser (Parakeet). Unit: threads. Variable: VOICE_LINE_HEARING_PARAKEET_THREADS.
+# CPU threads for the primary recogniser (Parakeet). Unit: threads. Variable: VOICE_LINE_HEARING_PARAKEET_THREADS.
 #parakeet_threads = 3
-# CPU threads for the Moonshine instance that shows the caller's words live on the page. With engine = moonshine it
-# shares the first recogniser's model (and its threads), so this has no effect there. Unit: threads. Variable:
+# CPU threads for the live-partial Moonshine instance when engine != parakeet. With engine = parakeet, live partials
+# reuse Parakeet directly and no Moonshine model is loaded. Unit: threads. Variable:
 # VOICE_LINE_HEARING_PARTIAL_THREADS.
 #partial_threads = 2
 # How often the page gets a reading of the caller's open turn (0: never). Unit: s. Variable:

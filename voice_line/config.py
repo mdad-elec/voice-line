@@ -323,16 +323,16 @@ SCHEMA = [
         "error_level_db": S(-18.0, "float", "dBFS", "Its peak."),
     }),
     ("hearing", "Hearing the caller: recognisers, and when the caller's turn starts and ends", {
-        "engine": S("moonshine", "moonshine|whisper", "", "The first recogniser. whisper needs the whisper extra "
-                    "(faster-whisper), which the default install leaves out."),
-        "moonshine_size": S("base", "base|tiny", "", "Moonshine model size. fetch-models fetches base only."),
-        "moonshine_threads": S(6, "int", "threads", "CPU threads for the first recogniser (Moonshine)."),
+        "engine": S("parakeet", "parakeet|moonshine|whisper", "", "Speech recogniser mode. parakeet (default) runs Parakeet TDT 0.6B "
+                    "alone (no weak second listener, less RAM, less CPU contention); moonshine or whisper adds a second ear "
+                    "beside Parakeet (whisper needs the whisper extra, faster-whisper)."),
+        "moonshine_size": S("base", "base|tiny", "", "Moonshine model size, with engine = moonshine. fetch-models fetches base only."),
+        "moonshine_threads": S(6, "int", "threads", "CPU threads for Moonshine, with engine = moonshine."),
         "whisper_model": S("small.en", "str", "", "Whisper model name, with engine = whisper."),
         "whisper_threads": S(6, "int", "threads", "CPU threads for Whisper, with engine = whisper."),
-        "parakeet_threads": S(3, "int", "threads", "CPU threads for the second recogniser (Parakeet)."),
-        "partial_threads": S(2, "int", "threads", "CPU threads for the Moonshine instance that shows the caller's words live "
-                             "on the page. With engine = moonshine it shares the first recogniser's model (and its threads), "
-                             "so this has no effect there."),
+        "parakeet_threads": S(3, "int", "threads", "CPU threads for the primary recogniser (Parakeet)."),
+        "partial_threads": S(2, "int", "threads", "CPU threads for the live-partial Moonshine instance when engine != parakeet. "
+                             "With engine = parakeet, live partials reuse Parakeet directly and no Moonshine model is loaded."),
         "partial_every_s": S(0.25, "float", "s", "How often the page gets a reading of the caller's open turn (0: never)."),
         "vad_on": S(0.5, "float", "probability", "Voice activity that opens the caller's turn."),
         "vad_on_voice": S(0.8, "float", "probability", "The same while the line's voice is playing."),

@@ -60,8 +60,8 @@ class Line:
     async def speak(self, pattern, conf_quiet=0.02):
         """pattern: [(voiced, seconds)]. Each window goes through the detector, then the early reading's step (as feed)."""
         a = self.audio
-        with patch.object(A, "SMART", self.turn), patch.object(A, "second_candidate", self.rec.second), \
-                patch.object(A, "first_candidate", self.rec.first):
+        with patch.object(A.E, "ENGINE", "moonshine"), patch.object(A, "SMART", self.turn), \
+                patch.object(A, "second_candidate", self.rec.second), patch.object(A, "first_candidate", self.rec.first):
             for voiced, secs in pattern:
                 for _ in range(int(round(secs / WIN))):
                     self.vad.conf = 0.9 if voiced is True else (conf_quiet if voiced is False else voiced)
@@ -79,7 +79,8 @@ class Line:
         a = self.audio
         audio_bytes, acoustic, t_end, more = a.readings.get_nowait()
         plan = a.turn_early.popleft()
-        with patch.object(A, "second_candidate", self.rec.second), patch.object(A, "first_candidate", self.rec.first):
+        with patch.object(A.E, "ENGINE", "moonshine"), patch.object(A, "second_candidate", self.rec.second), \
+                patch.object(A, "first_candidate", self.rec.first):
             readings, _, how = await a._turn_readings(audio_bytes, round(a.ends[0][2], 3), plan)
         return readings, how, audio_bytes
 

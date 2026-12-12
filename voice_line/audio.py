@@ -78,23 +78,27 @@ def _load(name, fn):
 def warm(log=lambda *a: None):
     """Load every model once, off the call path (blocking: run in a thread). A model that does not load raises
     ModelNotLoaded naming it; the server then stops (server.warm_or_stop)."""
-    from . import moonshine
     t0 = time.monotonic()
-    first = (f"Moonshine {E.MOONSHINE_SIZE} ({moonshine.REPO} at {moonshine.REVISION[:8]}, from models.hf_home)"
-             if E.ENGINE == "moonshine" else f"Whisper {E.WHISPER_MODEL}")
-    _load(first, EARS.load)
+    if E.ENGINE != "parakeet":
+        from . import moonshine
+        first = (f"Moonshine {E.MOONSHINE_SIZE} ({moonshine.REPO} at {moonshine.REVISION[:8]}, from models.hf_home)"
+                 if E.ENGINE == "moonshine" else f"Whisper {E.WHISPER_MODEL}")
+        _load(first, EARS.load)
     _load("Smart Turn v3 (in the pipecat-ai package)", SMART.load)
     _load(f"Pocket TTS with the voice {VOICE} (kyutai/pocket-tts-without-voice-cloning, from models.hf_home)",
           lambda: (B.MOUTH.load(VOICE), list(B.MOUTH.generate("Ready.", VOICE))))
     _load("the AEC3 echo canceller (in the livekit package)", B.Echo)
     _load(f"Parakeet TDT 0.6B v2 (from models.parakeet_dir, {B.SECOND_MODEL_DIR})", lambda: second_reading(b"\0\0" * 16000))
-    if PARTIAL_EVERY_S > 0:
+    if PARTIAL_EVERY_S > 0 and E.ENGINE != "parakeet":
         _load(f"{first}, the instance for the page's live words", lambda: partial_reading(b"\0\0" * 16000))
-    log(f"audio ready in {time.monotonic() - t0:.1f} s: ears {EARS.model_name}, second ears {'parakeet int8' if _SECOND.get('m') else 'off'}, voice pocket-tts {VOICE}")
+    if E.ENGINE == "parakeet":
+        log(f"audio ready in {time.monotonic() - t0:.1f} s: ears {'parakeet int8 (solo)' if _SECOND.get('m') else 'off'}, voice pocket-tts {VOICE}")
+    else:
+        log(f"audio ready in {time.monotonic() - t0:.1f} s: ears {EARS.model_name}, second ears {'parakeet int8' if _SECOND.get('m') else 'off'}, voice pocket-tts {VOICE}")
 
 
 def rewarm(log=lambda *a: None):
-    """Both recognisers and Smart Turn run once on a second of silence when a call starts (blocking: run in a
+    """Loaded recognisers and Smart Turn run once on a second of silence when a call starts (blocking: run in a
     thread). After an hour or more with no call the first turn's recognisers took 4-7 s where later turns of the same
     length took under 1 s (first turns of calls after long idle); this call's first turn: 4.37 s.
     The run pages the models back in before the caller speaks; it changes nothing that is heard."""
@@ -105,10 +109,10 @@ def rewarm(log=lambda *a: None):
         if E.ENGINE == "whisper":
             segs, _ = EARS.load().transcribe(np.zeros(16000, dtype=np.float32), language="en", beam_size=1)
             list(segs)
-        else:
+        elif E.ENGINE == "moonshine":
             EARS.load().transcribe(np.zeros(16000, dtype=np.float32))
         SMART.complete(silence)
-        if PARTIAL_EVERY_S > 0 and E.ENGINE != "moonshine":
+        if PARTIAL_EVERY_S > 0 and E.ENGINE == "whisper":
             partial_reading(silence)
     except Exception as x:  # noqa: BLE001
         log(f"rewarm at call start: {type(x).__name__}")
@@ -211,8 +215,11 @@ _PARTIAL_LOCK = threading.Lock()
 
 
 def partial_reading(pcm):
-    """Moonshine (it encodes only what was said: the cheap one) on the caller's open turn, for the page only; never admitted.
-    Round 6: its OWN instance (2 threads), so a partial never holds the final readings' recogniser."""
+    """Live preview of the caller's open turn for the page only; never admitted.
+    With engine = parakeet, reuses Parakeet directly so no Moonshine model is loaded."""
+    if E.ENGINE == "parakeet":
+        text, _ = second_reading(pcm)
+        return (text or "").strip()
     from . import moonshine
     with _PARTIAL_LOCK:
         if "m" not in _PARTIAL:
@@ -821,7 +828,7 @@ class Audio:
                     return
                 other = texts[1].text if len(texts) > 1 else ""
                 differ = bool(other) and K.agreement_tokens(other) != K.agreement_tokens(texts[0].text)
-                if t_end is not None:
+                if t_end is not None and hasattr(self, "hearing"):
                     self.hearing.gate.caller_back_by = t_end + G.CONTINUATION_S
                 self.emit(C.CallerTurnEnd(texts[0].text, other if differ else "", texts[0].confidence, None,
                                        acoustic.clip_secs, more,
@@ -839,7 +846,7 @@ class Audio:
         if result.accepted:
             if not over_me:
                 CALLER_LEVEL.add(level)     # (the caller's own voice, on clean sound: what a distant sound is measured against)
-            if t_end is not None:
+            if t_end is not None and hasattr(self, "hearing"):
                 self.hearing.gate.caller_back_by = t_end + G.CONTINUATION_S
             self.emit(C.CallerTurnEnd(result.text, result.other, result.confidence,
                                    result.confidence_other, acoustic.clip_secs, more,
@@ -972,8 +979,9 @@ class Audio:
         return going_on
 
     async def _read_both(self, pcm, speech_secs):
-        """Both recognisers on one piece of the caller's audio, at once. -> ((parakeet, first recogniser) readings, the seconds
-        each took). A recogniser that fails gives an "error" reading."""
+        """Run the active recogniser(s) on one piece of the caller's audio. -> (readings tuple, [seconds each took]).
+        With engine = parakeet (default), only the primary Parakeet listener runs (no weak Moonshine second ear).
+        A recogniser that fails gives an "error" reading."""
         t0 = time.monotonic()
 
         async def timed(fn, *args):             # (each reading's own finishing time, for the first-reading measure)
@@ -982,9 +990,13 @@ class Audio:
             except Exception as x:  # noqa: BLE001
                 r = x
             return r, time.monotonic() - t0
-        timed_outcomes = await asyncio.gather(timed(second_candidate, pcm), timed(first_candidate, pcm, speech_secs))
+        if E.ENGINE == "parakeet":
+            jobs = [("parakeet tdt int8", timed(second_candidate, pcm))]
+        else:
+            jobs = [("parakeet tdt int8", timed(second_candidate, pcm)), (EARS.model_name, timed(first_candidate, pcm, speech_secs))]
+        timed_outcomes = await asyncio.gather(*(coro for _, coro in jobs))
         readings = []
-        for name, (outcome, _) in zip(("parakeet tdt int8", EARS.model_name), timed_outcomes):
+        for (name, _), (outcome, _) in zip(jobs, timed_outcomes):
             if isinstance(outcome, Exception):
                 self.log(f"{name} failed: {type(outcome).__name__}")
                 readings.append(K.Reading(name, verdict="error", reason=type(outcome).__name__))
