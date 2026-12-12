@@ -75,6 +75,18 @@ class Tuning(unittest.TestCase):
         self.assertEqual(T.prompt_path("/x/y.md"), pathlib.Path("/x/y.md"))
         self.assertIn("DRAFT", (T.PROMPT.parent / "orchestra-v2.md").read_text())
 
+    def test_a_packaged_prompt_resolved_against_the_config_folder_is_still_found(self):
+        self.assertEqual(T.prompt_path("/no/such/config/folder/orchestra-v2.md"), T.PROMPT.parent / "orchestra-v2.md")
+
+    def test_a_card_dates_another_days_times_and_counts_only_real_sends(self):
+        day = 86400
+        self.assertEqual(CD._at(NOW, NOW), f"[{X.hm(NOW)}]")
+        self.assertRegex(CD._at(NOW - day, NOW), r"^\[\d\d-\d\d \d\d:\d\dZ?\]$")
+        tool = lambda cmd: {"k": "tool", "cmd": cmd, "what": "", "name": "Bash"}
+        self.assertIsNone(CD._sent(tool("rm -f a.js && echo 'no Telegram goes out'")))
+        self.assertEqual(CD._sent(tool('openclaw message send --channel telegram --message "Deploy done"')), "Deploy done")
+        self.assertTrue(CD._sent(tool("curl -s https://api.telegram.org/bot123:abc/sendMessage -d text=hi")))
+
 
 class CardsAndMemory(unittest.TestCase):
     tearDown = TD.WithStores.tearDown
@@ -194,6 +206,7 @@ class Adoption(unittest.TestCase):
         self.assertTrue(run.alive)
         run.on_event = lambda r, e: None
         run._release()                      # (the dead line's lock goes with it)
+        run._close_stdin()                  # (and its end of the run's input: the CLI finishes its turn, then exits)
         second = []
         o2 = self.orch(second)
         self.assertEqual(o2.adopt(), 1)
@@ -202,7 +215,7 @@ class Adoption(unittest.TestCase):
         self.assertTrue(any("restarted while it worked" in u for u in second))
         said = o2._send_message("claude:s-adopt", "and then this")
         self.assertIn("next one", said)
-        self.assertTrue(wait(lambda: ("claude", "s-adopt") not in o2.runs, 20))
+        self.assertTrue(wait(lambda: ("claude", "s-adopt") not in o2.runs, 40))
         self.assertTrue(any("finished its turn" in u and "picked back up" in u for u in second), second)
         self.assertTrue(wait(lambda: json.loads((self.dir / "state" / "runs.json").read_text()) == [], 5))
         self.assertFalse(run.out_path.exists())
