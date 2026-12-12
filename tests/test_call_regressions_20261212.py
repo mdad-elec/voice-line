@@ -308,6 +308,85 @@ class DidntCatchVisibilityAndDesk(unittest.TestCase):
         self.assertEqual(opened, [])
         self.assertTrue(any("window-size" in c and "latest" in c for c in calls))
 
+    def test_desk_single_quotes_tmux_equals_target_for_zsh(self):
+        opened = []
+        state = {"created": False}
+        def fake_run(argv, **kw):
+            if "new-session" in argv:
+                state["created"] = True
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+            if "has-session" in argv:
+                return types.SimpleNamespace(returncode=0 if state["created"] else 1, stdout="", stderr="")
+            if "list-clients" in argv:
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        desk = DK.Desk(tmux="/opt/homebrew/bin/tmux", run=fake_run, opener=lambda cmd, ttl: opened.append((cmd, ttl)))
+        desk.open("agy", "3784bde5-1111", ["agy", "--conversation", "3784bde5-1111"], "/tmp", "test")
+        self.assertEqual(len(opened), 1)
+        cmd = opened[0][0]
+        # Must be single-quoted ('=vl-...') so zsh does not run EQUALS command-path expansion
+        self.assertIn("'=vl-agy-3784bde5'", cmd)
+        self.assertNotIn(" -t =vl-agy-3784bde5", cmd)
+
+    def test_start_session_with_desk_opens_fresh_window_immediately_without_mangled_resume(self):
+        opened = []
+        class FakeDesk:
+            def ready(self): return True
+            def has(self, cli, sid): return False
+            def open(self, cli, sid, argv, folder, title):
+                opened.append(("open", cli, sid, argv, folder))
+                return "opened it in a Terminal window"
+            def open_named(self, name, argv, folder, title):
+                opened.append(("open_named", name, argv, folder))
+                return "opened it in a Terminal window"
+            def rename(self, old, cli, sid): return True
+        with tempfile.TemporaryDirectory() as d:
+            o = O.Orchestrator(d, clis=("claude", "agy"), desk=FakeDesk())
+            o.adapters["claude"].installed = lambda: True
+            o.adapters["agy"].installed = lambda: True
+            # Empty fresh Antigravity window: no --conversation flag, no bogus resume
+            res_agy = o.t_start_session("agy", d, prompt="")
+            self.assertIn("opened a fresh Antigravity session", res_agy)
+            self.assertEqual(opened[-1][0], "open_named")
+            self.assertNotIn("--conversation", opened[-1][2])
+            # Fresh Claude window with prompt: opens immediately with --session-id, not --resume
+            res_cl = o.t_start_session("claude", d, prompt="check tests")
+            self.assertIn("opened it in a Terminal window", res_cl)
+            self.assertEqual(opened[-1][0], "open")
+            self.assertIn("--session-id", opened[-1][3])
+            self.assertNotIn("--resume", opened[-1][3])
+            o.close()
+
+    def test_clean_summary_preserves_multi_item_fix_report_and_agy_running_is_not_error(self):
+        from voice_line.orchestra import transcript as X
+        report = (
+            "Fixed all 7 issues, verified, installed, and restarted.\n"
+            "### What Was Fixed\n"
+            "1. **Dropped short replies:** [speaker.py](file:///Users/me/code-voice-line-main/voice_line/speaker.py#L126)\n"
+            "2. **Echo gate loop:** [gate.py](file:///Users/me/code-voice-line-main/voice_line/gate.py#L309)\n"
+            "3. **Stuck modals & Antigravity answer_prompt:** [orchestrator.py](file:///Users/me/code-voice-line-main/voice_line/orchestra/orchestrator.py#L292)\n"
+            "4. **Bash enabled:** [config.py](file:///Users/me/code-voice-line-main/voice_line/config.py#L168)\n"
+            "5. **URLs stripped from speech:** [claude.py](file:///Users/me/code-voice-line-main/voice_line/providers/claude.py#L51)\n"
+            "6. **Antigravity search & list fixed:** [stores.py](file:///Users/me/code-voice-line-main/voice_line/orchestra/stores.py#L685)\n"
+            "7. **Didn't catch visibility:** [line.py](file:///Users/me/code-voice-line-main/voice_line/line.py#L764)\n"
+        )
+        cleaned = X.clean_summary(report, 1200)
+        self.assertNotIn("file:///", cleaned)
+        for item in ("Dropped short replies", "Echo gate loop", "Stuck modals", "Bash enabled",
+                     "URLs stripped", "Antigravity search", "Didn't catch"):
+            self.assertIn(item, cleaned)
+        # Backgrounded Antigravity tool step (status=RUNNING) must not be marked error=True
+        p = X._Agy()
+        evs = p.rows([
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-12-12T17:14:10Z",
+             "tool_calls": [{"name": "run_command", "args": {"CommandLine": "unittest"}}]},
+            {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "RUNNING",
+             "created_at": "2026-12-12T17:14:13Z", "content": "Tool is running as a background task"},
+        ])
+        res = [e for e in evs if e["k"] == "result"]
+        self.assertEqual(len(res), 1)
+        self.assertFalse(res[0]["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

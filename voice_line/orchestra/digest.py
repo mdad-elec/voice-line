@@ -34,8 +34,10 @@ QUIET_REPLIES = {"NO_REPLY", "HEARTBEAT_OK"}     # a routine check's "nothing to
 # was never told the verdict.)
 LINE_NUDGES = ("Your background work (",)
 OUTSIDE_S = 5.0                 # watched folders and outside Codex runs are looked at this often
-VERDICT = re.compile(r"\b(NO[- ]GO|GO|verdict|review(?:ed)?|reply|replied|blockers?|PASS(?:ED)?|FAIL(?:ED)?|approved|rejected)\b",
-                     re.I)
+VERDICT = re.compile(r"\b(NO[- ]GO|GO|verdict|review(?:ed)?|reply|replied|blockers?|PASS(?:ED)?|FAIL(?:ED)?|"
+                     r"approved|rejected|fixed|deployed|installed|restarted|merged|implemented|completed|"
+                     r"updated|findings|concluded|report)\b", re.I)
+RESULT_SUMMARY_CHARS = 1600     # generous budget so multi-item fix/finding reports preserve all items faithfully
 
 
 def headline(ex):
@@ -429,8 +431,10 @@ class Digester:
                     not (ex[-1]["said"] and ex[-1]["said"][-1].strip() in QUIET_REPLIES):
                 t = ex[-1]
                 ht, words = headline([x for x in ex if x["last"] >= since] or ex[-1:])
-                big = bool(VERDICT.search(words or ""))
-                said = f": «{X.clip(words, 320 if big else 160)}»" if words else ""
+                big = bool(VERDICT.search(words or "")) or len((words or "").strip()) >= 180
+                summary = X.clean_summary(words, RESULT_SUMMARY_CHARS if big else 400) if words else ""
+                trunc = f" (truncated: call read_session {self.orch.handle(cli, sid)} turns=1 before summarizing)" if summary.endswith("…") else ""
+                said = f": «{summary}»{trunc}" if summary else ""
                 bad = failed_end(t)
                 if bad:
                     cats["failed"].append(f"- {label} at {X.hm(t['last'])}: {bad}{said}")
@@ -523,8 +527,10 @@ class Digester:
                     out.append(line)
             if ends:
                 words = said[-1]["text"] if said else ""
-                if words and VERDICT.search(words):
-                    out.append(f"{h} finished its turn WITH A RESULT: «{X.clip(words, 400)}» (tell the caller now, first)")
+                if words and (VERDICT.search(words) or len(words.strip()) >= 180):
+                    summary = X.clean_summary(words, RESULT_SUMMARY_CHARS)
+                    trunc = f" (truncated: call read_session {h} turns=1 before summarizing)" if summary.endswith("…") else ""
+                    out.append(f"{h} finished its turn WITH A RESULT: «{summary}»{trunc} (tell the caller now, first)")
                 else:
                     out.append(f"{h}: its turn ended.")
         out += self.waits_news()

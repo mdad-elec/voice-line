@@ -100,13 +100,17 @@ class Cards:
         if verdict:
             i, t, said = verdict
             later = len(ex) - 1 - i
-            out.append(f"{_at(t['last'], now)} last result: «{X.clip(said, 320)}»"
+            cleaned = X.clean_summary(said, DG.RESULT_SUMMARY_CHARS)
+            trunc = f" (truncated: read_session {h} turns=1 for full report)" if cleaned.endswith("…") else ""
+            out.append(f"{_at(t['last'], now)} last result: «{cleaned}»{trunc}"
                        + (f" (SUPERSEDED? {later} later turn{'s' if later > 1 else ''}: read_session before stating it)"
                           if later else ""))
         elif ex and ex[-1]["said"]:
             _t, words = DG.headline(ex)
             if words:
-                out.append(f"{_at(ex[-1]['last'], now)} last reply: «{X.clip(words, 240)}»")
+                cleaned = X.clean_summary(words, 600)
+                trunc = f" (truncated: read_session {h} turns=1)" if cleaned.endswith("…") else ""
+                out.append(f"{_at(ex[-1]['last'], now)} last reply: «{cleaned}»{trunc}")
         try:
             waits = self.orch.waits_of(cli, sid, evs=evs, meta=s) if hasattr(self.orch, "waits_of") else []
         except Exception:  # noqa: BLE001

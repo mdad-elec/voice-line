@@ -622,6 +622,9 @@ class Orchestrator:
             self._watch_desk()
             return (f"{h} is running {w.kind and 'in the ' + w.kind or 'elsewhere'} (pid {w.pid}); its window opens as soon "
                     f"as that process lets go of it, so there are never two writers.")
+        if (cli, sid) not in self.folders and self.stores[cli].find(sid) is None:
+            raise LookupError(f"{h} ({cli}:{sid}) does not exist in {self.adapters[cli].label}'s saved sessions; "
+                              f"use start_session to open a fresh window.")
         return f"{h}: {self._desk_open(cli, sid)}."
 
     def _follow_show(self, cli, sid, h, session):
@@ -812,7 +815,7 @@ class Orchestrator:
             out.append(f"to go in as its next turn: {len(q)} message(s)")
         return out
 
-    def t_start_session(self, cli, folder, prompt, model=None, effort=None, permission=None, title=None):
+    def t_start_session(self, cli, folder, prompt="", model=None, effort=None, permission=None, title=None):
         a = self._ready(cli)
         path = pathlib.Path(os.path.expanduser(folder))
         if not path.is_dir():
@@ -821,10 +824,77 @@ class Orchestrator:
         why = a.check(s)
         if why:
             raise LookupError(why)
+        prompt = (prompt or "").strip()
+        # When real session windows are enabled, open the fresh session directly in a Terminal window right away
+        # (never force headless -p first, and support opening an empty fresh window when prompt is omitted).
+        if self._desk_ok(cli):
+            return self._start_in_desk(cli, a, path, prompt, s, title)
+        if not prompt:
+            raise LookupError("a headless session needs a first prompt (real session windows are off)")
         new_id = str(uuid.uuid4()) if cli == "claude" else None
         argv = a.start_argv(path, prompt, s, title, new_id)
         run = self._launch(cli, new_id, argv, str(path), prompt, s, fresh=True)
         return self._started(cli, run, "started")
+
+    def _start_in_desk(self, cli, a, path, prompt, settings, title=None):
+        """Start a brand-new session directly in its own real interactive Terminal window (desk.py)."""
+        label = title or (f"{a.label} · {prompt[:40]}" if prompt else f"new {a.label} · {path.name}")
+        if cli == "claude":
+            new_id = str(uuid.uuid4())
+            argv = a.screen_argv(None, settings, prompt=prompt or None, new_id=new_id)
+            said = self.desk.open(cli, new_id, argv, str(path), label)
+            key = (cli, new_id)
+            h = self.handle(cli, new_id)
+            with self.mu:
+                self.folders[key] = str(path)
+                self.desked[key] = time.time()
+                self.driven.add(key)
+            self._watch_desk()
+            return (f"started {h}: {said}" + ("; it is working on your prompt." if prompt else " (empty, ready)."))
+        # For CLIs that assign their own conversation ID on startup (Antigravity, Codex, OpenCode):
+        # launch fresh with no --conversation / resume flag, then discover and adopt its real ID if prompt was given.
+        store = self.stores.get(cli)
+        before_ids = set()
+        if store is not None:
+            try:
+                if hasattr(store, "_at"):
+                    store._at = 0.0
+                before_ids = {x.id for x in store.list(60)}
+            except Exception:  # noqa: BLE001
+                before_ids = set()
+            before_ids |= set(self._writers(cli).keys())
+        tmp_name = f"vl-{cli}-new-{uuid.uuid4().hex[:6]}"
+        argv = a.screen_argv(None, settings, prompt=prompt or None)
+        said = self.desk.open_named(tmp_name, argv, str(path), label)
+        if not prompt:
+            return f"opened a fresh {a.label} session in a Terminal window in {_home_short(str(path))} ({said})."
+        # Briefly watch for the newly created session ID so we can bind its handle and rename the tmux session
+        new_sid = None
+        deadline = time.monotonic() + 6.0
+        while time.monotonic() < deadline:
+            time.sleep(0.5)
+            cand = set(self._writers(cli).keys()) - before_ids
+            if not cand and store is not None:
+                try:
+                    if hasattr(store, "_at"):
+                        store._at = 0.0
+                    cand = {x.id for x in store.list(30)} - before_ids
+                except Exception:  # noqa: BLE001
+                    cand = set()
+            if cand:
+                new_sid = next(iter(cand))
+                break
+        if new_sid:
+            self.desk.rename(tmp_name, cli, new_sid)
+            key = (cli, new_sid)
+            h = self.handle(cli, new_sid)
+            with self.mu:
+                self.folders[key] = str(path)
+                self.desked[key] = time.time()
+                self.driven.add(key)
+            self._watch_desk()
+            return f"started {h}: {said}; it is working on your prompt."
+        return f"opened a fresh {a.label} session in a Terminal window in {_home_short(str(path))} ({said}); it is working on your prompt."
 
     def t_fork_session(self, session, prompt):
         cli, sid = self.resolve(session)
@@ -1639,8 +1709,9 @@ class Orchestrator:
         self.on_update(f"{h} {word}{tools}" + (f": {detail}" if detail else "") + ".")
         found = [t for t in run.texts if DG.VERDICT.search(t or "")]
         if found and status == "finished":  # (its result, not the replies to the line's own nudges after it)
-            self.on_update(f"{h} finished WITH A RESULT: «{' '.join(found[-1].split())[:S.TEXT_CUT]}» (tell the caller now, "
-                           f"before other news)")
+            summary = X.clean_summary(found[-1], max(S.TEXT_CUT, DG.RESULT_SUMMARY_CHARS))
+            trunc = f" (truncated: call read_session {h} turns=1 before summarizing)" if summary.endswith("…") else ""
+            self.on_update(f"{h} finished WITH A RESULT: «{summary}»{trunc} (tell the caller now, before other news)")
         if status in ("finished", "failed"):
             self.event("finished" if status == "finished" else "error")
         if cli == "agy" and sid:

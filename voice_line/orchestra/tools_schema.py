@@ -84,11 +84,13 @@ TOOLS = {
         "properties": {"topic": {"type": "string"}, "session": {"type": "string"}, "at": {"type": "string"}},
         "required": ["topic"]},
     "start_session": {
-        "description": "Start a new session headless in a folder with a first prompt. Its replies come back as updates.",
+        "description": "Start a new session in a folder. When session windows are on, opens directly in a real interactive "
+                       "Terminal window right away (no waiting for a first turn); omit prompt to open a fresh empty window. "
+                       "When windows are off, runs headless with prompt and replies come back as updates.",
         "properties": {"cli": {"type": "string", "enum": list(CLIS)}, "folder": {"type": "string"},
                        "prompt": {"type": "string"}, "model": {"type": "string"}, "effort": {"type": "string"},
                        "permission": {"type": "string"}, "title": {"type": "string"}},
-        "required": ["cli", "folder", "prompt"]},
+        "required": ["cli", "folder"]},
     "send_message": {
         "description": "Send a message to a session; it goes in at once, never held. when=queue (default): through the "
                        "CLI's own queue (a running Claude Code turn takes it at its next step; Codex as its next turn). "

@@ -25,6 +25,14 @@ import time
 
 _SAFE = re.compile(r"[^A-Za-z0-9_-]")
 
+
+def _quote_target(name):
+    """Single-quote a tmux exact-match target (`=<name>`).
+    Python's `shlex.quote('=vl-...')` treats '=' as safe and leaves it unquoted, which causes zsh (macOS default shell)
+    to run EQUALS filename expansion (`=vl-...` -> `zsh: vl-... not found`) and fail every Terminal attach!"""
+    return "'=" + str(name).replace("'", "'\"'\"'") + "'"
+
+
 _OPEN_MAC = """on run argv
     set cmd to item 1 of argv
     set ttl to item 2 of argv
@@ -65,28 +73,42 @@ class Desk:
             return False, f"tmux: {type(x).__name__}"
         return r.returncode == 0, (r.stdout if r.returncode == 0 else (r.stderr.strip() or "failed"))
 
-    def has(self, cli, sid):
-        return bool(self.tmux) and self._tm("has-session", "-t", "=" + self.name(cli, sid))[0]
+    def has_name(self, session_name):
+        return bool(self.tmux) and self._tm("has-session", "-t", "=" + session_name)[0]
 
-    def attached(self, cli, sid):
-        ok, out = self._tm("list-clients", "-t", "=" + self.name(cli, sid))
+    def has(self, cli, sid):
+        return self.has_name(self.name(cli, sid))
+
+    def attached_name(self, session_name):
+        ok, out = self._tm("list-clients", "-t", "=" + session_name)
         return ok and bool(out.strip())
 
-    def pane_pid(self, cli, sid):
-        ok, out = self._tm("list-panes", "-t", "=" + self.name(cli, sid), "-F", "#{pane_pid}")
+    def attached(self, cli, sid):
+        return self.attached_name(self.name(cli, sid))
+
+    def pane_pid_name(self, session_name):
+        ok, out = self._tm("list-panes", "-t", "=" + session_name, "-F", "#{pane_pid}")
         first = out.strip().splitlines()[0] if ok and out.strip() else ""
         return int(first) if first.isdigit() else None
 
-    def open(self, cli, sid, argv, folder, title):
-        """Run argv (the CLI's interactive screen for the session) in its tmux session, unless one runs already, and put a
-        window on the screen attached to it, unless one is attached already. -> what happened, in words. Raises
-        LookupError when it cannot."""
+    def pane_pid(self, cli, sid):
+        return self.pane_pid_name(self.name(cli, sid))
+
+    def rename(self, old_name, cli, sid):
+        """Rename a temporary tmux session (e.g. vl-agy-new-abc123) to its permanent vl-<cli>-<sid8> name."""
+        new_name = self.name(cli, sid)
+        if old_name == new_name:
+            return True
+        return self._tm("rename-session", "-t", "=" + old_name, new_name)[0]
+
+    def open_named(self, session_name, argv, folder, title):
+        """Start `argv` inside tmux session `session_name` (if not already running) and attach a Terminal window to it."""
         if not self.tmux:
             raise LookupError("tmux is not installed, so I cannot open session windows (brew install tmux)")
-        n = self.name(cli, sid)
+        n = session_name
         with self.mu:
             started = False
-            if not self.has(cli, sid):
+            if not self.has_name(n):
                 ok, why = self._tm("new-session", "-d", "-s", n, "-x", "200", "-y", "50", "-c", str(folder), "--",
                                    *[str(a) for a in argv])
                 if not ok:
@@ -97,13 +119,19 @@ class Desk:
                 self._tm("set-window-option", "-t", "=" + n, "aggressive-resize", "on")
                 # Confirm the command did not exit immediately before opening a Terminal window to attach to it
                 time.sleep(0.15)
-                if not self.has(cli, sid):
+                if not self.has_name(n):
                     raise LookupError(f"the session's screen exited immediately after starting ({argv[0]})")
                 started = True
-            if self.attached(cli, sid):
+            if self.attached_name(n):
                 return "its window is already open" if not started else "started it in its window"
-            self.opener(f"exec {shlex.quote(self.tmux)} attach -t {shlex.quote('=' + n)}", title)
+            self.opener(f"exec {shlex.quote(self.tmux)} attach -t {_quote_target(n)}", title)
         return "opened it in a Terminal window" if started else "brought its window back"
+
+    def open(self, cli, sid, argv, folder, title):
+        """Run argv (the CLI's interactive screen for the session) in its tmux session, unless one runs already, and put a
+        window on the screen attached to it, unless one is attached already. -> what happened, in words. Raises
+        LookupError when it cannot."""
+        return self.open_named(self.name(cli, sid), argv, folder, title)
 
     def close(self, cli, sid):
         """End the session's tmux session (the CLI in it quits with it)."""

@@ -40,17 +40,20 @@ UPDATE_RULE = ("(I speak only if the caller would want to hear it now, in my own
                "for, work finished, failed or stopped, or something they must answer; and only what my sentences on this "
                "call do not already hold. A result comes first, before any other news and unasked: an entry marked WITH A "
                "RESULT, a new file in a watched folder (a review's reply, a report), or an outside Codex run that ended; "
-               "I say what it concluded (the verdict and its main reasons), not only that it finished, and read the file "
-               "when the entry gives only its opening. Otherwise I reply exactly [silent] and nothing else.)")
+               "I give a faithful, accurate summary of EVERY major finding, fix, verdict, and caveat it concluded (not a "
+               "thin cherry-picked fragment), and read its last turn with read_session first whenever the entry is "
+               "truncated or shows only an opening. Otherwise I reply exactly [silent] and nothing else.)")
 PICKUP = ("(call note: the call has started (call {call}). The caller is on the phone now and hears only what I say. "
           "Before they ask, I greet them and tell them what is new since the last call they heard, from the head of my "
           "seed («New since the last call you heard»), in its order: replies and reports written to the watched folders and "
-          "work that finished WITH A RESULT (what it concluded: a verdict, a review's findings) first, then work waiting on "
-          "them, work that failed, work that stopped unfinished (when it stopped and what was left), what else finished, then "
-          "what is running now; naming each piece "
-          "of work by what it is about, in two to four short spoken sentences; then I offer more. Only when every list "
-          "there says none do I say nothing new happened. \"Nothing is running\" never stands alone: if work stopped "
-          "unfinished, I say so in the same breath.)")
+          "work that finished WITH A RESULT first, then work waiting on them, work that failed, work that stopped "
+          "unfinished (when it stopped and what was left), what else finished, then what is running now; naming each piece "
+          "of work by what it is about, then I offer more. For finished work WITH A RESULT: if its excerpt is marked "
+          "truncated or ends with '…', I call read_session for its last turn FIRST, then give a faithful, complete "
+          "spoken summary covering every major fix, finding, verdict, and open caveat — never omit half the work or "
+          "reduce a multi-part report to a thin misleading fragment. Only when every list there says none do I say "
+          "nothing new happened. \"Nothing is running\" never stands alone: if work stopped unfinished, I say so in the "
+          "same breath.)")
 PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)
 
 

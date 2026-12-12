@@ -349,6 +349,55 @@ class _Codex:
         return e
 
 
+_MD_LINK = re.compile(r"\[([^\]]+)\]\((?:file://|https?://)[^)]+\)")
+_MD_DECOR = re.compile(r"(?m)^#{1,6}\s+|\*\*|__")
+_ITEM_LINE = re.compile(r"^(?:#{1,6}\s+|\d+[.)]\s+|[-*•]\s+)(.+)$")
+
+
+def clean_summary(text, n=1600):
+    """Strip verbose markdown links (file:///..., https://...) and formatting noise so finished-work summaries retain
+    every substantive finding/fix within the character budget. For long multi-item reports (> n chars), preserves the
+    opening, EVERY section/bullet item's lead point, and the closing status instead of cutting off after item #1."""
+    raw = _MD_LINK.sub(r"\1", text or "").strip()
+    flat = " ".join(_MD_DECOR.sub("", raw).split())
+    if len(flat) <= n:
+        return flat
+    raw_lines = [ln.rstrip() for ln in raw.splitlines() if ln.strip()]
+    # Collect opening paragraph and top-level structured items (headings / numbered / non-indented bullets)
+    opening = []
+    items = []
+    sub_bullets = []
+    for ln in raw_lines:
+        stripped = ln.strip()
+        indented = len(ln) - len(ln.lstrip(" \t")) >= 2
+        if _ITEM_LINE.match(stripped):
+            clean_ln = " ".join(_MD_DECOR.sub("", stripped).split())
+            if indented:
+                sub_bullets.append(clean_ln)
+            else:
+                items.append(clean_ln)
+        elif not items and not sub_bullets:
+            opening.append(" ".join(_MD_DECOR.sub("", stripped).split()))
+    picked = items if len(items) >= 2 else (items + sub_bullets)
+    if len(picked) >= 2:
+        # Allocate budget across opening + every structured item + closing line so nothing is dropped
+        head = clip(" ".join(opening), min(280, n // 4)) if opening else ""
+        last_raw = raw_lines[-1].strip()
+        tail = " ".join(_MD_DECOR.sub("", last_raw).split())
+        has_tail = bool(tail and not _ITEM_LINE.match(last_raw))
+        tail_s = clip(tail, min(220, n // 5)) if has_tail else ""
+        rem = max(200, n - len(head) - len(tail_s) - 16)
+        per = max(70, rem // len(picked))
+        body = " | ".join(clip(it, per) for it in picked)
+        parts = [p for p in (head, body, tail_s) if p]
+        joined = " — ".join(parts)
+        return (joined[:n - 1].rstrip() + "…") if len(joined) > n else joined + "…"
+    # Unstructured long prose: keep both opening (65%) and conclusion (35%)
+    lead = int(n * 0.65)
+    end = max(80, n - lead - 5)
+    return flat[:lead].rstrip() + " … " + flat[-end:].lstrip() + "…"
+
+
 _AGY_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
 # Antigravity's tool arguments -> the names _tool() reads (what the call is about)
 _AGY_ARGS = {"CommandLine": "command", "Path": "file_path", "Prompt": "prompt", "Message": "message", "Action": "description"}
@@ -388,8 +437,10 @@ class _Agy:
                 if text and not calls:
                     out.append({"k": "end", "at": at})
             elif kind == "GENERIC" and src == "MODEL" and self.pending:
+                # status == "RUNNING" is a backgrounded tool task (not a failure)
+                st = r.get("status")
                 out.append({"k": "result", "at": at, "id": self.pending.pop(0), "text": text,
-                            "error": r.get("status") not in (None, "DONE") or bool(_FAILED.search(text[:4000]))})
+                            "error": st not in (None, "DONE", "RUNNING") or (st != "RUNNING" and bool(_FAILED.search(text[:4000])))})
         return out
 
 
