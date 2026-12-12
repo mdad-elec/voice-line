@@ -14,6 +14,7 @@ steer is the CLI's own steer or interrupt. Nothing is held here except where a C
 I run is going (Codex when its queue refuses, OpenCode with no server found, Antigravity): then it is the next turn."""
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -40,6 +41,7 @@ from . import stores as S
 from .tools_schema import TOOLS
 from .transcript import since_arg as X_since
 
+_UNSET = object()
 ACTIVE_TURNS = 12           # read_session's default for an active session (running, or written to lately)
 CLAUDE_MODELS = "Claude Code takes an alias (fable, opus, sonnet, haiku) or a full model name."
 START_WAIT_S = 20.0         # start and fork wait this long for the new session's id, so the answer carries its handle
@@ -134,6 +136,8 @@ class Orchestrator:
         # every list above is kept on disk too (pending.json, 0600 in the state folder): a restart loses nothing; what
         # was waiting goes in once the session's turn has ended, as when it was waiting for a terminal
         self.pending_file = self.state / "pending.json"
+        self.dismissed_stalls_file = self.state / "dismissed_stalls.json"
+        self.dismissed_stalls = {}  # "cli:sid" -> session's last event timestamp when stall was dismissed
         self.adopt_runs = False                     # (orchestra.adopt_runs: runs write to spool files and outlive a restart)
         self.spool = self.state / "spool"
         self.runs_file = self.state / "runs.json"   # the spooled runs now (0600): what a restart picks back up (adopt)
@@ -141,6 +145,7 @@ class Orchestrator:
         self._index, self._index_at = None, 0.0
         self._stop = threading.Event()
         self._load_pending()
+        self._load_dismissed_stalls()
 
     # ------------------------------------------------------------------------------------------------ handles
     def handle(self, cli, sid):
@@ -244,7 +249,7 @@ class Orchestrator:
             what = f"{tool} {X.clip(target, 160)}".strip() + (f" ({X.clip(desc, 120)})" if desc else "")
         return W.Wait("permission", what, at, rid, "run")
 
-    def waits_of(self, cli, sid, evs=None, meta=None, writer=None):
+    def waits_of(self, cli, sid, evs=None, meta=None, writer=_UNSET):
         """What the session waits on the caller for, now: the requests a run of mine holds, else what its transcript and
         its CLI's status show (waiting.py). Never raises."""
         try:
@@ -262,7 +267,7 @@ class Orchestrator:
                 return []
             if meta is None and cli in ("claude", "codex"):
                 meta = self.stores[cli].find(sid)
-            if writer is None:
+            if writer is _UNSET:
                 writer = self._writers(cli).get(sid)
             status = writer.status if writer is not None and writer.how == "registry" else ""
             w = W.pending(evs, self.clock(), meta.permission if meta else "", status)
@@ -447,6 +452,21 @@ class Orchestrator:
             return self.stores[cli].writers(own=self._own_pids())
         except Exception:  # noqa: BLE001
             return {}
+
+    def _writers_all(self, clis=None):
+        """Fetch active writers across CLIs in parallel once per pass instead of repeatedly per session."""
+        targets = [c for c in (clis if clis is not None else self.clis) if c in self.stores]
+        if len(targets) <= 1:
+            return {c: self._writers(c) for c in targets}
+        out = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(targets))) as ex:
+            futs = {ex.submit(self._writers, c): c for c in targets}
+            for fut, cli in futs.items():
+                try:
+                    out[cli] = fut.result()
+                except Exception:  # noqa: BLE001
+                    out[cli] = {}
+        return out
 
     # ------------------------------------------------------------------------------------------ session windows
     def _desk_ok(self, cli):
@@ -1494,6 +1514,94 @@ class Orchestrator:
         if n:
             self._save_pending()
             self._watch_terminal()
+
+    def _load_dismissed_stalls(self):
+        try:
+            data = json.loads(self.dismissed_stalls_file.read_text())
+        except (OSError, ValueError):
+            return
+        if isinstance(data, dict):
+            with self.mu:
+                for ref, val in data.items():
+                    if isinstance(ref, str) and isinstance(val, (int, float)):
+                        self.dismissed_stalls[ref] = float(val)
+
+    def _save_dismissed_stalls(self):
+        cutoff = self.clock() - 30 * 86400
+        with self._pending_lock:
+            with self.mu:
+                data = {k: v for k, v in self.dismissed_stalls.items() if v >= cutoff}
+                self.dismissed_stalls = dict(data)
+            try:
+                if not data:
+                    self.dismissed_stalls_file.unlink(missing_ok=True)
+                    return
+                self.dismissed_stalls_file.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.dismissed_stalls_file.with_name(f".{self.dismissed_stalls_file.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+                fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    with os.fdopen(fd, "w") as f:
+                        json.dump(data, f, ensure_ascii=False)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(tmp, self.dismissed_stalls_file)
+                except OSError:
+                    tmp.unlink(missing_ok=True)
+                    raise
+            except OSError:
+                pass
+
+    def stall_dismissed(self, cli, sid, last_ts):
+        """True if this session's stall at `last_ts` was already dismissed/acknowledged (re-arms if newer events arrive)."""
+        with self.mu:
+            seen = self.dismissed_stalls.get(f"{cli}:{sid}")
+        return seen is not None and float(last_ts or 0) <= seen + 1.0
+
+    def dismiss_stall(self, cli, sid, at=None):
+        """Persist dismissal of an unchanged stall for (cli, sid) at its latest event timestamp."""
+        if at is None:
+            evs = self.digester.events((cli, sid)) if self.digester is not None else []
+            if evs:
+                at = max(e["at"] for e in evs)
+            else:
+                try:
+                    s = self.stores[cli].find(sid)
+                    at = s.last if s else self.clock()
+                except Exception:  # noqa: BLE001
+                    at = self.clock()
+        with self.mu:
+            prev = self.dismissed_stalls.get(f"{cli}:{sid}", 0.0)
+            self.dismissed_stalls[f"{cli}:{sid}"] = max(prev, float(at))
+        self._save_dismissed_stalls()
+
+    def t_dismiss_stall(self, session):
+        """Dismiss an abandoned or stopped-unfinished session so it stops resurfacing at pick-up until new work occurs."""
+        raw = (session or "").strip()
+        if not raw:
+            raise LookupError("which session?")
+        targets = []
+        if raw.lower() == "all":
+            if self.digester is None:
+                return "no stalled sessions to dismiss."
+            now = self.clock()
+            for key in self.digester.keys():
+                evs = self.digester.events(key)
+                if not evs or X.running(evs, now):
+                    continue
+                if DG.unfinished_for(self, key, evs, now):
+                    targets.append((key[0], key[1], max(e["at"] for e in evs)))
+            if not targets:
+                return "no stalled sessions are showing right now."
+        else:
+            for part in [p for p in re.split(r"[\s,]+", raw) if p]:
+                cli, sid = self.resolve(part)
+                targets.append((cli, sid, None))
+        handles = []
+        for cli, sid, at in targets:
+            self.dismiss_stall(cli, sid, at=at)
+            handles.append(self.handle(cli, sid))
+        names = ", ".join(handles)
+        return f"dismissed the unfinished stall for {names}; it will not resurface unless it gets new work."
 
     def t_stop_session(self, session):
         cli, sid = self.resolve(session)

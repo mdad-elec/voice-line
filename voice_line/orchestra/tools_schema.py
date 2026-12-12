@@ -110,6 +110,11 @@ TOOLS = {
     "stop_session": {
         "description": "Interrupt the session's running turn (and drop what was queued for it).",
         "properties": {"session": {"type": "string"}}, "required": ["session"]},
+    "dismiss_stall": {
+        "description": "Dismiss an abandoned or stopped-unfinished session so it stops resurfacing in future pick-up news "
+                       "(persisted across calls and restarts; automatically re-arms if the session gets new work later). "
+                       "session: a handle (a3), comma-separated handles, or 'all' to dismiss every currently stalled session.",
+        "properties": {"session": {"type": "string"}}, "required": ["session"]},
     "set_model": {
         "description": "Change a session's model: at once on a running Claude Code turn, else from its next turn.",
         "properties": {"session": {"type": "string"}, "model": {"type": "string"}}, "required": ["session", "model"]},

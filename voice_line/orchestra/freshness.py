@@ -28,6 +28,7 @@ through under until very want way well went yet one two three ok okay right look
 running done check checked work working works file files session sessions turn turns call line said says say
 """.split())
 CONSEQUENTIAL = ("commit", "push", "merge", "pr", "deploy", "edit")
+_GIT_SYNC = re.compile(r"\bgit\s+(?:fetch|pull|rebase|merge|checkout|switch|log|status)\b", re.I)
 TOPIC_TERMS = 24                # the topic's rarest words kept for matching (a long answer is mostly common words)
 MIN_SHARED = 2                  # a finding shares at least this many topic words with the topic ...
 MIN_SCORE = 6.0                 # ... weighing at least this much (a rare word ~3-5; one in every event ~0)
@@ -108,6 +109,7 @@ class Finding:
     newer: bool = False             # after the answer (or the time given)
     unknown: bool = True            # the answering session shows no sign of it since it happened
     sig: list = field(default_factory=list)
+    kind: str = ""                  # commit | push | merge | pr | deploy | edit | bg | ...
 
 
 def _bag(digester):
@@ -156,12 +158,25 @@ def check(digester, topic, source=None, at=None):
                 continue
             sig = sorted((w for w in t - topic_t if idf.get(w, 0) > 1.5), key=lambda w: -idf[w])[:4]
             hits.append(Finding(key, e["at"], _what(e), sorted(shared, key=lambda w: -idf[w]), score, _weight(e),
-                                newer=e["at"] > at, sig=sig))
+                                newer=e["at"] > at, sig=sig, kind=e.get("kind") or e["k"]))
         hits.sort(key=lambda f: (-f.weight, -f.score, -f.at))
         found += hits[:PER_SESSION]
     if source is not None and source in per:
         src = per[source]
+        src_first = min((e["at"] for e, _ in src), default=0.0)
+        git_sync_at = max(
+            (e["at"] for e, _ in src if e["k"] == "tool" and _GIT_SYNC.search(e.get("cmd") or "")),
+            default=0.0,
+        )
         for f in found:
+            if not f.newer and src_first and f.at < src_first:
+                # Other session's work finished before `source` even started: pre-existing history, not a concurrent change
+                f.unknown = False
+                continue
+            if not f.newer and f.kind in ("pr", "commit", "merge", "push") and git_sync_at >= f.at:
+                # `source` fetched/pulled/inspected git after that PR or commit landed
+                f.unknown = False
+                continue
             later = set().union(*([t for e, t in src if e["at"] >= f.at] or [set()]))
             f.unknown = len(set(f.sig) & later) < min(2, len(f.sig)) if f.sig else True
     found.sort(key=lambda f: (-(f.newer or f.unknown), -f.weight, -f.at))

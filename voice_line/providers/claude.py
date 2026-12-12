@@ -30,8 +30,9 @@ _WORD = re.compile(r"\w")
 # The line's own acknowledgement when the talker calls a tool before saying anything (mdad 2026-12-11: "on it" came only
 # after the work, with the result). Its own short acknowledgement that then comes first in the reply is not said again.
 ACK_DO, ACK_LOOK = "On it.", "Let me check."
+TOOL_PROGRESS_S = 14.0      # speak a short milestone update when chained tool calls keep silence this long
 DO_TOOLS = ("send_message", "start_session", "fork_session", "run_command", "stop_session", "answer_prompt",
-            "change_settings")
+            "change_settings", "dismiss_stall")
 _ACK_LIKE = re.compile(r"^(ok(ay)?[,.]?\s*)?(on it|let me (check|look|see)( that| now)?|checking( now)?|one (moment|sec(ond)?)|"
                        r"sure|got it)[.!]?$", re.I)
 
@@ -39,6 +40,33 @@ _ACK_LIKE = re.compile(r"^(ok(ay)?[,.]?\s*)?(on it|let me (check|look|see)( that
 def ack_for(tool):
     """The acknowledgement for a turn whose first act is this tool call: doing for the ones that act, looking for reads."""
     return ACK_DO if any(tool.endswith(t) for t in DO_TOOLS) else ACK_LOOK
+
+
+def progress_for(tool, inp=None):
+    """A brief, natural spoken milestone when a multi-step tool chain goes silent for >TOOL_PROGRESS_S."""
+    name = (tool or "").split("__")[-1]
+    inp = inp if isinstance(inp, dict) else {}
+    if name in ("Bash", "shell", "exec_command"):
+        desc = clean_spoken(str(inp.get("description") or ""))
+        desc = re.sub(r"[/\\~]\S+", "", desc).strip(" .,:;-")
+        if 4 <= len(desc) <= 65 and not re.search(r"[{}<>|`$]", desc):
+            return f"Still working: {desc}."
+        cmd = str(inp.get("command") or "")
+        return "Still checking on the remote server." if re.search(r"\bssh\b", cmd) else "Still running a check."
+    return {
+        "search_sessions": "Still searching earlier sessions.",
+        "read_session": "Still reading the session log.",
+        "read_cards": "Still checking the latest status.",
+        "session_screen": "Checking the terminal screen.",
+        "send_message": "Sending that over now.",
+        "start_session": "Opening that session now.",
+        "fork_session": "Branching that session now.",
+        "Read": "Still reading the files.",
+        "Grep": "Still searching the files.",
+        "Glob": "Still checking the files.",
+        "WebSearch": "Still checking online.",
+        "WebFetch": "Still checking online.",
+    }.get(name, "Still working on it.")
 _BRACKET = re.compile(r"[\[\]]")
 
 
@@ -220,6 +248,9 @@ class ForkTalker:
         self.p = None
         self.acked = self.ack_spoken = False    # (this turn: the line said its own acknowledgement / then the talker's first)
         self._greeted = False                   # (suppress a repeated "Hi mdad." after a tool call in the same turn)
+        self.progress_s = TOOL_PROGRESS_S       # silence budget before narrating a chained tool step
+        self._last_spoke_at = 0.0
+        self._last_progress = ""
         self._say_sentence = on_sentence
         self.speech = Speech(self._sentence, on_tag)
         self.in_turn = self.turn_started = False
@@ -263,10 +294,15 @@ class ForkTalker:
             if self._greeted:
                 return
             self._greeted = True
+        self._last_spoke_at = time.monotonic()
+        self._last_progress = ""
         self._say_sentence(text)
 
     def send(self, text):
-        self.last_out = time.monotonic()
+        now = time.monotonic()
+        self.last_out = now
+        self._last_spoke_at = now
+        self._last_progress = ""
         self.in_turn, self.turn_started, self.text_seen = True, False, False
         self.acked = self.ack_spoken = self._greeted = False
         self._write({"type": "user", "message": {"role": "user", "content": text}})
@@ -320,7 +356,17 @@ class ForkTalker:
                                       for b in blocks)
                     for b in blocks:
                         if b.get("type") == "tool_use":
-                            self.on_tool(b.get("name", ""), b.get("input") or {})
+                            tname, tinp = b.get("name", ""), b.get("input") or {}
+                            self.on_tool(tname, tinp)
+                            now = time.monotonic()
+                            if self.in_turn and self.progress_s > 0 and now - self._last_spoke_at >= self.progress_s:
+                                msg = progress_for(tname, tinp)
+                                if msg == self._last_progress:
+                                    msg = "Still working on it." if msg != "Still working on it." else ""
+                                if msg:
+                                    self._last_spoke_at = now
+                                    self._last_progress = msg
+                                    self._say_sentence(msg)
                 elif t == "result":
                     detail = f'{ev.get("subtype")} turns={ev.get("num_turns")}'
                 self.trace.append((round(time.monotonic() - self.started_at, 2), t, detail))
@@ -335,6 +381,7 @@ class ForkTalker:
                         and not self.text_seen and not self.acked):
                     # (a tool call comes before any word: say something now, before it runs, not after it with the result)
                     self.acked = True
+                    self._last_spoke_at = time.monotonic()
                     self._say_sentence(ack_for(cb.get("name") or ""))
                 if e.get("type") == "content_block_stop" and self.in_turn:
                     self.speech.flush()             # (the block's last sentence goes now, before a tool call that follows it)

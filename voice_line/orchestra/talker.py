@@ -90,7 +90,8 @@ class NoDoor:
         return None
 
 
-def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, caller_name="", cards=None):
+def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, caller_name="", cards=None,
+         calls_dir=None, call=None):
     """The talker's instructions, how the CLIs and tools work, the index (the last refresh; never built on the call path
     unless none was built yet), and the digests of the sessions active since `since` (the previous call's end)."""
     prompt = pathlib.Path(prompt_file) if prompt_file else PROMPT
@@ -98,16 +99,85 @@ def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, 
              "## The sessions now\n" + orch.index_text()]
     if digester is not None and since is not None:
         if digester.warmed is not None:
+            if calls_dir is not None:
+                _ack_heard_stalls(orch, calls_dir, call)
             digester.refresh()          # (incremental: only what was appended since the last background look)
-            digester.start_call()
+            writers = orch._writers_all() if hasattr(orch, "_writers_all") else None
+            digester.start_call(writers=writers)
             orch.driven.clear()
             orch.flagged.clear()
             if hasattr(orch, "call_start"):
                 orch.call_start()
-            parts.append(digester.render(since, digest_tokens, card_of=cards.card if cards is not None else None))
+            parts.append(digester.render(since, digest_tokens, card_of=cards.card if cards is not None else None,
+                                         writers=writers))
+            if call is not None:
+                _record_news_stalls(orch, call, getattr(digester, "news_stalls", None) or {})
         else:
             parts.append("## Active and recent sessions\n(still being read as the line starts: use read_session.)")
     return "\n\n".join(parts)
+
+
+def _was_heard_stalls(path):
+    """True when the call record shows the talker actually spoke about stopped/unfinished work aloud."""
+    try:
+        with open(path, errors="replace") as f:
+            for ln in f:
+                if "  I said: " in ln and ("unfinished" in ln.lower() or "stopped mid-work" in ln.lower()
+                                           or "stopped about" in ln.lower() or "stopped almost" in ln.lower()):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _ack_heard_stalls(orch, calls_dir, current_call=None):
+    """If the prior call reported stalls in its pick-up news AND the caller actually heard them spoken,
+    persist them as acknowledged so abandoned stalls don't repeat on every later call."""
+    if not hasattr(orch, "state") or not hasattr(orch, "dismiss_stall"):
+        return
+    rec = pathlib.Path(orch.state) / "last_news_stalls.json"
+    try:
+        import json
+        data = json.loads(rec.read_text())
+    except (OSError, ValueError):
+        return
+    prev_call = data.get("call")
+    stalls = data.get("stalls")
+    if not prev_call or prev_call == current_call or not isinstance(stalls, dict) or not stalls:
+        return
+    matches = list(pathlib.Path(calls_dir).glob(f"call-*-{prev_call}.txt"))
+    if not matches or not _was_heard_stalls(matches[-1]):
+        return
+    for ref, ts in stalls.items():
+        cli, _, sid = str(ref).partition(":")
+        if cli and sid and isinstance(ts, (int, float)):
+            orch.dismiss_stall(cli, sid, at=float(ts))
+    try:
+        rec.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _record_news_stalls(orch, call, stalls):
+    if not hasattr(orch, "state"):
+        return
+    rec = pathlib.Path(orch.state) / "last_news_stalls.json"
+    try:
+        import json, os, uuid
+        if not stalls:
+            rec.unlink(missing_ok=True)
+            return
+        rec.parent.mkdir(parents=True, exist_ok=True)
+        tmp = rec.with_name(f".{rec.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump({"call": call, "stalls": stalls}, f)
+            os.replace(tmp, rec)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def was_heard(path):
@@ -206,7 +276,7 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
         t0 = time.monotonic()
         since = max(last_call_end(calls, call, hours * 3600), orch.clock() - hours * 3600)
         t = seed(orch, prompt_file, since, digester, cfg.orchestra.digest_tokens, caller_name=cfg.line.caller_name,
-                 cards=seed_cards)
+                 cards=seed_cards, calls_dir=calls, call=call)
         log(f"orchestra seed: {ix.tokens(t)} tokens, built in {time.monotonic() - t0:.2f} s")
         return t
     claude_tools = claude.ORCHESTRA_TOOLS if getattr(cfg.orchestra, "bash", True) else claude.READ_TOOLS

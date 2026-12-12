@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import concurrent.futures
 import pathlib
 
 NAME_CUT = 60
@@ -38,25 +39,32 @@ def _model(m):
 def rows(orch, limit_read=READ_LIMIT):
     """Every session of every CLI as a row (cli, id, name, folder, last, state, model, effort), newest first. Sessions with
     neither a title nor a first prompt (empty) are left out."""
-    out = []
-    for cli in orch.clis:
-        if cli not in orch.stores:
-            continue
+    clis = [c for c in orch.clis if c in orch.stores]
+
+    def _one(cli):
         store = orch.stores[cli]
         try:
             if not store.available():
-                continue
+                return cli, [], {}
             listed = store.list(limit_read)
         except Exception:  # noqa: BLE001
-            continue
-        writers = orch._writers(cli)
+            return cli, [], {}
+        return cli, listed, orch._writers(cli)
+
+    if len(clis) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(clis))) as ex:
+            fetched = list(ex.map(_one, clis))
+    else:
+        fetched = [_one(c) for c in clis]
+    out = []
+    for cli, listed, writers in fetched:
         for s in listed:
             if not (s.title or s.first) and (cli, s.id) not in orch.keys:
                 continue
-            state, _w = orch.state_of(cli, s.id, writers, meta=s)
+            state, w = orch.state_of(cli, s.id, writers, meta=s)
             out.append({"cli": cli, "id": s.id, "name": " ".join(s.name().split()),
                         "first": " ".join((s.first or "").split()), "folder": s.folder, "last": s.last,
-                        "state": state, "model": _model(s.model), "effort": s.effort})
+                        "state": state, "model": _model(s.model), "effort": s.effort, "_writer": w})
     return sorted(out, key=lambda r: (r["state"] == "idle", -r["last"]))
 
 
@@ -64,7 +72,11 @@ def line(orch, r):
     h = orch.handle(r["cli"], r["id"])
     name = r["name"] if len(r["name"]) <= NAME_CUT else r["name"][:NAME_CUT - 1] + "…"
     extra = " ".join(x for x in (r["model"], r["effort"]) if x)
-    waits = orch.waits_of(r["cli"], r["id"]) if r["state"] != "idle" and hasattr(orch, "waits_of") else []
+    if r["state"] != "idle" and hasattr(orch, "waits_of"):
+        waits = (orch.waits_of(r["cli"], r["id"], writer=r["_writer"])
+                 if "_writer" in r else orch.waits_of(r["cli"], r["id"]))
+    else:
+        waits = []
     flag = f" WAITING ON YOU: {waits[0].kind}" + (f" +{len(waits) - 1}" if len(waits) > 1 else "") if waits else ""
     return f'{h} {r["cli"]} {age(orch.clock() - r["last"])} {r["state"]}{flag} {_short(r["folder"])} "{name}"' + \
         (f" {extra}" if extra else "")

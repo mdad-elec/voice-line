@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import inspect
 import os
 import re
 import threading
@@ -120,6 +121,17 @@ def unfinished(evs, now, stall_s=None):
     return out
 
 
+def unfinished_for(orch, key, evs, now, stall_s=None):
+    """Unfinished stalls for `key`, excluding stalls already dismissed/acknowledged at this session's current last event."""
+    if not evs:
+        return []
+    if orch is not None and hasattr(orch, "stall_dismissed"):
+        last_at = max(e["at"] for e in evs)
+        if orch.stall_dismissed(key[0], key[1], last_at):
+            return []
+    return unfinished(evs, now, stall_s=stall_s)
+
+
 def _short(path):
     return ix._short(path)
 
@@ -182,6 +194,7 @@ class Digester:
         self.unseen = {}                # (cli, id) -> [events] not yet given by watch()
         self.told = set()               # (key, prompt) already told as waiting on this call
         self.stalls_told = set()        # (key, line head) already told as stopped unfinished (in the seed or an update)
+        self.news_stalls = {}           # "cli:sid" -> last_ts of stalls included in the latest news() head
         self.last_head = None           # the head of the last seed (what was new at the last pick-up), for /calls
         self.warmed = None              # when the last refresh ended (None: never; the first pass is the slow one)
         self.outside = None             # outside.Outside: reply files in watched folders, Codex runs outside the sessions
@@ -269,9 +282,13 @@ class Digester:
         cli, sid = key
         wmap = writers.get(cli) if writers is not None else None
         s = self.meta(key)
-        writer = (wmap or {}).get(sid) if wmap is not None else None
-        waits = self.orch.waits_of(cli, sid, evs=all_evs, meta=s, writer=writer) if hasattr(self.orch, "waits_of") else []
-        stalls = [] if run else unfinished(all_evs, now)[:3]
+        if not hasattr(self.orch, "waits_of"):
+            waits = []
+        elif wmap is not None:
+            waits = self.orch.waits_of(cli, sid, evs=all_evs, meta=s, writer=wmap.get(sid))
+        else:
+            waits = self.orch.waits_of(cli, sid, evs=all_evs, meta=s)
+        stalls = [] if run else unfinished_for(self.orch, key, all_evs, now)[:3]
         if not evs and not run and not waits and not stalls:
             return None
         h = self.orch.handle(cli, sid)
@@ -338,20 +355,23 @@ class Digester:
             return []
         return [f"  its recent turns in full ({len(blocks)} of {len(ex)}):"] + [ln for b in blocks for ln in b]
 
-    def render(self, since, budget_tokens=4000, now=None, card_of=None):
+    def render(self, since, budget_tokens=4000, now=None, card_of=None, writers=None):
         """The seed's part from the sessions: the head (what is new since `since`), then each active session's digest,
         or its live state card when `card_of` is given (orchestra.seed = "cards": card_of(key, now) -> text)."""
         now = self.orch.clock() if now is None else now
+        card_takes_writers = (card_of is not None and "writers" in inspect.signature(card_of).parameters)
         with self.mu:
             ks = self.keys()
             clis = {k[0] for k in ks}
-            writers = {c: self.orch._writers(c) for c in clis}
+            if writers is None:
+                writers = (self.orch._writers_all(clis) if hasattr(self.orch, "_writers_all")
+                           else {c: self.orch._writers(c) for c in clis})
             ds = []
             for k in ks:
                 d = self.digest(k, since, now, writers=writers)
                 if d and card_of is not None:
                     try:
-                        c = card_of(k, now)
+                        c = card_of(k, now, writers=writers) if card_takes_writers else card_of(k, now)
                     except Exception:  # noqa: BLE001 (its digest, then)
                         c = None
                     if c:
@@ -405,23 +425,29 @@ class Digester:
         """The head of the seed: what is new since the last call the caller heard, by what it means for him: waiting on him,
         failed, stopped unfinished, finished, running now. Each session once, under its most pressing state."""
         cats = {"wait": [], "failed": [], "stalled": [], "done": [], "run": []}
+        shown_stalls = {}
         for key in ks:
             evs = self.events(key)
             if not evs:
                 continue
             cli, sid = key
             s = self.meta(key)
-            wmap = (writers or {}).get(cli)
+            wmap = writers.get(cli) if writers is not None else None
             label = f'{self.orch.handle(cli, sid)} "{X.clip(s.name() if s else sid, 60)}"'
-            waits = self.orch.waits_of(cli, sid, evs=evs, meta=s, writer=(wmap or {}).get(sid)) \
-                if hasattr(self.orch, "waits_of") else []
+            if not hasattr(self.orch, "waits_of"):
+                waits = []
+            elif wmap is not None:
+                waits = self.orch.waits_of(cli, sid, evs=evs, meta=s, writer=wmap.get(sid))
+            else:
+                waits = self.orch.waits_of(cli, sid, evs=evs, meta=s)
             run = X.running(evs, now)
             if waits:
                 cats["wait"].append(f"- {label}: {waits[0].line(now)}")
                 continue
-            stalls = [] if run else unfinished(evs, now)
+            stalls = [] if run else unfinished_for(self.orch, key, evs, now)
             if stalls:
                 cats["stalled"].append(f"- {label}: " + "; ".join(stalls[:2]))
+                shown_stalls[f"{cli}:{sid}"] = max(e["at"] for e in evs)
                 continue
             if run:
                 cats["run"].append(f"- {label}: {run}")
@@ -442,6 +468,7 @@ class Digester:
                     cats["done"].insert(0, f"- {label} finished at {X.hm(t['last'])} WITH A RESULT{said}")
                 else:
                     cats["done"].append(f"- {label} finished at {X.hm(t['last'])}{said}")
+        self.news_stalls = shown_stalls
         out = [f"## New since the last call you heard ({X.hm(since)}, {X.age(now - since)} ago)",
                "Told first, in this order; stopped-unfinished work is news even when nothing runs."]
         if self.outside is not None:        # (reply files and outside runs: the head's first news)
@@ -490,14 +517,25 @@ class Digester:
                 out += [page_input(e) for e in new if e["k"] == "tool"]
         return out, urgent
 
-    def start_call(self):
+    def start_call(self, writers=None):
         """A call starts: what is queued for watch() is in the seed already."""
         with self.mu:
             self.unseen.clear()
-        self.told = {(k, w.tool_id or w.what) for k in self.keys() for w in
-                     (self.orch.waits_of(*k, evs=self.events(k)) if hasattr(self.orch, "waits_of") else [])}
+        ks = self.keys()
+        if writers is None and hasattr(self.orch, "waits_of"):
+            clis = {k[0] for k in ks}
+            writers = (self.orch._writers_all(clis) if hasattr(self.orch, "_writers_all")
+                       else {c: self.orch._writers(c) for c in clis})
+        self.told = set()
+        if hasattr(self.orch, "waits_of"):
+            for k in ks:
+                wmap = (writers or {}).get(k[0])
+                ws = (self.orch.waits_of(*k, evs=self.events(k), writer=wmap.get(k[1]))
+                      if wmap is not None else self.orch.waits_of(*k, evs=self.events(k)))
+                for w in ws:
+                    self.told.add((k, w.tool_id or w.what))
         now = self.orch.clock()
-        self.stalls_told = {(k, _stall_tag(u)) for k in self.keys() for u in unfinished(self.events(k), now)}
+        self.stalls_told = {(k, _stall_tag(u)) for k in ks for u in unfinished_for(self.orch, k, self.events(k), now)}
 
     # ------------------------------------------------------------------------------------------- during a call
     def watch(self, refresh=True):
@@ -547,7 +585,7 @@ class Digester:
             evs = self.events(key)
             if X.running(evs, now):
                 continue
-            for u in unfinished(evs, now):
+            for u in unfinished_for(self.orch, key, evs, now):
                 tag = (key, _stall_tag(u))
                 if tag in self.stalls_told:
                     continue
@@ -555,18 +593,24 @@ class Digester:
                 out.append(f"{self.orch.handle(*key)} stopped unfinished: {u}. (tell the caller)")
         return out
 
-    def waits_news(self):
+    def waits_news(self, writers=None):
         """Sessions (not my runs: they report their own) newly waiting on the caller, once per prompt per call."""
         if not hasattr(self.orch, "waits_of"):
             return []
         now = self.orch.clock()
         with self.orch.mu:
             mine = set(self.orch.runs)
+        ks = [k for k in self.keys() if k not in mine and k[0] != "opencode"]
+        if writers is None:
+            clis = {k[0] for k in ks}
+            writers = (self.orch._writers_all(clis) if hasattr(self.orch, "_writers_all")
+                       else {c: self.orch._writers(c) for c in clis})
         out = []
-        for key in self.keys():
-            if key in mine or key[0] == "opencode":
-                continue
-            for w in self.orch.waits_of(*key, evs=self.events(key)):
+        for key in ks:
+            wmap = (writers or {}).get(key[0])
+            ws = (self.orch.waits_of(*key, evs=self.events(key), writer=wmap.get(key[1]))
+                  if wmap is not None else self.orch.waits_of(*key, evs=self.events(key)))
+            for w in ws:
                 tag = (key, w.tool_id or w.what)
                 if tag in self.told:
                     continue

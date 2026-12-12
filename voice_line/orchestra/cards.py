@@ -63,7 +63,7 @@ class Cards:
         self.written = None                     # when the cards were last written (None: never)
 
     # ------------------------------------------------------------------------------------------- one card
-    def card(self, key, now=None):
+    def card(self, key, now=None, writers=None):
         now = self.orch.clock() if now is None else now
         evs = self.d.events(key)
         s = self.d.meta(key)
@@ -73,8 +73,9 @@ class Cards:
         h = self.orch.handle(cli, sid)
         title = s.name() if s else sid
         last = max([e["at"] for e in evs] or [s.last if s else 0])
+        wmap = writers.get(cli) if writers is not None else None
         try:
-            state, _w = self.orch.state_of(cli, sid, meta=s)
+            state, _w = self.orch.state_of(cli, sid, writers=wmap, meta=s)
         except Exception:  # noqa: BLE001
             state = ""
         where = {"running": "running here (a run of mine)", "running-terminal": "running in a terminal or app",
@@ -112,7 +113,12 @@ class Cards:
                 trunc = f" (truncated: read_session {h} turns=1)" if cleaned.endswith("…") else ""
                 out.append(f"{_at(ex[-1]['last'], now)} last reply: «{cleaned}»{trunc}")
         try:
-            waits = self.orch.waits_of(cli, sid, evs=evs, meta=s) if hasattr(self.orch, "waits_of") else []
+            if not hasattr(self.orch, "waits_of"):
+                waits = []
+            elif wmap is not None:
+                waits = self.orch.waits_of(cli, sid, evs=evs, meta=s, writer=wmap.get(sid))
+            else:
+                waits = self.orch.waits_of(cli, sid, evs=evs, meta=s)
         except Exception:  # noqa: BLE001
             waits = []
         for w in waits:
@@ -122,7 +128,7 @@ class Cards:
             if q:
                 out.append(f"{_at(last, now)} its last reply asked you: «{X.clip(q, 200)}»")
         if not run:
-            for u in DG.unfinished(evs, now)[:2]:
+            for u in DG.unfinished_for(self.orch, key, evs, now)[:2]:
                 out.append(f"{_at(last, now)} UNFINISHED: {u}")
         sent = [(e["at"], _sent(e)) for e in evs if e["k"] == "tool"]
         sent = [x for x in sent if x[1]]
@@ -152,10 +158,12 @@ class Cards:
         return [k for _l, k in sorted(rows, key=lambda r: -r[0])]
 
     def all(self, since=None, now=None):
+        ks = self.keys(since, now)
+        writers = self.orch._writers_all({k[0] for k in ks}) if hasattr(self.orch, "_writers_all") else None
         out = []
-        for key in self.keys(since, now):
+        for key in ks:
             try:
-                c = self.card(key, now)
+                c = self.card(key, now, writers=writers)
             except Exception:  # noqa: BLE001
                 c = None
             if c:
@@ -172,10 +180,12 @@ class Cards:
             os.chmod(self.folder, 0o700)
         except OSError:
             pass
+        ks = self.keys(now=now)
+        writers = self.orch._writers_all({k[0] for k in ks}) if hasattr(self.orch, "_writers_all") else None
         keep, n = set(), 0
-        for key in self.keys(now=now):
+        for key in ks:
             try:
-                c = self.card(key, now)
+                c = self.card(key, now, writers=writers)
             except Exception:  # noqa: BLE001
                 c = None
             if not c:

@@ -1,0 +1,204 @@
+"""Regression & feature tests for 2026-12-13 voice-line polish pass:
+1. Pick-up seed latency: writers fetched once per CLI (parallel), never re-fetched per idle session.
+2. Multi-tool silence breaker: ForkTalker emits brief spoken milestones during long silent tool chains.
+3. Persistent dismissed & heard stale stalls (dismiss_stall tool + auto-ack across calls + auto-rearm on new work).
+4. Freshness check: no false warnings on PRs/commits merged before the answering session started or before git sync.
+"""
+import io
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+from test_orchestra_digest import H, NOW, caller, end, result, say, tool  # noqa: E402
+from test_orchestra_stores import write_jsonl  # noqa: E402
+from voice_line.orchestra import cards as CD  # noqa: E402
+from voice_line.orchestra import clis as C  # noqa: E402
+from voice_line.orchestra import digest as DG  # noqa: E402
+from voice_line.orchestra import freshness as F  # noqa: E402
+from voice_line.orchestra import orchestrator as O  # noqa: E402
+from voice_line.orchestra import stores as S  # noqa: E402
+from voice_line.orchestra import talker as TK  # noqa: E402
+from voice_line.providers import claude as PC  # noqa: E402
+
+
+class PolishPass20261213(unittest.TestCase):
+    def test_seed_fetches_writers_once_per_cli_not_per_idle_session(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = pathlib.Path(d) / "home"
+            for i in range(6):
+                sid = f"11111111-aaaa-2222-3333-44444444440{i}"
+                p = home / ".claude/projects/-w-app" / f"{sid}.jsonl"
+                write_jsonl(p, [caller(NOW - 600 + i, f"task {i}"), say(NOW - 590 + i, f"done {i}"), end(NOW - 589 + i)])
+                os.utime(p, (NOW - 589 + i, NOW - 589 + i))
+            store = S.ClaudeStore(home)
+            calls = []
+            orig_writers = store.writers
+            def counting_writers(own=()):
+                calls.append(1)
+                return {}
+            store.writers = counting_writers
+            o = O.Orchestrator(pathlib.Path(d) / "state", clis=("claude",), stores={"claude": store}, clock=lambda: NOW)
+            dg = DG.Digester(o, hours=24)
+            o.digester = dg
+            cd = CD.Cards(dg, o)
+            o.refresh()
+            dg.refresh()
+            calls.clear()
+            text = TK.seed(o, since=NOW - 3600, digester=dg, digest_tokens=8000, cards=cd)
+            self.assertIn("task 5", text)
+            # Must fetch writers ONCE for the entire seed pass (start_call + digest + news + 6 cards), not 18+ times!
+            self.assertEqual(len(calls), 1, f"expected 1 writers() call, got {len(calls)}")
+            o.close()
+
+    def test_tool_progress_for_and_fork_talker_breaks_long_tool_silence(self):
+        self.assertEqual(PC.progress_for("Bash", {"description": "Check key files on server"}),
+                         "Still working: Check key files on server.")
+        self.assertEqual(PC.progress_for("Bash", {"command": "ssh pm-ams 'ls /root'"}),
+                         "Still checking on the remote server.")
+        self.assertEqual(PC.progress_for("mcp__sessions__search_sessions", {"query": "wallet"}),
+                         "Still searching earlier sessions.")
+        said = []
+        ft = PC.ForkTalker(["true"], on_sentence=said.append, on_turn_end=lambda *a: None)
+        ft.started_at = time.monotonic()
+        ft.progress_s = 0.05
+        ft.in_turn = True
+        ft._last_spoke_at = time.monotonic() - 0.1  # simulate elapsed silence
+        ev1 = json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {"description": "Find wallet address"}}
+        ]}})
+        ev2 = json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Bash", "input": {"description": "Find wallet address"}}
+        ]}})
+        class FakeProc:
+            def __init__(self, lines):
+                self.stdout = io.StringIO("\n".join(lines) + "\n")
+                self.stdin = io.StringIO()
+            def poll(self): return None
+        ft.p = FakeProc([ev1, ev2])
+        ft._events()
+        self.assertEqual(said, ["Still working: Find wallet address."])
+        # After another silence window with the same description, falls back to varied phrase instead of repeating verbatim
+        ft._last_spoke_at = time.monotonic() - 0.1
+        ft.p = FakeProc([ev2])
+        ft._events()
+        self.assertEqual(said[-1], "Still working on it.")
+
+    def test_dismiss_stall_persists_across_restarts_and_rearms_on_new_work_plus_auto_ack(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            home, state, calls_dir = root / "home", root / "state", root / "calls"
+            calls_dir.mkdir(parents=True)
+            sid = "22222222-bbbb-3333-4444-555555555555"
+            rec = home / ".claude/projects/-w-app" / f"{sid}.jsonl"
+            write_jsonl(rec, [caller(NOW - 3 * H, "catch up report"),
+                              tool(NOW - 3 * H + 10, "t1", "Read", {"file_path": "/w/a.md"}),
+                              result(NOW - 3 * H + 11, "t1", "contents")])
+            os.utime(rec, (NOW - 3 * H + 11, NOW - 3 * H + 11))
+            o1 = O.Orchestrator(state, clis=("claude",), stores={"claude": S.ClaudeStore(home)}, clock=lambda: NOW)
+            d1 = DG.Digester(o1, hours=24)
+            o1.digester = d1
+            c1 = CD.Cards(d1, o1)
+            d1.refresh()
+            # Initially the stall appears in news() and card()
+            head = "\n".join(d1.news(d1.keys(), NOW - 300, NOW, writers={"claude": {}}))
+            self.assertIn("Stopped unfinished:", head)
+            self.assertIn("UNFINISHED:", c1.card(("claude", sid), NOW, writers={"claude": {}}))
+            # Dismiss via tool -> hidden immediately AND persisted across restart
+            h = o1.handle("claude", sid)
+            res = o1.call("dismiss_stall", {"session": h})
+            self.assertIn("dismissed", res)
+            self.assertNotIn("Stopped unfinished:", "\n".join(d1.news(d1.keys(), NOW - 300, NOW, writers={"claude": {}})))
+            self.assertNotIn("UNFINISHED:", c1.card(("claude", sid), NOW, writers={"claude": {}}))
+            o1.close()
+
+            # Fresh Orchestrator after restart still remembers the dismissal
+            o2 = O.Orchestrator(state, clis=("claude",), stores={"claude": S.ClaudeStore(home)}, clock=lambda: NOW)
+            d2 = DG.Digester(o2, hours=24)
+            o2.digester = d2
+            d2.refresh()
+            self.assertNotIn("Stopped unfinished:", "\n".join(d2.news(d2.keys(), NOW - 300, NOW, writers={"claude": {}})))
+            # Append a brand-new unfinished turn later -> stall automatically re-arms!
+            with rec.open("a") as fh:
+                fh.write(json.dumps(caller(NOW - 40 * 60, "try again")) + "\n")
+                fh.write(json.dumps(tool(NOW - 39 * 60, "t2", "Read", {"file_path": "/w/b.md"})) + "\n")
+                fh.write(json.dumps(result(NOW - 39 * 60 + 1, "t2", "contents2")) + "\n")
+            os.utime(rec, (NOW - 39 * 60 + 1, NOW - 39 * 60 + 1))
+            d2.refresh()
+            self.assertIn("Stopped unfinished:", "\n".join(d2.news(d2.keys(), NOW - 300, NOW, writers={"claude": {}})))
+
+            # Auto-ack across heard calls: record call A's shown stalls, write a call log where talker spoke about them
+            TK._record_news_stalls(o2, "callA", d2.news_stalls)
+            # Case 1: callA hung up before speaking about unfinished work -> NOT auto-dismissed
+            (calls_dir / "call-20261212T193000Z-callA.txt").write_text("19:30:01Z  I said: Hi mdad.\n")
+            TK._ack_heard_stalls(o2, calls_dir, "callB")
+            self.assertIn("Stopped unfinished:", "\n".join(d2.news(d2.keys(), NOW - 300, NOW, writers={"claude": {}})))
+            # Case 2: callA DID speak about unfinished work -> auto-dismissed on callB
+            (calls_dir / "call-20261212T193000Z-callA.txt").write_text(
+                "19:30:01Z  I said: Hi mdad.\n19:30:05Z  I said: One piece of work stopped unfinished.\n"
+            )
+            TK._ack_heard_stalls(o2, calls_dir, "callB")
+            self.assertNotIn("Stopped unfinished:", "\n".join(d2.news(d2.keys(), NOW - 300, NOW, writers={"claude": {}})))
+            o2.close()
+
+    def test_freshness_does_not_flag_prs_merged_before_session_started_or_before_git_sync(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            home = root / "home"
+            s_old = "33333333-aaaa-1111-2222-333333333333"
+            s_new = "44444444-aaaa-1111-2222-333333333333"
+            s_synced = "55555555-aaaa-1111-2222-333333333333"
+            # c3 merged PR #46 on voice-line 7 hours ago
+            r_old = [
+                caller(NOW - 7 * H, "merge PR 46 for voice-line cards"),
+                tool(NOW - 7 * H + 30, "p1", "Bash", {"command": "gh pr merge 46 --squash && git checkout origin/main"}),
+                result(NOW - 7 * H + 31, "p1", "Merged #46"),
+                say(NOW - 7 * H + 40, "PR 46 for voice-line cards is merged and installed."),
+                end(NOW - 7 * H + 41),
+            ]
+            # a1 started 2 hours ago (5h AFTER PR #46 merged) and committed new voice-line fixes
+            r_new = [
+                caller(NOW - 2 * H, "fix voice-line regressions"),
+                tool(NOW - 2 * H + 60, "e1", "Bash", {"command": "git commit -m 'Fix voice-line cards and modals'"}),
+                result(NOW - 2 * H + 61, "e1", "ok"),
+                say(NOW - 60, "Committed and installed the voice-line cards and modals fix."),
+                end(NOW - 59),
+            ]
+            # long-lived session started 10h ago, ran git fetch 3h ago (AFTER PR #46), then answered
+            r_sync = [
+                caller(NOW - 10 * H, "work on voice-line"),
+                say(NOW - 10 * H + 10, "ok"), end(NOW - 10 * H + 11),
+                caller(NOW - 3 * H, "sync and check voice-line cards"),
+                tool(NOW - 3 * H + 10, "g1", "Bash", {"command": "git fetch origin && git log -n 3"}),
+                result(NOW - 3 * H + 11, "g1", "ok"),
+                say(NOW - 30, "Voice-line cards are synced and clean."),
+                end(NOW - 29),
+            ]
+            for sid, rows in ((s_old, r_old), (s_new, r_new), (s_synced, r_sync)):
+                p = home / ".claude/projects/-w-vl" / f"{sid}.jsonl"
+                write_jsonl(p, rows)
+                os.utime(p, (NOW - 20, NOW - 20))
+            o = O.Orchestrator(root / "state", clis=("claude",), stores={"claude": S.ClaudeStore(home)}, clock=lambda: NOW)
+            dg = DG.Digester(o, hours=24)
+            o.digester = dg
+            dg.refresh()
+            # Neither the newer session (started after PR #46) nor the git-synced session gets a false warning on 7h-old PR #46
+            self.assertIsNone(F.note(o, dg, ("claude", s_new),
+                                     "Committed and installed the voice-line cards and modals fix.", NOW - 60, set()))
+            # s_synced ran git fetch at -3h: must NOT flag 7h-old PR #46, while STILL catching s_new's post-sync -2h commit!
+            note_sync = F.note(o, dg, ("claude", s_synced),
+                               "Voice-line cards are synced and clean.", NOW - 30, set())
+            self.assertIsNotNone(note_sync)
+            self.assertNotIn("pr merge 46", note_sync.lower())
+            self.assertIn("fix voice-line cards and modals", note_sync.lower())
+            o.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
