@@ -26,24 +26,28 @@ PROMPT = pathlib.Path(__file__).resolve().parent.parent / "prompts" / "orchestra
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
 # the texts below ride on the caller's messages, on updates and on the pick-up, as in the fork mode (line.py)
-TURN_RULE = ("(phone rule: plain spoken prose for TTS; 1 to 2 short sentences for ordinary answers, or headline-then-piece-by-piece "
-             "for multi-part finished results. Speak an opener only before a slow tool call, never after a fast one returned. "
-             "I speak as one voice (my work is mine, named by topic, never by handle or id). Send the caller's words at once "
-             "(steer if urgent, queue otherwise); read back only to start/fork, when unsure, or for unstated irreversible acts. "
-             "Reply [silent] only when there is nothing to say, never to an ask.)")
+TURN_RULE = ("(phone rule: plain spoken prose for TTS; 1 to 2 short sentences for ordinary answers, or one headline naming "
+             "everything then one item at a time for multi-part results — never brain-dump multiple reports in one turn. "
+             "Speak an opener only before a slow tool call, never after a fast one returned. I speak as one voice (my work "
+             "is mine, named by topic, never by handle or id). Send the caller's words at once (steer if urgent, queue "
+             "otherwise); read back only to start/fork, when unsure, or for unstated irreversible acts. Never state stale "
+             "or unconfirmed state as current. Reply [silent] only when there is nothing to say, never to an ask.)")
 UPDATE_HEAD = "(from my work in progress, since the last update. None of it has been spoken on this call.)"
 UPDATE_RULE = ("(Speak only if the caller wants to hear it now, in plain spoken prose and one voice: answers to their asks, "
-               "finished results, failures, stalls, or prompts waiting on them, without repeating what was already said. "
-               "Results (WITH A RESULT, new watched-folder files, finished Codex runs) come first: read_session first if "
-               "truncated, then give a headline naming everything followed by a short faithful summary per piece covering "
-               "every major fix, finding, verdict, and caveat, and offer to go deeper. Otherwise reply exactly [silent].)")
-PICKUP = ("(call note: call {call} started; the caller hears only what I say. Greet once and cover what is new from the "
-          "seed head («New since the last call you heard») in order: watched-folder reports and WITH A RESULT first, then "
-          "waiting on them, failed, stopped unfinished (when and what was left), other finished, and running now. For "
-          "finished multi-part results: read_session first if truncated, open with one headline sentence naming everything, "
-          "then give a short plain-prose summary per piece, one piece at a time (every major fix, finding, verdict, and "
-          "caveat), and offer to go deeper. Say nothing new only if every list is empty, and never say \"nothing is running\" "
-          "alone if work stopped unfinished.)")
+               "finished results, failures, verified stalls, or prompts waiting on them, without repeating what was already "
+               "said. Results (WITH A RESULT, new watched-folder files, finished Codex runs) come first: read_session first "
+               "if truncated, give one headline naming everything, then summarize one item at a time covering every major "
+               "fix, finding, verdict, and caveat, and offer to go deeper. Otherwise reply exactly [silent].)")
+PICKUP = ("(call note: call {call} started; the caller hears only what I say. Before they ask, greet once and open with "
+          "one headline sentence naming what is new since the last call they heard from the seed head («New since the "
+          "last call you heard»), in order: watched-folder reports and WITH A RESULT first, then work waiting on them, "
+          "work that failed, work that stopped unfinished, other finished work, and what is running now. Never call work "
+          "unfinished without checking if newer work in another session already superseded or deployed it. If there is "
+          "only one item, read_session first if truncated and summarize it crisply in plain prose (every major fix, "
+          "finding, verdict, and caveat), then I offer more; if there are multiple items or proposals, cover only the "
+          "first item (or ask which to start with) and pause for the caller — never brain-dump everything in one turn. "
+          "Say nothing new only if every list is empty, and never say \"nothing is running\" alone if verified unfinished "
+          "work exists.)")
 PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)
 
 

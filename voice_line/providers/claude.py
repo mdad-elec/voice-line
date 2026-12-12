@@ -33,6 +33,7 @@ ACK_DO, ACK_LOOK = "On it.", "Let me check."
 TOOL_PROGRESS_S = 14.0      # speak a short milestone update when chained tool calls keep silence this long
 DO_TOOLS = ("send_message", "start_session", "fork_session", "run_command", "stop_session", "answer_prompt",
             "change_settings", "dismiss_stall")
+SILENT_TOOLS = ("remember", "recall", "dismiss_stall")  # instant internal bookkeeping: never blurt "Let me check."
 _ACK_LIKE = re.compile(r"^(ok(ay)?[,.]?\s*)?(on it|let me (check|look|see)( that| now)?|checking( now)?|one (moment|sec(ond)?)|"
                        r"sure|got it)[.!]?$", re.I)
 
@@ -378,8 +379,9 @@ class ForkTalker:
                 e = ev.get("event") or {}
                 cb = e.get("content_block") or {}
                 if (e.get("type") == "content_block_start" and cb.get("type") == "tool_use" and self.in_turn
-                        and not self.text_seen and not self.acked):
-                    # (a tool call comes before any word: say something now, before it runs, not after it with the result)
+                        and not self.text_seen and not self.acked
+                        and not any((cb.get("name") or "").endswith(t) for t in SILENT_TOOLS)):
+                    # (a slow tool call comes before any word: say something now, before it runs, not after it with the result)
                     self.acked = True
                     self._last_spoke_at = time.monotonic()
                     self._say_sentence(ack_for(cb.get("name") or ""))

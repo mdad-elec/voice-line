@@ -128,8 +128,14 @@ class Cards:
             if q:
                 out.append(f"{_at(last, now)} its last reply asked you: «{X.clip(q, 200)}»")
         if not run:
-            for u in DG.unfinished_for(self.orch, key, evs, now)[:2]:
-                out.append(f"{_at(last, now)} UNFINISHED: {u}")
+            stalls = DG.unfinished_for(self.orch, key, evs, now)[:2]
+            if stalls:
+                from . import freshness as F
+                sup = F.superseded_stall(self.d, key, evs, meta=s)
+                note = (f" (SUPERSEDED by {self.orch.handle(*sup.key)} {_at(sup.at, now)}: {sup.what})"
+                        if sup is not None else "")
+                for u in stalls:
+                    out.append(f"{_at(last, now)} UNFINISHED: {u}{note}")
         sent = [(e["at"], _sent(e)) for e in evs if e["k"] == "tool"]
         sent = [x for x in sent if x[1]]
         if sent:

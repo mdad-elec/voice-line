@@ -59,6 +59,7 @@ STALL_S = 900.0             # a turn quiet this long without an end has stopped 
 _LAUNCH = re.compile(r"(?s)\A\s*(?:Async agent launched\b.*?agentId:\s*([A-Za-z0-9]+)|"
                      r"(?:Command )?running in background with ID:\s*([A-Za-z0-9]+))")
 _STILL = re.compile(r"(?i)waiting on its own background work|still running")
+_COMPACT_HANDOFF = re.compile(r"^\s*This session is being continued from a previous conversation\b", re.I)
 
 
 def _stall_tag(line):
@@ -91,14 +92,16 @@ def unfinished(evs, now, stall_s=None):
     if ts_ and (ts_[-1]["user"] or ts_[-1]["said"] or ts_[-1]["tools"]) and not ts_[-1]["ended"] \
             and now - ts_[-1]["last"] > stall_s:        # (a notice of background work alone is no work of its own)
         t = ts_[-1]
-        last = ""
-        if t["tools"]:
-            tl = t["tools"][-1]
-            last = f"; its last step: {tl['name']}" + (f" ({X.clip(tl['what'], 100)})" if tl["what"] else "")
-        elif t["said"]:
-            last = f"; it last wrote «{X.clip(t['said'][-1], 120)}»"
-        out.append(f"stopped mid-work {X.age(now - t['last'])} ago and never finished that turn"
-                   + (f" (asked «{X.clip(t['user'], 100)}»)" if t["user"] else "") + last)
+        # Claude Code auto-compaction writes a synthetic continuation user row with no tools/reply: not a dropped turn
+        if not (not t["tools"] and not t["said"] and _COMPACT_HANDOFF.match(t["user"] or "")):
+            last = ""
+            if t["tools"]:
+                tl = t["tools"][-1]
+                last = f"; its last step: {tl['name']}" + (f" ({X.clip(tl['what'], 100)})" if tl["what"] else "")
+            elif t["said"]:
+                last = f"; it last wrote «{X.clip(t['said'][-1], 120)}»"
+            out.append(f"stopped mid-work {X.age(now - t['last'])} ago and never finished that turn"
+                       + (f" (asked «{X.clip(t['user'], 100)}»)" if t["user"] else "") + last)
     tools = {e["id"]: e for e in evs if e["k"] == "tool"}
     started = {}
     for e in evs:
@@ -198,7 +201,7 @@ class Digester:
         self.last_head = None           # the head of the last seed (what was new at the last pick-up), for /calls
         self.warmed = None              # when the last refresh ended (None: never; the first pass is the slow one)
         self.outside = None             # outside.Outside: reply files in watched folders, Codex runs outside the sessions
-        self.mu = threading.Lock()
+        self.mu = threading.RLock()
 
     def floor(self, now=None):
         return (self.orch.clock() if now is None else now) - self.hours * 3600
@@ -446,8 +449,11 @@ class Digester:
                 continue
             stalls = [] if run else unfinished_for(self.orch, key, evs, now)
             if stalls:
-                cats["stalled"].append(f"- {label}: " + "; ".join(stalls[:2]))
-                shown_stalls[f"{cli}:{sid}"] = max(e["at"] for e in evs)
+                from . import freshness as F
+                sup = F.superseded_stall(self, key, evs, meta=s)
+                if sup is None:
+                    cats["stalled"].append(f"- {label}: " + "; ".join(stalls[:2]))
+                    shown_stalls[f"{cli}:{sid}"] = max(e["at"] for e in evs)
                 continue
             if run:
                 cats["run"].append(f"- {label}: {run}")

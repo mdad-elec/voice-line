@@ -199,6 +199,76 @@ class PolishPass20261213(unittest.TestCase):
             self.assertIn("fix voice-line cards and modals", note_sync.lower())
             o.close()
 
+    def test_compaction_handoff_not_unfinished_and_superseded_stall_suppressed_from_news(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            home = root / "home"
+            s_compact = "66666666-aaaa-1111-2222-666666666666"
+            s_stalled = "77777777-aaaa-1111-2222-777777777777"
+            s_deployed = "88888888-aaaa-1111-2222-888888888888"
+            # 1. Finished formatter session followed by Claude's synthetic /compact continuation row
+            write_jsonl(home / ".claude/projects/-w-sau" / f"{s_compact}.jsonl", [
+                caller(NOW - 3 * H, "build sout al umma formatter v2"),
+                say(NOW - 3 * H + 30, "Formatter v2 built and tested."), end(NOW - 3 * H + 31),
+                caller(NOW - 2 * H, "This session is being continued from a previous conversation that ran out of context. Summary follows."),
+            ])
+            os.utime(home / ".claude/projects/-w-sau" / f"{s_compact}.jsonl", (NOW - 2 * H, NOW - 2 * H))
+            # 2. Old abandoned Sout Al Umma formatter session genuinely stopped mid-turn 4h ago
+            write_jsonl(home / ".claude/projects/-w-sau" / f"{s_stalled}.jsonl", [
+                caller(NOW - 4 * H, "deploy sout al umma article formatter v2"),
+                tool(NOW - 4 * H + 10, "t1", "Read", {"file_path": "/w/sau/formatter_v2.php"}),
+                result(NOW - 4 * H + 11, "t1", "ok"),
+            ])
+            os.utime(home / ".claude/projects/-w-sau" / f"{s_stalled}.jsonl", (NOW - 4 * H + 11, NOW - 4 * H + 11))
+            # 3. Newer session deployed Sout Al Umma formatter v2 1h ago
+            write_jsonl(home / ".claude/projects/-w-sau" / f"{s_deployed}.jsonl", [
+                caller(NOW - H, "deploy sout al umma article formatter v2 to prod"),
+                tool(NOW - H + 10, "d1", "Bash", {"command": "git commit -m 'Deploy sout al umma article formatter v2' && ./deploy.sh"}),
+                result(NOW - H + 11, "d1", "Deployed formatter v2"),
+                say(NOW - H + 20, "Sout Al Umma article formatter v2 is deployed on prod."),
+                end(NOW - H + 21),
+            ])
+            os.utime(home / ".claude/projects/-w-sau" / f"{s_deployed}.jsonl", (NOW - H + 21, NOW - H + 21))
+            o = O.Orchestrator(root / "state", clis=("claude",), stores={"claude": S.ClaudeStore(home)}, clock=lambda: NOW)
+            dg = DG.Digester(o, hours=24)
+            o.digester = dg
+            cd = CD.Cards(dg, o)
+            dg.refresh()
+            # Compaction-only trailing user row must NOT produce an unfinished stall
+            self.assertEqual(DG.unfinished(dg.events(("claude", s_compact)), NOW), [])
+            # Full render() must not deadlock AND must NOT flag s_stalled under Stopped unfinished (superseded by s_deployed)
+            rendered = dg.render(NOW - 1800, 8000, now=NOW, card_of=cd.card, writers={"claude": {}})
+            self.assertNotIn("Stopped unfinished:", rendered)
+            # The stalled session's own card annotates the superseding session
+            card_txt = cd.card(("claude", s_stalled), NOW, writers={"claude": {}})
+            self.assertIn("SUPERSEDED by", card_txt)
+            o.close()
+
+    def test_silent_internal_tools_do_not_blurt_let_me_check(self):
+        said = []
+        ft = PC.ForkTalker(["true"], on_sentence=said.append, on_turn_end=lambda *a: None)
+        ft.started_at = time.monotonic()
+        ft.in_turn = True
+        ev_remember = json.dumps({"type": "stream_event", "event": {
+            "type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__sessions__remember"}
+        }})
+        ev_read = json.dumps({"type": "stream_event", "event": {
+            "type": "content_block_start", "content_block": {"type": "tool_use", "name": "mcp__sessions__read_session"}
+        }})
+        class FakeProc:
+            def __init__(self, lines):
+                self.stdout = io.StringIO("\n".join(lines) + "\n")
+                self.stdin = io.StringIO()
+            def poll(self): return None
+        ft.p = FakeProc([ev_remember])
+        ft._events()
+        self.assertEqual(said, [])
+        self.assertFalse(ft.acked)
+        # Slow read tool still gets its opener
+        ft.p = FakeProc([ev_read])
+        ft._events()
+        self.assertEqual(said, ["Let me check."])
+
 
 if __name__ == "__main__":
     unittest.main()

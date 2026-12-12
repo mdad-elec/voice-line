@@ -217,3 +217,29 @@ def note(orch, digester, source, text, at, seen):
     parts = [f"{orch.handle(*f.key)} [{X.hm(f.at)}] {f.what}" for f in fs]
     return (f"(freshness) {h}'s answer may be out of date: other work on this topic it shows no sign of: "
             + "; ".join(parts) + f". Check (check_topic) before saying it as current.")
+
+
+def superseded_stall(digester, key, evs, meta=None):
+    """If another session completed newer consequential work (commit/push/merge/pr/deploy/edit/bg) on the same topic
+    after this stalled session's last event, return the newest matching Finding; otherwise None."""
+    if not evs:
+        return None
+    last_at = max(e["at"] for e in evs)
+    parts = [meta.name() if meta else ""]
+    ts_ = X.turns(evs)
+    if ts_:
+        parts.append(ts_[-1].get("user") or "")
+        parts.extend(ts_[-1].get("said", [])[-1:])
+        parts.extend((tl.get("what") or tl.get("path") or tl.get("cmd") or "") for tl in ts_[-1].get("tools", [])[-2:])
+    topic = " ".join(p for p in parts if p).strip()
+    if not topic:
+        return None
+    try:
+        fs = check(digester, topic, source=key, at=last_at)
+    except Exception:  # noqa: BLE001
+        return None
+    newer = [f for f in fs if f.newer and f.weight >= 3]
+    if not newer:
+        return None
+    newer.sort(key=lambda f: (-f.weight, -f.at))
+    return newer[0]

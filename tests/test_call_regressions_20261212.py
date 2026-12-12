@@ -16,6 +16,7 @@ import tempfile
 import time
 import types
 import unittest
+import unittest.mock
 
 import numpy as np
 
