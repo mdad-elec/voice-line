@@ -295,6 +295,12 @@ model = ""
 # Lower the voice by this much while the caller may be speaking (0: never; negative values lower it). Unit: dB.
 # Variable: VOICE_LINE_SPEECH_DUCK_DB.
 #duck_db = 0.0
+# Pocket TTS sampling temperature (0.3 is Pocket's calm default; 0.5-0.65 gives livelier, more expressive intonation).
+# Variable: VOICE_LINE_SPEECH_TEMP.
+#temp = 0.3
+# Pocket TTS flow-matching decode steps (1 is fastest; 2 adds richer voice texture at slightly higher CPU cost). Unit:
+# steps. Variable: VOICE_LINE_SPEECH_SAMPLER_DECODE_STEPS.
+#sampler_decode_steps = 1
 
 # ---- The hearing sound: one short sound when the caller's words have ended and are being read
 [hearing_sound]
@@ -429,6 +435,10 @@ model = ""
 # How often the page gets a reading of the caller's open turn (0: never). Unit: s. Variable:
 # VOICE_LINE_HEARING_PARTIAL_EVERY_S.
 #partial_every_s = 0.25
+# Small editable vocabulary hints file maintained by the line (one term per line, or 'heard => canonical' alias
+# fixes). Empty uses vocab.txt beside the configuration file (or ~/.config/voice-line/vocab.txt). Hot-reloaded
+# automatically. Variable: VOICE_LINE_HEARING_VOCAB_FILE.
+#vocab_file = ""
 # Voice activity that opens the caller's turn. Unit: probability. Variable: VOICE_LINE_HEARING_VAD_ON.
 #vad_on = 0.5
 # The same while the line's voice is playing. Unit: probability. Variable: VOICE_LINE_HEARING_VAD_ON_VOICE.
@@ -466,10 +476,10 @@ model = ""
 # end). If the caller goes on, that reading is dropped; if the turn ends with no voice after it, it is the turn's
 # reading. What is admitted is judged as before, at the end. Unit: s. Variable: VOICE_LINE_HEARING_EARLY_READ_S.
 #early_read_s = 0.15
-# A long turn: an early reading of at least this much of the caller's turn that both recognisers read cleanly is kept
-# when the caller goes on, and only the rest is read at the end; any doubt in a part reads the whole turn again (0:
-# never kept). Unit: s. Variable: VOICE_LINE_HEARING_EARLY_READ_SEGMENT_S.
-#early_read_segment_s = 6.0
+# A long turn: an early reading of at least this much of the caller's turn that reads cleanly is kept when the caller
+# goes on, and only the rest is read at the end; any doubt in a part reads the whole turn again (0: never sliced
+# mid-turn, preserves full context). Unit: s. Variable: VOICE_LINE_HEARING_EARLY_READ_SEGMENT_S.
+#early_read_segment_s = 0.0
 # An early reading is used at the end only if no window after it reached this voice activity (a soft word under the
 # turn's voice threshold is read). Unit: probability. Variable: VOICE_LINE_HEARING_EARLY_READ_TAIL_VAD.
 #early_read_tail_vad = 0.3

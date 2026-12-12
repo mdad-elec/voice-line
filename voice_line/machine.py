@@ -129,6 +129,13 @@ class Machine:
                 return False
             return self.run([player, str(wav)], timeout=40)[0] == 0
 
+    def accessibility_trusted(self, *, prompt=False):
+        """macOS Accessibility trust (None on non-macOS)."""
+        if self.platform.service.kind != "launchd":
+            return None
+        from . import permissions
+        return permissions.ax_is_trusted(prompt=prompt)
+
 
 def _to_wav(src, dst, rate=48000):
     import wave

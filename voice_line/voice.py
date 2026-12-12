@@ -16,6 +16,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 # NOT offered: jean (EARS) and cosette (Expresso) are CC BY-NC: non-commercial only (kyutai/tts-voices README, read 2026-11-12).
 VOICES = ("marius", "javert", "alba", "fantine", "eponine", "azelma", "anna", "vera", "charles", "paul", "george", "mary", "jane")
 TTS_THREADS = config.settings().speech.threads
+TTS_TEMP = config.settings().speech.temp
+TTS_DECODE_STEPS = config.settings().speech.sampler_decode_steps
 SECOND_MODEL_DIR = pathlib.Path(config.settings().models.parakeet_dir)
 
 
@@ -36,7 +38,7 @@ class Mouth:
                 import torch
                 from pocket_tts import TTSModel
                 torch.set_num_threads(TTS_THREADS)
-                self.model = TTSModel.load_model()
+                self.model = TTSModel.load_model(temp=TTS_TEMP, sampler_decode_steps=TTS_DECODE_STEPS)
                 self.rate = int(self.model.sample_rate)
             if voice not in self.states:
                 self.states[voice] = self.model.get_state_for_audio_prompt(voice)

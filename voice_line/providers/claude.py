@@ -25,6 +25,7 @@ from .. import config
 
 HERE = pathlib.Path(__file__).resolve().parent
 _END = re.compile(r"([.!?])\s+")
+_ABBREV = re.compile(r"(?:^|[\s(\"])(?:mr|mrs|ms|dr|st|jr|sr|vs|etc|e\.g|i\.e|u\.s|u\.k)\.$", re.I)
 SILENT = "[silent]"         # the talker's way to say nothing; never spoken, wherever it appears
 _WORD = re.compile(r"\w")
 _BRACKET = re.compile(r"[\[\]]")
@@ -109,11 +110,16 @@ class Speech:
 
     def _sentences(self):
         while True:
-            m = _END.search(self.buf)
-            if not m:
+            cut = None
+            for m in _END.finditer(self.buf):
+                if _ABBREV.search(self.buf[:m.end(1)]):
+                    continue
+                cut = m
+                break
+            if cut is None:
                 return
-            self._say(self.buf[:m.end(1)])
-            self.buf = self.buf[m.end():]
+            self._say(self.buf[:cut.end(1)])
+            self.buf = self.buf[cut.end():]
 
     def flush(self):
         """A text block of the reply ended: what is left of it is a whole sentence and is spoken now. The model writes a block's

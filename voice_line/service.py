@@ -182,6 +182,63 @@ def install(config, show=False, folder=None, out=print):
     return 0
 
 
+def enable(cfg, *, folder=None, start=True, check_permissions=True, machine=None, out=print):
+    """voice-line enable: ensure vocab.txt, write service files, request macOS permissions up front, and enable/start services."""
+    from . import permissions as P
+    from . import vocab as V
+    from .machine import Machine
+
+    machine = machine or Machine()
+    config_path = pathlib.Path(cfg.source).resolve()
+    vp = V.ensure(V.default_path(cfg))
+    out(f"vocabulary hints: {vp}")
+
+    where, files, steps = plan(config_path, folder=folder, platform=machine.platform)
+    pathlib.Path(where).mkdir(parents=True, exist_ok=True)
+    logs = machine.platform.service.logs
+    if logs:
+        pathlib.Path(os.path.expanduser(logs)).mkdir(parents=True, exist_ok=True)
+    for name, text in files.items():
+        p = pathlib.Path(where) / name
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(text, encoding="utf-16" if name.endswith(".xml") else "utf-8")
+        os.replace(tmp, p)
+    out(f"written: {', '.join(files)} in {where}")
+
+    if check_permissions:
+        perms = P.check_macos(cfg, machine=machine, prompt=True)
+        for chk in perms:
+            out(f"{ {'ok': 'ok  ', 'warn': 'warn', 'fail': 'FAIL'}[chk.status]} {chk.text}")
+
+    if not start:
+        out(f"not started (--no-start). next:\n{steps}")
+        return 0
+
+    kind = machine.platform.service.kind
+    names = list(files)
+    if kind == "launchd":
+        uid = os.getuid()
+        for name, label in zip(names, ("local.voice-line", "local.voice-line-rtc")):
+            if machine.run(["launchctl", "print", f"gui/{uid}/{label}"], timeout=10)[0] == 0:
+                machine.run(["launchctl", "bootout", f"gui/{uid}/{label}"], timeout=20)
+            rc, msg = machine.run(["launchctl", "bootstrap", f"gui/{uid}", str(pathlib.Path(where) / name)], timeout=20)
+            if rc != 0:
+                out(f"failed to enable {label}: {msg or rc}")
+                return 1
+            out(f"enabled {label}")
+    elif kind == "systemd":
+        for argv in (["systemctl", "--user", "daemon-reload"],
+                     ["systemctl", "--user", "enable", "--now", "voice-line", "voice-line-rtc"]):
+            rc, msg = machine.run(argv, timeout=30)
+            if rc != 0:
+                out(f"failed {' '.join(argv)}: {msg or rc}")
+                return 1
+        out("enabled voice-line and voice-line-rtc")
+    else:
+        out(f"start them manually:\n{steps}")
+    return 0
+
+
 def _page_key(cfg):
     if cfg.line.key_command:
         return cfg_mod.secret("", cfg.line.key_command)

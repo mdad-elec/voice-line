@@ -57,3 +57,6 @@ class FakeMachine:
     def play(self, path):
         self.played.append(str(path))
         return True
+
+    def accessibility_trusted(self, *, prompt=False):
+        return getattr(self, "accessibility", True)

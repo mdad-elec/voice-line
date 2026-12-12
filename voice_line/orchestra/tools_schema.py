@@ -115,6 +115,14 @@ TOOLS = {
                        "(persisted across calls and restarts; automatically re-arms if the session gets new work later). "
                        "session: a handle (a3), comma-separated handles, or 'all' to dismiss every currently stalled session.",
         "properties": {"session": {"type": "string"}}, "required": ["session"]},
+    "manage_vocab": {
+        "description": "Read or update the caller's small editable vocabulary hints file (vocab.txt, hot-reloaded on the "
+                       "very next turn with no restart). Use action='add' with term (and optional aliases: comma-separated "
+                       "misheard phrases that should rewrite to term), action='remove' with term, or action='list'.",
+        "properties": {"action": {"type": "string", "enum": ["list", "add", "remove"]},
+                       "term": {"type": "string", "description": "Canonical term to add or remove (e.g. Sout Al Umma, rizz, speech-to-text)"},
+                       "aliases": {"type": "string", "description": "Optional comma-separated spoken mishearings to auto-fix to term (e.g. 'speech detects, speech the text')"}},
+        "required": ["action"]},
     "set_model": {
         "description": "Change a session's model: at once on a running Claude Code turn, else from its next turn.",
         "properties": {"session": {"type": "string"}, "model": {"type": "string"}}, "required": ["session", "model"]},

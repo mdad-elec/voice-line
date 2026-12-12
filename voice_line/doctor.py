@@ -74,7 +74,7 @@ def _held(record, now, hours=HELD_HOURS, tail=1 << 20):
     return out
 
 
-def checks(path, machine=None, env=None):
+def checks(path, machine=None, env=None, *, prompt_permissions=False):
     machine = machine or Machine()          # (env None: config reads the process's own, as every command does)
     out = []
     add = lambda status, text: out.append(Check(status, text))      # noqa: E731
@@ -107,6 +107,8 @@ def checks(path, machine=None, env=None):
     _clis(cfg, machine, add, orch)
     _services(cfg, machine, add)
     _models(cfg, add)
+    _vocab(cfg, add)
+    _permissions(cfg, machine, add, prompt=prompt_permissions)
     return out, cfg
 
 
@@ -193,7 +195,8 @@ def _services(cfg, machine, add):
 def _models(cfg, add):
     from . import fetch_models as M
     hub = pathlib.Path(cfg.models.hf_home) / "hub"
-    gone = [repo for repo, _, _ in (M.MOONSHINE, M.POCKET) if not (hub / f"models--{repo.replace('/', '--')}").is_dir()]
+    need_hf = [M.POCKET] + ([M.MOONSHINE] if cfg.hearing.engine == "moonshine" else [])
+    gone = [repo for repo, _, _ in need_hf if not (hub / f"models--{repo.replace('/', '--')}").is_dir()]
     if gone:
         add("fail", f"speech models missing in {hub} ({', '.join(gone)}): `voice-line fetch-models`")
     else:
@@ -201,12 +204,28 @@ def _models(cfg, add):
     if cfg.models.parakeet_dir:
         p = pathlib.Path(cfg.models.parakeet_dir)
         if not all((p / n).exists() for n in M.PARAKEET[2]):
-            add("warn", f"the second recogniser (Parakeet) is not in {p}: the line hears with one; "
-                        "`voice-line fetch-models` fetches it")
+            status = "fail" if cfg.hearing.engine == "parakeet" else "warn"
+            add(status, f"Parakeet recogniser is not in {p}: `voice-line fetch-models` fetches it")
+
+
+def _vocab(cfg, add):
+    from . import vocab as V
+    p = V.default_path(cfg)
+    v = V.load(p)
+    if p.exists():
+        add("ok", f"vocabulary hints in {p} ({len(v.terms)} term{'s' if len(v.terms) != 1 else ''})")
+    else:
+        add("ok", f"vocabulary hints: {p} (not created yet; `voice-line vocab add \"Term\"` creates it)")
+
+
+def _permissions(cfg, machine, add, *, prompt=False):
+    from . import permissions as P
+    for chk in P.check_macos(cfg, machine=machine, prompt=prompt):
+        add(chk.status, chk.text)
 
 
 def run(path=None, machine=None, env=None, fix=False, out=print):
-    found, cfg = checks(path, machine, env)
+    found, cfg = checks(path, machine, env, prompt_permissions=fix)
     if fix:
         f = config.find(path, env)
         if f is not None and pathlib.Path(f).exists():
@@ -218,7 +237,7 @@ def run(path=None, machine=None, env=None, fix=False, out=print):
             if added:
                 out(f"added to {f} with their defaults (a backup is beside it): " +
                     ", ".join(f"{s}.{k}" for s, k in added))
-                found, cfg = checks(path, machine, env)
+                found, cfg = checks(path, machine, env, prompt_permissions=False)
     for c in found:
         out(f"{ {'ok': 'ok  ', 'warn': 'warn', 'fail': 'FAIL'}[c.status]} {c.text}")
     return 1 if any(c.status == "fail" for c in found) else 0

@@ -26,13 +26,14 @@ PROMPT = pathlib.Path(__file__).resolve().parent.parent / "prompts" / "orchestra
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
 # the texts below ride on the caller's messages, on updates and on the pick-up, as in the fork mode (line.py)
-TURN_RULE = ("(phone rule: sharp, unscripted spoken prose for TTS — no canned phrases; 1 to 2 crisp sentences for ordinary "
-             "answers, or one headline naming everything then ONLY one item at a time for multi-part results — never "
-             "brain-dump multiple reports in one turn. Drop a natural opener in my own voice only before a slow tool "
-             "call if it fits, never after a fast one returned. I speak as one voice (my work is mine, named by topic, "
-             "never by handle or id). Send the caller's words at once (steer if urgent, queue otherwise); read back only "
-             "to start/fork, when unsure, or for unstated irreversible acts. Never state stale or unconfirmed state as "
-             "current. Always answer the caller out loud unless they explicitly ask me to be quiet.)")
+TURN_RULE = ("(phone rule: sharp, candid, unscripted spoken prose for TTS — banter back, take a real stance, zero "
+             "corporate flattery, hedging, or canned phrases; 1 to 2 crisp sentences for ordinary answers, or one "
+             "headline naming everything then ONLY one item at a time for multi-part results — never brain-dump multiple "
+             "reports in one turn. Drop a natural opener in my own voice only before a slow tool call if it fits, never "
+             "after a fast one returned. I speak as one voice (my work is mine, named by topic, never by handle or id). "
+             "Send the caller's words at once (steer if urgent, queue otherwise); read back only to start/fork, when "
+             "unsure, or for unstated irreversible acts. Never state stale or unconfirmed state as current. Always "
+             "answer the caller out loud unless they explicitly ask me to be quiet.)")
 UPDATE_HEAD = "(from my work in progress, since the last update. None of it has been spoken on this call.)"
 UPDATE_RULE = ("(Speak only if the caller wants to hear it now, in plain spoken prose and one voice: answers to their asks, "
                "finished results, failures, verified stalls, or prompts waiting on them, without repeating what was already "
@@ -91,6 +92,10 @@ def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, 
     prompt = pathlib.Path(prompt_file) if prompt_file else PROMPT
     parts = [caller.with_name(prompt.read_text(), caller_name), G.guide(orch.adapters),
              "## The sessions now\n" + orch.index_text()]
+    from .. import vocab as V
+    vocab_note = V.load(getattr(orch, "vocab_path", None)).seed_text()
+    if vocab_note:
+        parts.append(vocab_note)
     if digester is not None and since is not None:
         if digester.warmed is not None:
             if calls_dir is not None:
@@ -236,6 +241,8 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
                                   if windows == "log" else None), desk=desk)
     orch.memory_on, orch.verify_on = cfg.orchestra.memory, cfg.orchestra.verify
     orch.adopt_runs = cfg.orchestra.adopt_runs
+    from .. import vocab as V
+    orch.vocab_path = V.default_path(cfg)
     sock = pathlib.Path(state) / "orchestra" / "tools.sock"
     br = B.Bridge(orch, sock).start()
     orch.start_refresh()

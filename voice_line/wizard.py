@@ -815,6 +815,9 @@ class Wizard:
         kind = self.m.platform.service.kind
         names = list(files)
         if kind == "launchd":
+            from . import permissions as P
+            for chk in P.check_macos(self.cfg(), machine=self.m, prompt=True):
+                self.say(f"  {chk.status}: {chk.text}")
             uid = os.getuid()
             for name, label in zip(names, ("local.voice-line", "local.voice-line-rtc")):
                 if self.m.run(["launchctl", "print", f"gui/{uid}/{label}"], timeout=10)[0] == 0:

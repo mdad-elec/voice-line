@@ -39,6 +39,7 @@ from . import speech as MO  # noqa: E402
 from . import first_reading as NF  # noqa: E402
 from . import early_read as ER  # noqa: E402
 from . import system  # noqa: E402
+from . import vocab  # noqa: E402
 
 CFG = config.settings()
 CHUNK_MAGIC = 0xFFFFFFFE
@@ -272,7 +273,7 @@ def near_end(conf_can, e_raw, e_can):
 
 def first_candidate(pcm, speech_secs):
     h = EARS.transcribe(pcm, speech_secs)
-    text, conf = (h.text or "").strip(), h.avg_logprob
+    text, conf = vocab.apply_default((h.text or "").strip()), h.avg_logprob
     if not text and h.why.startswith("only "):
         # The old first-ear wrapper skips very short clips by duration. The
         # acoustic gate has a separate confirmed-short-word path; get its
@@ -280,7 +281,7 @@ def first_candidate(pcm, speech_secs):
         # that the caller didn't speak. Reuse the loaded recognizer.
         x = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
         text, conf, *_ = EARS._recognise(x)
-        return K.Reading(EARS.model_name, (text or "").strip(), conf,
+        return K.Reading(EARS.model_name, vocab.apply_default((text or "").strip()), conf,
                          "short_candidate", h.why)
     return K.Reading(EARS.model_name, text, conf, h.verdict, h.why)
 
@@ -290,6 +291,7 @@ PARAKEET_MIN_LOGPROB = -1.25
 
 def second_candidate(pcm, speech_secs=None):
     text, conf = second_reading(pcm)
+    text = vocab.apply_default(text)
     if not text:
         return K.Reading("parakeet tdt int8", "", conf, "nothing")
     n_words = len(re.findall(r"[\w']+", text))
@@ -543,6 +545,10 @@ class Audio:
             log = h.gate.log
             is_caller = bool(log and log[-1][3])
             if self._near_window(window.near, is_caller, window.at) and self.q:
+                if not self.det.open and getattr(self, "near_both_at", -1e9) == window.at:
+                    # Both canceller and gate confirmed the caller is interrupting before TurnDetector opened:
+                    # open the turn from pre-roll right now so short interrupting speech is never lost.
+                    self._open_by_gate(confirmed=True)
                 self.emit(C.NearVoice())        # (my voice is in the mouth: pause it)
             if self.det.open and (self.by_gate is None or self.by_gate["confirmed"]):
                 self.emit(C.CallerVoiced(self._floor_voice_secs()))
@@ -874,18 +880,37 @@ class Audio:
         self.emit(C.CallerVoiceOn())
 
     def _released(self):
-        """The gate says the sound was not the caller's voice (my own burst, a noise): its audio is dropped unread and my voice comes back up."""
+        """The gate says the sound was not confirmed by window count alone: drop unread for echo/noise, EXCEPT when both
+        the near-end canceller and gate already agreed on this candidate (`near_both`) and it is not our own waveform —
+        then keep and read the short interrupting speech instead of throwing it away unread."""
         if self.by_gate is None:
             return
-        evidence = self._acoustic_evidence(self.det.turn or b"", self.det.speech_wins * E.WIN_SECS,
-                                           "acoustic gate released")
+        turn_audio = bytes(self.det.turn or b"")
+        speech_secs = self.det.speech_wins * E.WIN_SECS
+        t_end = getattr(self.det, "last_voice_t", None) or time.monotonic()
+        evidence = self._acoustic_evidence(turn_audio, speech_secs, "acoustic gate released")
+        since = getattr(self, "cand_at", 0.0) - NEAR_BEFORE_S
+        near = getattr(self, "near_both_at", -1e9) >= since
+        near_any = self.near_fired_at >= since
         self.by_gate = self.candidate = None
         self.det.reset()
         self._early_reset()
-        d = getattr(self.hearing.gate, "last_duck", None) or {}
+        gate = getattr(getattr(self, "hearing", None), "gate", None)
+        d = getattr(gate, "last_duck", None) or {}
+        if near and not d.get("ours") and len(turn_audio) >= int(0.16 * 32000):
+            self.log(f"the gate released a short interruption ({d.get('voice', '?')} of {d.get('wins', '?')} windows) "
+                     f"after near-end voice agreed; keeping audio to transcribe")
+            self.post({"type": "vad", "speaking": False})
+            self.turn_near.append((True, bool(near_any)))
+            if getattr(self, "early", None) is not None:
+                self.turn_early.append(None)
+                if hasattr(self, "turn_ended_at"):
+                    self.turn_ended_at.append(time.monotonic())
+            self.readings.put_nowait((turn_audio, evidence, t_end, False))
+            return
         self.log(f"the gate released that sound: not the caller's voice (the caller's in {d.get('voice', '?')} of {d.get('wins', '?')} windows, "
                  f"{d.get('cls')}, ours by waveform {bool(d.get('ours'))}, continuation windows so far "
-                 f"{getattr(self.hearing.gate, 'stats', {}).get('continuation_windows', 0)})")
+                 f"{getattr(gate, 'stats', {}).get('continuation_windows', 0)})")
         self.post({"type": "vad", "speaking": False})
         self._emit_hearing(evidence)
 
@@ -1064,13 +1089,18 @@ class Audio:
             self.prepare_voice()
             gate = speaker_gate(self.log)
             if gate is not None:                # (speaker.on: a voice that is not enrolled is not taken, e.g. a video)
-                taken, why = await asyncio.get_running_loop().run_in_executor(None, gate.check, audio, speech_secs)
-                self.log(f"speaker: {why}")
-                if not taken:
-                    ev = K.decide(acoustic, tuple(readings), caller_floor_secs=C.YIELD_SECS).evidence
-                    self.log(f"hearing not admitted: {why}")
-                    self.emit(C.HearingUncertain({**ev, "reason": why, "clarify": False}, more=more))
-                    continue
+                if acoustic.over_my_voice(C.YIELD_SECS) and near:
+                    # Playback overlap / AEC3 suppression degrades WeSpeaker cosine similarity; AEC3 + gate + _own_text
+                    # already verify barge-in speech, so never silently drop a verified interruption on voice-print drift.
+                    self.log("speaker: skipped (over my voice; near-end barge-in verified)")
+                else:
+                    taken, why = await asyncio.get_running_loop().run_in_executor(None, gate.check, audio, speech_secs)
+                    self.log(f"speaker: {why}")
+                    if not taken:
+                        ev = K.decide(acoustic, tuple(readings), caller_floor_secs=C.YIELD_SECS).evidence
+                        self.log(f"hearing not admitted: {why}")
+                        self.emit(C.HearingUncertain({**ev, "reason": why, "clarify": False}, more=more))
+                        continue
             self._emit_hearing(acoustic, tuple(readings), more, t_end, near=near, near_any=near_any)
             try:                                # (measured beside, never acted on; no words in the log)
                 m = NF.shadow(acoustic, tuple(readings), list(done_s), C.YIELD_SECS)

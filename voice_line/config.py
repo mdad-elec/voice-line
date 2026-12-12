@@ -246,6 +246,10 @@ SCHEMA = [
         "eos_frames": S(2, "int", "frames", "Frames generated after the voice model's end-of-speech mark."),
         "duck_db": S(0.0, "float", "dB", "Lower the voice by this much while the caller may be speaking (0: never; "
                      "negative values lower it)."),
+        "temp": S(0.3, "float", "", "Pocket TTS sampling temperature (0.3 is Pocket's calm default; 0.5-0.65 gives livelier, "
+                  "more expressive intonation)."),
+        "sampler_decode_steps": S(1, "int", "steps", "Pocket TTS flow-matching decode steps (1 is fastest; 2 adds richer "
+                                  "voice texture at slightly higher CPU cost)."),
     }),
     ("hearing_sound", "The hearing sound: one short sound when the caller's words have ended and are being read", {
         "on": S(True, "bool", "", "Play it: once per turn of the caller's, when the caller's voice has ended and the caller's words are being read "
@@ -334,6 +338,9 @@ SCHEMA = [
         "partial_threads": S(2, "int", "threads", "CPU threads for the live-partial Moonshine instance when engine != parakeet. "
                              "With engine = parakeet, live partials reuse Parakeet directly and no Moonshine model is loaded."),
         "partial_every_s": S(0.25, "float", "s", "How often the page gets a reading of the caller's open turn (0: never)."),
+        "vocab_file": S("", "path", "", "Small editable vocabulary hints file maintained by the line (one term per line, or "
+                        "'heard => canonical' alias fixes). Empty uses vocab.txt beside the configuration file "
+                        "(or ~/.config/voice-line/vocab.txt). Hot-reloaded automatically."),
         "vad_on": S(0.5, "float", "probability", "Voice activity that opens the caller's turn."),
         "vad_on_voice": S(0.8, "float", "probability", "The same while the line's voice is playing."),
         "start_s": S(0.2, "float", "s", "Voice needed before the caller's turn opens."),
@@ -359,9 +366,9 @@ SCHEMA = [
         "early_read_s": S(0.15, "float", "s", "Silence at which both recognisers start reading the caller's turn so far, before the "
                           "turn has ended (0: only at its end). If the caller goes on, that reading is dropped; if the turn ends with "
                           "no voice after it, it is the turn's reading. What is admitted is judged as before, at the end."),
-        "early_read_segment_s": S(6.0, "float", "s", "A long turn: an early reading of at least this much of the caller's turn that "
-                                  "both recognisers read cleanly is kept when the caller goes on, and only the rest is read at the "
-                                  "end; any doubt in a part reads the whole turn again (0: never kept)."),
+        "early_read_segment_s": S(0.0, "float", "s", "A long turn: an early reading of at least this much of the caller's turn that "
+                                  "reads cleanly is kept when the caller goes on, and only the rest is read at the end; any doubt "
+                                  "in a part reads the whole turn again (0: never sliced mid-turn, preserves full context)."),
         "early_read_tail_vad": S(0.3, "float", "probability", "An early reading is used at the end only if no window after it "
                                  "reached this voice activity (a soft word under the turn's voice threshold is read)."),
         "max_pause_s": S(0.6, "float", "s", "Silence that ends the caller's turn whatever the end-of-turn model says."),

@@ -1603,6 +1603,25 @@ class Orchestrator:
         names = ", ".join(handles)
         return f"dismissed the unfinished stall for {names}; it will not resurface unless it gets new work."
 
+    def t_manage_vocab(self, action, term="", aliases=""):
+        """List, add, or remove entries in the line's small editable vocabulary file (hot-reloaded immediately)."""
+        from .. import vocab as V
+        path = getattr(self, "vocab_path", None)
+        act = (action or "").strip().lower()
+        if act == "list":
+            v = V.load(path)
+            if not v.terms:
+                return f"vocabulary file {v.path} has no terms yet."
+            return f"vocabulary ({v.path}): " + ", ".join(v.terms)
+        if act == "add":
+            al = [a.strip() for a in str(aliases or "").split(",") if a.strip()]
+            _, msg = V.add(term, al, path=path)
+            return msg
+        if act == "remove":
+            _, msg = V.remove(term, path=path)
+            return msg
+        raise LookupError(f"unknown vocab action {action!r}; use list, add, or remove")
+
     def t_stop_session(self, session):
         cli, sid = self.resolve(session)
         key, h = (cli, sid), self.handle(cli, sid)

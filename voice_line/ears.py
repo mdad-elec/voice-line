@@ -136,8 +136,11 @@ class Ears:
             low = [f"{low_count} of {len(lps)} tokens"] if low_count else []
             low_share = low_count / max(1, len(lps))
             return text, float(np.mean(lps)) if lps else None, None, comp, low, low_share
+        from . import vocab
+        prompt = vocab.prompt_default() or None
         with self._lock:
             segs, _ = model.transcribe(x, language="en", beam_size=1, temperature=0.0, condition_on_previous_text=False,
+                                       initial_prompt=prompt,
                                        vad_filter=False, word_timestamps=True, no_speech_threshold=None, log_prob_threshold=None,
                                        compression_ratio_threshold=None)
             segs = list(segs)

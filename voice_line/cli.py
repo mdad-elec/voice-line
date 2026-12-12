@@ -9,8 +9,10 @@
     voice-line [--config PATH] capture render|serve   the one-off echo recording tool
     voice-line [--config PATH] install-service [--print]   write this system's service files (systemd, launchd, Task
                                                             Scheduler) for this install; starts nothing
+    voice-line [--config PATH] enable [--no-start]         write service files, request macOS permissions up front, and start services
+    voice-line [--config PATH] vocab list|add|remove|path  manage the small editable vocabulary hints file (vocab.txt)
     voice-line [--config PATH] setup [--answers FILE] [--yes] [--steps a,b]   set the line up step by step (docs/setup.md)
-    voice-line [--config PATH] doctor [--fix]   what is wrong and what to do; --fix adds settings an older file lacks
+    voice-line [--config PATH] doctor [--fix]   what is wrong and what to do; --fix adds missing settings and prompts macOS permissions
     voice-line [--config PATH] sounds [--play] [--set NAME] [--state a,b]   the sound sets, listed or played (docs/sounds.md)
     voice-line [--config PATH] restart [--no-wait] [--wait-only]   restart services once any active call ends
 
@@ -48,6 +50,15 @@ def _parser():
     s = sub.add_parser("install-service", help="write this system's service files for the line and the leg (starts nothing)")
     s.add_argument("--print", dest="show", action="store_true", help="print the files instead of writing them")
     s.add_argument("--folder", metavar="DIR", help="write them here instead of the system's place")
+    en = sub.add_parser("enable", help="write service files, request macOS permissions up front, and enable/start the services")
+    en.add_argument("--folder", metavar="DIR", help="write service files here instead of the system's place")
+    en.add_argument("--no-start", action="store_true", help="write files and check permissions without starting services")
+    en.add_argument("--no-permissions", action="store_true", help="skip upfront macOS permission prompts")
+    vb = sub.add_parser("vocab", help="manage the small editable vocabulary hints file (vocab.txt, hot-reloaded)")
+    vb.add_argument("action", choices=["list", "add", "remove", "path"])
+    vb.add_argument("term", nargs="?", help="canonical term to add or remove")
+    vb.add_argument("--alias", action="append", default=[], metavar="HEARD",
+                    help="spoken mishearing to auto-rewrite to TERM (repeatable)")
     w = sub.add_parser("setup", help="set the line up step by step: your name, the CLIs, the talker, the models, how a "
                                      "phone reaches it, sounds, the service, a self-test (docs/setup.md)")
     w.add_argument("--answers", metavar="FILE", help="answers file (TOML or JSON): no questions asked")
@@ -151,6 +162,15 @@ def main(argv=None):
             return config.EX_CONFIG
         from . import service
         return service.install(pathlib.Path(cfg.source).resolve(), show=a.show, folder=a.folder)
+    elif a.command == "enable":
+        if cfg.source is None:
+            print("enable needs the configuration file the service will read: --config PATH", file=sys.stderr)
+            return config.EX_CONFIG
+        from . import service
+        return service.enable(cfg, folder=a.folder, start=not a.no_start, check_permissions=not a.no_permissions)
+    elif a.command == "vocab":
+        from . import vocab
+        return vocab.cli_main(cfg, a.action, a.term, a.alias)
     elif a.command == "restart":
         from . import service
         return service.restart(cfg, wait=not a.no_wait, wait_only=a.wait_only, poll_s=a.poll, timeout_s=a.timeout)
