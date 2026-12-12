@@ -13,6 +13,13 @@ TOOLS = {
                        "in the title or first prompt, or folder. older=true reaches sessions older than the index shows.",
         "properties": {"cli": {"type": "string", "enum": list(CLIS)}, "query": {"type": "string"},
                        "folder": {"type": "string"}, "limit": {"type": "integer"}, "older": {"type": "boolean"}}},
+    "search_sessions": {
+        "description": "Find what any session on this machine said, was asked, ran or sent, newest first: every word of "
+                       "the query must appear. Searches prose, prompts and the full input of every tool call, so it finds "
+                       "the exact text of a Telegram message a session sent, a verdict (GO, NO-GO), who worked on a bug, or "
+                       "earlier work the index does not show. since: how far back ('2d' default, '6h', '7d').",
+        "properties": {"query": {"type": "string"}, "since": {"type": "string"}, "limit": {"type": "integer"}},
+        "required": ["query"]},
     "show_session": {
         "description": "Open a window on the caller's screen that follows a session: its recent exchanges, then live what "
                        "it is asked, its tool calls, what it writes and when it waits for an OK. Sessions I run open one by "

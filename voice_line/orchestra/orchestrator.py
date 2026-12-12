@@ -28,6 +28,7 @@ from . import clis as C
 from . import digest as DG
 from . import freshness as F
 from . import waiting as W
+from . import search as SR
 from .. import page_state as PS
 from . import transcript as X
 from . import guide as G
@@ -448,6 +449,11 @@ class Orchestrator:
         self.on_update(f"{self.handle(cli, sid)}: its window did not take the session within {wait_s:.0f} s{why}; "
                        f"it runs without a window.")
         return None
+
+    def t_search_sessions(self, query, since="2d", limit=8):
+        """Find what any session said, was asked, ran or sent (search.py), newest first."""
+        secs = max(3600.0, self.clock() - X_since(since or "2d", self.clock()))
+        return SR.search(self, query, secs, max(1, min(int(limit or 8), 25)))
 
     def t_show_session(self, session):
         """Open the session itself (its CLI's own interactive screen, resumed) in a window on the caller's screen."""
