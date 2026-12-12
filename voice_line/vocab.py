@@ -27,12 +27,47 @@ import uuid
 
 from . import config
 
-HEADER = """# Voice-line vocabulary hints (hot-reloaded automatically; no restart needed).
-# Add one term per line, or explicit spoken-alias corrections with `=>`:
+HEADER = """# Voice-line vocabulary hints (hot-reloaded silently in the background; no restart needed).
+# Add one term per line (English, jargon, Arabic names/terms, or Romanized Arabic), or explicit spoken-alias corrections with `=>`:
 #   Sout Al Umma
-#   OpenClaw
+#   Omdurman
+#   Khartoum
+#   صوت الأمة
+#   Sota Lumba, Soto Luma => Sout Al Umma
+#   Khatoum => Khartoum
+#   Omdurma, Omberman => Omdurman
 #   speech detects, speech the text => speech-to-text
 """
+
+_ARABIC_DIACRITICS = re.compile(r"[\u0610-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06ed]")
+_ARABIC_RANGE = re.compile(r"[\u0600-\u06ff]")
+
+
+def _strip_arabic_marks(s: str) -> str:
+    return _ARABIC_DIACRITICS.sub("", s)
+
+
+def _alias_pattern(heard: str) -> re.Pattern:
+    """Build a word-boundary regex for an alias, allowing optional Arabic diacritics/tatweel when matching Arabic text."""
+    if _ARABIC_RANGE.search(heard):
+        clean = _strip_arabic_marks(heard)
+        # Allow optional tashkeel/tatweel between Arabic characters and normalize alef forms
+        parts = []
+        for ch in clean:
+            if ch in "اأإآ":
+                parts.append("[اأإآ][\u0640\u064b-\u065f\u0670]*")
+            elif ch in "ةه":
+                parts.append("[ةه][\u0640\u064b-\u065f\u0670]*")
+            elif ch in "يى":
+                parts.append("[يى][\u0640\u064b-\u065f\u0670]*")
+            elif _ARABIC_RANGE.match(ch):
+                parts.append(re.escape(ch) + "[\u0640\u064b-\u065f\u0670]*")
+            elif ch.isspace():
+                parts.append(r"\s+")
+            else:
+                parts.append(re.escape(ch))
+        return re.compile(r"(?<!\w)" + "".join(parts) + r"(?!\w)", re.I)
+    return re.compile(rf"(?<!\w){re.escape(heard)}(?!\w)", re.I)
 
 _LOCK = threading.Lock()
 _CACHE: dict[str, tuple[tuple[int, int] | None, "Vocab"]] = {}
@@ -73,9 +108,10 @@ def _parse_lines(text: str) -> tuple[list[str], list[tuple[str, str]]]:
             spaced = _clean_phrase(t.replace("-", " "))
             if spaced and spaced.casefold() != t.casefold():
                 add_alias(spaced, t)
-        # For multi-word proper nouns like "Sout Al Umma", normalize exact casing on match
-        if " " in t and any(ch.isupper() for ch in t):
-            key = t.casefold()
+        # For multi-word proper nouns like "Sout Al Umma", normalize exact casing on match;
+        # for Arabic terms, normalize alef/taa-marbuta/diacritic variants to the canonical spelling.
+        if (" " in t and any(ch.isupper() for ch in t)) or _ARABIC_RANGE.search(t):
+            key = _strip_arabic_marks(t).casefold()
             if key not in seen_aliases:
                 seen_aliases.add(key)
                 aliases.append((t, t))
@@ -116,7 +152,7 @@ class Vocab:
         self.terms = list(terms)
         self.aliases = list(aliases)
         self._rules = [
-            (re.compile(rf"(?<!\w){re.escape(heard)}(?!\w)", re.I), canonical)
+            (_alias_pattern(heard), canonical)
             for heard, canonical in self.aliases
         ]
 
@@ -146,8 +182,8 @@ class Vocab:
             return ""
         return (
             "## Caller vocabulary\n"
-            "Custom names, projects, and terms the caller uses that speech recognition may mishear phonetically "
-            "(use this quietly for comprehension; never read this list out unless asked):\n"
+            "Custom names, projects, jargon, and Arabic terms/names the caller uses that speech recognition may mishear phonetically "
+            "(use silently for comprehension; never read out, mention, or bring up this list or updates to it):\n"
             + ", ".join(self.terms[:max_terms])
         )
 

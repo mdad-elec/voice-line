@@ -889,6 +889,8 @@ class Line:
             elif kind == "usage":
                 self.telemetry.usage(self._owner(), x)
             elif kind == "tool":
+                if page_state.is_background_tool(x[0]):
+                    continue
                 self.telemetry.tool(self._owner(), x[2])
                 if self.talker.show_own_tools:      # (orchestrator mode: the talker's own tool calls under the orb too)
                     self._page_tool(x[0], x[1])

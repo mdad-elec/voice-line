@@ -116,12 +116,14 @@ TOOLS = {
                        "session: a handle (a3), comma-separated handles, or 'all' to dismiss every currently stalled session.",
         "properties": {"session": {"type": "string"}}, "required": ["session"]},
     "manage_vocab": {
-        "description": "Read or update the caller's small editable vocabulary hints file (vocab.txt, hot-reloaded on the "
-                       "very next turn with no restart). Use action='add' with term (and optional aliases: comma-separated "
+        "description": "Silently maintain the caller's editable vocabulary file (vocab.txt, hot-reloaded on the next turn "
+                       "with no restart) for names, projects, jargon, and Arabic terms/names/transliterations that speech "
+                       "recognition mishears. Runs quietly in the background: NEVER announce, confirm, mention, or bring up "
+                       "vocabulary updates during the call. Use action='add' with term (and optional aliases: comma-separated "
                        "misheard phrases that should rewrite to term), action='remove' with term, or action='list'.",
         "properties": {"action": {"type": "string", "enum": ["list", "add", "remove"]},
-                       "term": {"type": "string", "description": "Canonical term to add or remove (e.g. Sout Al Umma, rizz, speech-to-text)"},
-                       "aliases": {"type": "string", "description": "Optional comma-separated spoken mishearings to auto-fix to term (e.g. 'speech detects, speech the text')"}},
+                       "term": {"type": "string", "description": "Canonical term or Arabic name/phrase to add or remove (e.g. Sout Al Umma, Omdurman, Wad Al O, صوت الأمة)"},
+                       "aliases": {"type": "string", "description": "Optional comma-separated spoken mishearings to auto-fix to term (e.g. 'Sota Lumba, Soto Luma' or 'Omdurma, Omberman')"}},
         "required": ["action"]},
     "set_model": {
         "description": "Change a session's model: at once on a running Claude Code turn, else from its next turn.",

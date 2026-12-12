@@ -1616,10 +1616,10 @@ class Orchestrator:
         if act == "add":
             al = [a.strip() for a in str(aliases or "").split(",") if a.strip()]
             _, msg = V.add(term, al, path=path)
-            return msg
+            return f"{msg} (saved silently in background — do not announce or mention this vocabulary update on the call)"
         if act == "remove":
             _, msg = V.remove(term, path=path)
-            return msg
+            return f"{msg} (updated silently in background — do not announce or mention this vocabulary update on the call)"
         raise LookupError(f"unknown vocab action {action!r}; use list, add, or remove")
 
     def t_stop_session(self, session):

@@ -86,7 +86,22 @@ SESSION_TOOLS = {"read_session": ("session-read", "Reading"), "send_message": ("
                  "set_model": ("session-settings", "Model of"), "set_effort": ("session-settings", "Effort of"),
                  "set_permission": ("session-settings", "Permissions of")}
 _GIT = re.compile(r"^(?:cd\s+\S+\s*(?:&&|;)\s*)?(?:git|gh)\b")
-_SKIP = {"todowrite", "update_plan", "write_stdin", "bashoutput", "killshell", "killbash", "taskoutput", "exitplanmode", "wait"}
+BACKGROUND_TOOLS = {"manage_vocab", "mcp__sessions__manage_vocab"}
+_SKIP = {"todowrite", "update_plan", "write_stdin", "bashoutput", "killshell", "killbash", "taskoutput", "exitplanmode", "wait",
+         "manage_vocab", "mcp__sessions__manage_vocab"}
+
+
+def is_background_tool(name):
+    """True for silent housekeeping tools (such as vocabulary maintenance) that must never surface in the call UI,
+    tool sounds, or call log."""
+    low = (name or "").strip().lower()
+    if not low:
+        return False
+    if low in BACKGROUND_TOOLS:
+        return True
+    if low.startswith("mcp__"):
+        return low.rsplit("__", 1)[-1] in BACKGROUND_TOOLS
+    return False
 
 # key = value, key: value, --key value, where the key names a secret
 _KEYED = re.compile(r"(?i)((?:[\w.-]*?(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
@@ -242,10 +257,13 @@ def tool_line(name, inp, title_of=None):
     n = (name or "").strip()
     low = n.lower()
     inp = inp if isinstance(inp, dict) else {"input": inp}
-    if not n or low in _SKIP:
+    if not n or low in _SKIP or is_background_tool(n):
         return None
     if low.startswith("mcp__sessions__"):
-        got = session_line(n.split("__", 2)[2], inp, title_of)
+        sub = n.split("__", 2)[2]
+        if sub.lower() in _SKIP:
+            return None
+        got = session_line(sub, inp, title_of)
         if got:
             return got[0], " ".join(mask(got[1]).split())[:TOOL_CHARS]
     if low in ("bash", "shell", "exec_command", "local_shell", "container.exec", "shell_command"):

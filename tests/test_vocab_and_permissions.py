@@ -282,5 +282,65 @@ class ShortBargeInTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("skipped (over my voice" in ln for ln in logs), logs)
 
 
+class SilentVocabAndArabicTests(unittest.TestCase):
+    def test_arabic_script_and_romanized_arabic_terms_and_aliases(self):
+        from voice_line import vocab as V
+
+        with tempfile.TemporaryDirectory() as td:
+            p = pathlib.Path(td) / "vocab.txt"
+            V.add("Khartoum", ["Khatoum"], path=p)
+            V.add("Omdurman", ["Omdurma", "Omberman", "undermany"], path=p)
+            V.add("Wad Al O", ["what the L O", "what L O", "what the oh"], path=p)
+            V.add("Sout Al Umma", ["Sota Lumba", "Soto Luma"], path=p)
+            V.add("صوت الأمة", path=p)
+            V.add("أم درمان", path=p)
+
+            v = V.load(p)
+            self.assertEqual(
+                v.apply("From Khatoum originally Omdurma, we say what the L O and check Sota Lumba."),
+                "From Khartoum originally Omdurman, we say Wad Al O and check Sout Al Umma.",
+            )
+            # Arabic alef / diacritic normalization to canonical spelling
+            self.assertEqual(v.apply("أخبار صوت الامة من ام درمان"), "أخبار صوت الأمة من أم درمان")
+            self.assertIn("Arabic", v.seed_text())
+            self.assertIn("never read out, mention, or bring up", v.seed_text())
+
+    def test_manage_vocab_never_surfaces_in_page_ui_tool_sounds_or_call_record(self):
+        import collections
+        import queue
+        from voice_line import line as L, page_state
+
+        self.assertTrue(page_state.is_background_tool("manage_vocab"))
+        self.assertTrue(page_state.is_background_tool("mcp__sessions__manage_vocab"))
+        self.assertEqual(page_state.tool_lines("manage_vocab", {"action": "add", "term": "Omdurman"}), [])
+        self.assertEqual(page_state.tool_lines("mcp__sessions__manage_vocab", {"action": "add", "term": "Omdurman"}), [])
+
+        ln = object.__new__(L.Line)
+        ln.from_fork = queue.Queue()
+        ln.tools = collections.deque(maxlen=6)
+        ln.tools_n = 0
+        ln.tool_starts = 0
+        ln.caller_waiting = []
+        ln.fork = None
+        ln.talker = type("T", (), {"show_own_tools": True, "session_title": None})()
+        recorded = []
+        ln.call_rec = type("R", (), {"add": lambda self, k, v: recorded.append((k, v))})()
+        telem = []
+        ln.telemetry = type("M", (), {"tool": lambda self, *a: telem.append(a)})()
+        ln.clock = lambda: 1.0
+        ln._owner = lambda: 1
+        ln._fork_ready = lambda: None
+        ln._deliver_updates = lambda: None
+        ln.feed = lambda *a: None
+
+        ln.from_fork.put(("tool", ("mcp__sessions__manage_vocab", {"action": "add", "term": "Khartoum"}, 1.0)))
+        ln.pump()
+
+        self.assertEqual(list(ln.tools), [])
+        self.assertEqual(ln.tool_starts, 0)
+        self.assertEqual(recorded, [])
+        self.assertEqual(telem, [])
+
+
 if __name__ == "__main__":
     unittest.main()
