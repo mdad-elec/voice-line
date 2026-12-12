@@ -20,17 +20,23 @@ import os
 import pathlib
 import re
 import threading
+import time
 
 from . import digest as DG
 from . import transcript as X
 from . import waiting as W
 
 ITEMS = 6                   # a card's newest consequential steps (limits.card_items)
-SENT = re.compile(r"openclaw\s+message\s+send|telegram|sendMessage", re.I)     # a message the session sent to the caller
+# a message the session sent the caller: OpenClaw's own send, or the Telegram Bot API (a command that only mentions
+# Telegram is not one: 2026-12-12 an `rm` of helper files showed as "the last message it sent you")
+SENT = re.compile(r"\bopenclaw\s+message\s+send\b|api\.telegram\.org/bot\S*/send", re.I)
 WRITES = ("edit", "commit", "push", "merge", "deploy", "pr")
 
 
-def _at(t):
+def _at(t, now=None):
+    """[hh:mm] for today (UTC, as X.hm), [MM-DD hh:mm] for another day: yesterday's 13:09 never reads as today's."""
+    if now is not None and time.strftime("%Y-%m-%d", time.gmtime(t)) != time.strftime("%Y-%m-%d", time.gmtime(now)):
+        return f"[{time.strftime('%m-%d', time.gmtime(t))} {X.hm(t)}]"
     return f"[{X.hm(t)}]"
 
 
@@ -39,7 +45,7 @@ def _sent(e):
     if e["k"] != "tool":
         return None
     what = e.get("cmd") or e.get("what") or ""
-    if not SENT.search(what) and not SENT.search(str(e.get("name") or "")):
+    if not SENT.search(what):
         return None
     m = re.search(r"--(?:message|text)\s+(?:\"([^\"]*)\"|'([^']*)'|(\S+))", what)
     return X.clip(next((g for g in (m.groups() if m else ()) if g), what), 200)
@@ -72,14 +78,14 @@ class Cards:
         out = [f'{h} {cli} "{X.clip(title, 80)}" ({DG._short(s.folder) if s and s.folder else "?"}) — card at {X.hm(now)}']
         run = X.running(evs, now)
         if run:
-            out.append(f"{_at(last)} doing now: {run}" + (f"; {where}" if where else ""))
+            out.append(f"{_at(last, now)} doing now: {run}" + (f"; {where}" if where else ""))
         else:
-            out.append(f"{_at(last)} idle since then" + (f"; {where}" if where else ""))
+            out.append(f"{_at(last, now)} idle since then" + (f"; {where}" if where else ""))
         users = [e for e in evs if e["k"] == "user"]
         if s and s.first:
-            out.append(f"{_at(users[0]['at'] if users else (s.last if s else now))} goal: «{X.clip(s.first, 160)}»")
+            out.append(f"{_at(users[0]['at'] if users else (s.last if s else now), now)} goal: «{X.clip(s.first, 160)}»")
         if users:
-            out.append(f"{_at(users[-1]['at'])} last asked: «{X.clip(users[-1]['text'], 200)}»")
+            out.append(f"{_at(users[-1]['at'], now)} last asked: «{X.clip(users[-1]['text'], 200)}»")
         ex = [t for t in X.turns(evs) if X.is_exchange(t)]
         verdict = None
         for i in range(len(ex) - 1, -1, -1):
@@ -90,39 +96,39 @@ class Cards:
         if verdict:
             i, t, said = verdict
             later = len(ex) - 1 - i
-            out.append(f"{_at(t['last'])} last result: «{X.clip(said, 320)}»"
+            out.append(f"{_at(t['last'], now)} last result: «{X.clip(said, 320)}»"
                        + (f" (SUPERSEDED? {later} later turn{'s' if later > 1 else ''}: read_session before stating it)"
                           if later else ""))
         elif ex and ex[-1]["said"]:
             _t, words = DG.headline(ex)
             if words:
-                out.append(f"{_at(ex[-1]['last'])} last reply: «{X.clip(words, 240)}»")
+                out.append(f"{_at(ex[-1]['last'], now)} last reply: «{X.clip(words, 240)}»")
         try:
             waits = self.orch.waits_of(cli, sid, evs=evs, meta=s) if hasattr(self.orch, "waits_of") else []
         except Exception:  # noqa: BLE001
             waits = []
         for w in waits:
-            out.append(f"{_at(getattr(w, 'at', now) or now)} WAITING ON YOU: {w.line(now)}")
+            out.append(f"{_at(getattr(w, 'at', now) or now, now)} WAITING ON YOU: {w.line(now)}")
         if not waits:
             q = W.asked_you(evs)
             if q:
-                out.append(f"{_at(last)} its last reply asked you: «{X.clip(q, 200)}»")
+                out.append(f"{_at(last, now)} its last reply asked you: «{X.clip(q, 200)}»")
         if not run:
             for u in DG.unfinished(evs, now)[:2]:
-                out.append(f"{_at(last)} UNFINISHED: {u}")
+                out.append(f"{_at(last, now)} UNFINISHED: {u}")
         sent = [(e["at"], _sent(e)) for e in evs if e["k"] == "tool"]
         sent = [x for x in sent if x[1]]
         if sent:
-            out.append(f"{_at(sent[-1][0])} last message it sent you: «{sent[-1][1]}»")
+            out.append(f"{_at(sent[-1][0], now)} last message it sent you: «{sent[-1][1]}»")
         writes = [e for e in evs if e["k"] == "tool" and e.get("kind") in WRITES]
         if writes:
             e = writes[-1]
-            out.append(f"{_at(e['at'])} last write: {e['kind']} {X.clip(e.get('path') or e.get('cmd') or e.get('what') or '', 140)}")
+            out.append(f"{_at(e['at'], now)} last write: {e['kind']} {X.clip(e.get('path') or e.get('cmd') or e.get('what') or '', 140)}")
         known = {e["id"]: e for e in evs if e["k"] == "tool"}
         its = sorted(DG.items(evs, known), key=lambda i: -i[0])[:ITEMS]
         if its:
             out.append("recent:")
-            out += [f"  {_at(at)} {text}" for at, _w, text in its]
+            out += [f"  {_at(at, now)} {text}" for at, _w, text in its]
         return "\n".join(out)
 
     # ------------------------------------------------------------------------------------------- all cards

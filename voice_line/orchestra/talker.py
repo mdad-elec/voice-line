@@ -62,6 +62,10 @@ def prompt_path(value):
     p = pathlib.Path(value).expanduser()
     if not p.is_absolute() and len(p.parts) == 1 and (PROMPT.parent / p).exists():
         return PROMPT.parent / p
+    # (the configuration resolves a relative path against its own folder: a packaged prompt's bare name arrives as
+    # <config folder>/orchestra-v2.md; with no such file there, it is the packaged one)
+    if not p.exists() and (PROMPT.parent / p.name).exists():
+        return PROMPT.parent / p.name
     return p
 
 

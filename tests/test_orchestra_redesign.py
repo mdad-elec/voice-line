@@ -75,6 +75,18 @@ class Tuning(unittest.TestCase):
         self.assertEqual(T.prompt_path("/x/y.md"), pathlib.Path("/x/y.md"))
         self.assertIn("DRAFT", (T.PROMPT.parent / "orchestra-v2.md").read_text())
 
+    def test_a_packaged_prompt_resolved_against_the_config_folder_is_still_found(self):
+        self.assertEqual(T.prompt_path("/no/such/config/folder/orchestra-v2.md"), T.PROMPT.parent / "orchestra-v2.md")
+
+    def test_a_card_dates_another_days_times_and_counts_only_real_sends(self):
+        day = 86400
+        self.assertEqual(CD._at(NOW, NOW), f"[{X.hm(NOW)}]")
+        self.assertRegex(CD._at(NOW - day, NOW), r"^\[\d\d-\d\d \d\d:\d\dZ?\]$")
+        tool = lambda cmd: {"k": "tool", "cmd": cmd, "what": "", "name": "Bash"}
+        self.assertIsNone(CD._sent(tool("rm -f a.js && echo 'no Telegram goes out'")))
+        self.assertEqual(CD._sent(tool('openclaw message send --channel telegram --message "Deploy done"')), "Deploy done")
+        self.assertTrue(CD._sent(tool("curl -s https://api.telegram.org/bot123:abc/sendMessage -d text=hi")))
+
 
 class CardsAndMemory(unittest.TestCase):
     tearDown = TD.WithStores.tearDown
