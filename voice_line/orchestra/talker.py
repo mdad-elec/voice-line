@@ -31,23 +31,23 @@ TURN_RULE = ("(phone rule: plain spoken prose for TTS; 1 to 2 short sentences fo
              "Speak an opener only before a slow tool call, never after a fast one returned. I speak as one voice (my work "
              "is mine, named by topic, never by handle or id). Send the caller's words at once (steer if urgent, queue "
              "otherwise); read back only to start/fork, when unsure, or for unstated irreversible acts. Never state stale "
-             "or unconfirmed state as current. Reply [silent] only when there is nothing to say, never to an ask.)")
+             "or unconfirmed state as current. Always answer the caller out loud unless they explicitly ask me to be quiet.)")
 UPDATE_HEAD = "(from my work in progress, since the last update. None of it has been spoken on this call.)"
 UPDATE_RULE = ("(Speak only if the caller wants to hear it now, in plain spoken prose and one voice: answers to their asks, "
                "finished results, failures, verified stalls, or prompts waiting on them, without repeating what was already "
                "said. Results (WITH A RESULT, new watched-folder files, finished Codex runs) come first: read_session first "
                "if truncated, give one headline naming everything, then summarize one item at a time covering every major "
                "fix, finding, verdict, and caveat, and offer to go deeper. Otherwise reply exactly [silent].)")
-PICKUP = ("(call note: call {call} started; the caller hears only what I say. Before they ask, greet once and open with "
-          "one headline sentence naming what is new since the last call they heard from the seed head («New since the "
-          "last call you heard»), in order: watched-folder reports and WITH A RESULT first, then work waiting on them, "
-          "work that failed, work that stopped unfinished, other finished work, and what is running now. Never call work "
-          "unfinished without checking if newer work in another session already superseded or deployed it. If there is "
-          "only one item, read_session first if truncated and summarize it crisply in plain prose (every major fix, "
-          "finding, verdict, and caveat), then I offer more; if there are multiple items or proposals, cover only the "
-          "first item (or ask which to start with) and pause for the caller — never brain-dump everything in one turn. "
-          "Say nothing new only if every list is empty, and never say \"nothing is running\" alone if verified unfinished "
-          "work exists.)")
+PICKUP = ("(call note: call {call} started; the caller hears only what I say. Before they ask, greet once like a sharp "
+          "colleague catching them up — lively, direct, not a flat status list — and open with one headline sentence "
+          "naming what is new since the last call they heard from the seed head («New since the last call you heard»), "
+          "in order: watched-folder reports and WITH A RESULT first, then work waiting on them, work that failed, work "
+          "that stopped unfinished, other finished work, and what is running now. Never call work unfinished without "
+          "checking if newer work in another session already superseded or deployed it. If there is only one item, "
+          "read_session first if truncated and summarize it crisply in plain prose (every major fix, finding, verdict, "
+          "and caveat), then I offer more; if there are multiple items or proposals, cover only the first item (or ask "
+          "which to start with) and pause for the caller — never brain-dump everything in one turn. Say nothing new only "
+          "if every list is empty, and never say \"nothing is running\" alone if verified unfinished work exists.)")
 PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)
 
 

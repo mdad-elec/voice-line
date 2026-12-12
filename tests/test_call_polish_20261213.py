@@ -270,5 +270,180 @@ class PolishPass20261213(unittest.TestCase):
         self.assertEqual(said, ["Let me check."])
 
 
+class _StubFork:
+    """Synchronous stand-in for ForkTalker to deterministically test Line coalescing and silent-nudge logic."""
+    queues_mid_turn = True
+
+    def __init__(self, on_sentence, on_end):
+        self.on_sentence = on_sentence
+        self.on_end = on_end
+        self.alive = False
+        self.in_turn = False
+        self.sent = []
+        self.interrupts = 0
+
+    def start(self):
+        self.alive = True
+
+    def stop(self):
+        self.alive = False
+        self.in_turn = False
+
+    def send(self, text):
+        self.sent.append(text)
+        self.in_turn = True
+
+    def interrupt(self):
+        self.interrupts += 1
+
+    def finish(self, *sentences, subtype="success"):
+        for s in sentences:
+            self.on_sentence(s)
+        self.in_turn = False
+        self.on_end(subtype)
+
+
+class _InstantMouth:
+    def __init__(self, line, core_mod):
+        self.line = line
+        self.core_mod = core_mod
+        self.said = []
+
+    def say(self, e):
+        self.said.append(e.text)
+        self.line.feed(self.core_mod.PiecePlaying(e.pid))
+        self.line.feed(self.core_mod.PiecePlayed(e.pid))
+
+    def close(self, turn): pass
+    def cut(self): pass
+    def pause(self): pass
+    def resume(self): pass
+    def duck(self, on): pass
+
+
+class LineArchitectureFixes(unittest.TestCase):
+    def _make_line(self, tmpdir):
+        from voice_line import core as C_mod
+        from voice_line import line as L
+        from voice_line import record as records
+        self.C = C_mod
+        self.L = L
+        d = pathlib.Path(tmpdir)
+        holder = []
+
+        def make(call, sentence, end, log, tool, usage, tag):
+            f = _StubFork(sentence, end)
+            holder.append(f)
+            return f
+
+        door = TK.NoDoor()
+        cfg = PC.TalkerConfig(
+            command=None,
+            make=make,
+            calls_dir=d / "calls",
+            turn_rule=TK.TURN_RULE,
+            pickup=lambda call: f"(call note: pickup {call})",
+            update_head=TK.UPDATE_HEAD,
+            update_rule=TK.UPDATE_RULE,
+        )
+        now = [1000.0]
+        line = L.Line(L.Transcript(d / "thread.jsonl"), door, records.Follower(door.record), clock=lambda: now[0], talker=cfg)
+        mouth = _InstantMouth(line, C_mod)
+        line.mouth = mouth
+        line.boot()
+        line.feed(C_mod.CallStart("c1"))
+        fork = holder[-1]
+        fork.finish("Hi there.")
+        line.pump()
+        return line, fork, mouth, now
+
+    def test_multi_fragment_unanswered_coalescing_preserves_all_fragments(self):
+        with tempfile.TemporaryDirectory() as td:
+            line, fork, mouth, now = self._make_line(td)
+            C_mod = self.C
+            # Fragment 1 sent; before any reply sounds, fragments 2 and 3 arrive while turn is interrupting
+            line.feed(C_mod.CallerTurnEnd("first thought about pacing", evidence={"lexical_uncertain": False}))
+            line.feed(C_mod.CallerTurnEnd("second thought about pauses", evidence={"lexical_uncertain": False}))
+            line.feed(C_mod.CallerTurnEnd("third thought about briefings", evidence={"lexical_uncertain": False}))
+            self.assertEqual(len(line.caller_waiting), 2)
+            # Turn 1 finishes interrupted -> queued fragments 2 & 3 flush together with fragment 1 in unanswered note
+            fork.finish(subtype="interrupted")
+            line.pump()
+            sent_turn = fork.sent[-1]
+            self.assertIn("before this I heard «first thought about pacing» and my answer to it never sounded", sent_turn)
+            self.assertIn("second thought about pauses", sent_turn)
+            self.assertIn("third thought about briefings", sent_turn)
+            self.assertEqual(sent_turn.count(TK.TURN_RULE), 1)
+            # Before THIS reply sounds either, fragment 4 arrives -> ALL THREE earlier fragments must remain preserved!
+            line.feed(C_mod.CallerTurnEnd("fourth thought to finish it", evidence={"lexical_uncertain": False}))
+            fork.finish(subtype="interrupted")
+            line.pump()
+            sent_turn2 = fork.sent[-1]
+            self.assertIn("first thought about pacing", sent_turn2)
+            self.assertIn("second thought about pauses", sent_turn2)
+            self.assertIn("third thought about briefings", sent_turn2)
+            self.assertIn("fourth thought to finish it", sent_turn2)
+            self.assertIn("my answer to it never sounded; I answer all of it at once", sent_turn2)
+            # Once a spoken reply sounds (after quiet floor passes), unanswered buffer clears on the next turn
+            now[0] += 1.0
+            fork.finish("Got all four points.")
+            line.pump()
+            self.assertIn("Got all four points.", mouth.said)
+            now[0] += 1.0
+            line.feed(C_mod.CallerTurnEnd("next topic now", evidence={"lexical_uncertain": False}))
+            self.assertNotIn("my answer to it never sounded", fork.sent[-1])
+            line.feed(C_mod.CallEnd("done"))
+
+    def test_silent_direct_caller_turn_nudges_once_never_loops(self):
+        with tempfile.TemporaryDirectory() as td:
+            line, fork, mouth, now = self._make_line(td)
+            C_mod = self.C
+            # Plain caller turn gets an empty / [silent] completion -> runtime nudges once
+            line.feed(C_mod.CallerTurnEnd("make the briefing punchier", evidence={"lexical_uncertain": False}))
+            n_before = len(fork.sent)
+            fork.finish(subtype="success")
+            line.pump()
+            self.assertEqual(len(fork.sent), n_before + 1)
+            self.assertEqual(fork.sent[-1], self.L.SILENT_NUDGE)
+            self.assertEqual(line.fork_kind, "silent_nudge")
+            # Even if the nudge itself stays silent, it MUST NOT loop
+            fork.finish(subtype="success")
+            line.pump()
+            self.assertEqual(len(fork.sent), n_before + 1)
+            # Next plain caller turn that gets answered after one nudge speaks aloud cleanly
+            now[0] += 1.0
+            line.feed(C_mod.CallerTurnEnd("also check the logs", evidence={"lexical_uncertain": False}))
+            n2 = len(fork.sent)
+            fork.finish(subtype="success")
+            line.pump()
+            self.assertEqual(len(fork.sent), n2 + 1)
+            now[0] += 1.0
+            fork.finish("Checking the logs now.")
+            line.pump()
+            self.assertIn("Checking the logs now.", mouth.said)
+            line.feed(C_mod.CallEnd("done"))
+
+    def test_explicit_quiet_request_and_updates_stay_silent(self):
+        with tempfile.TemporaryDirectory() as td:
+            line, fork, mouth, now = self._make_line(td)
+            C_mod = self.C
+            for phrase in ("be quiet", "hold on", "stop", "stay silent please"):
+                line.feed(C_mod.CallerTurnEnd(phrase, evidence={"lexical_uncertain": False}))
+                n_before = len(fork.sent)
+                fork.finish(subtype="success")
+                line.pump()
+                self.assertEqual(len(fork.sent), n_before, f"should not nudge on {phrase!r}")
+            # Background update replying silent must NEVER nudge
+            line._send_fork(TK.UPDATE_HEAD + "\n[10:00:00Z] step Read\n" + TK.UPDATE_RULE, "update")
+            n_upd = len(fork.sent)
+            fork.finish(subtype="success")
+            line.pump()
+            self.assertEqual(len(fork.sent), n_upd)
+            # Channel separation: TURN_RULE does not invite [silent], UPDATE_RULE does
+            self.assertNotIn("[silent]", TK.TURN_RULE)
+            self.assertIn("[silent]", TK.UPDATE_RULE)
+            line.feed(C_mod.CallEnd("done"))
+
+
 if __name__ == "__main__":
     unittest.main()

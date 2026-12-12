@@ -57,6 +57,23 @@ START_NOTICES_FACT = ("(a fact about my start on this call: any notice about bac
 PICKUP_RULE = "(phone rule: I greet the caller in one or two short sentences, the most important new thing first.)"
 FLAG_KINDS = ("do", "decided", "direction")
 _FLAG = re.compile(r"^flag\s*:\s*(do|decided|direction)(?:\s+from\s+(\d+))?\s*$", re.I)
+_QUIET_ASK = re.compile(
+    r"\b(?:shut\s+up|be\s+quiet|stay\s+quiet|be\s+silent|stay\s+silent|go\s+silent|stop\s+talking|"
+    r"don'?t\s+(?:talk|speak|say\s+anything)|mute|"
+    r"hold\s+on|one\s+sec(?:ond)?|wait\s+a\s+sec(?:ond)?|give\s+me\s+a\s+(?:sec(?:ond)?|moment|minute))\b",
+    re.I,
+)
+_QUIET_ONLY = re.compile(r"^\s*(?:stop|enough|hush|shh|quiet|silent|wait|never\s*mind)[.!?, ]*$", re.I)
+SILENT_NUDGE = ("(call note: my last reply to the caller produced no spoken words; the caller is waiting on the line. "
+                "I answer their last message aloud briefly now.)")
+
+
+def _caller_words(e_text):
+    """Plain spoken words of a ToTalker payload (header and second-reading annotation stripped)."""
+    body = e_text.split("\n", 1)[1] if "\n" in e_text else e_text
+    lines = [ln.strip() for ln in body.splitlines()
+             if ln.strip() and not (ln.startswith("(second reading: ") and ln.endswith(")"))]
+    return " ".join(lines) or body.strip()
 # the call record's own labels: the caller's words as I heard them, my sentences as heard, cut or never said
 HEARD, ALSO_HEARD, SAID, CUT, NOT_SAID = "I heard", "I also heard", "I said", "I was cut before saying", "I did not say"
 UPDATE_SETTLE_S = config.settings().copy.update_settle_s       # entries arriving within this of each other go together in one delivery
@@ -215,11 +232,13 @@ class Line:
         self.notes = []                 # call notes owed to my next turn (a cut note)
         self.never = []                 # my sentences never said since my last turn was sent (one note with the next turn)
         self.fork_kind = None           # what the fork's current turn answers: the "caller" (the caller's words), an "update", the "pickup"
-        self.caller_waiting = None         # the caller's words that came during an update/pick-up turn: sent when that turn ends
+        self.caller_waiting = []        # queued (head, rest, words) caller turns waiting for an open/dropping turn to end
         self.updates, self.update_newest = [], 0.0
         self.usage = []                 # (kind, usage, cost) per fork turn: the seat cost
         self.markers_owed = []          # ended markers the door refused: posted again at every look until they go
-        self.last_caller = None            # (fork turn, the caller's words) of the caller's last message to the copy
+        self.last_caller = None         # (fork turn, the caller's words) of the caller's last message to the copy
+        self.unanswered_caller = []     # [(fork turn, words), ...] sent to the copy whose answer has not sounded yet
+        self._silent_retried = False    # True once a silent direct-caller turn has already been nudged once
         self.dropping = False           # a superseded turn of the copy is ending: what it still says is not spoken
         self.telemetry = telemetry.Telemetry(on_line=self._timing_line)
         self.inbox = queue.Queue()      # (orchestrator mode) update lines from the runs' threads, taken in on the line's thread
@@ -312,6 +331,7 @@ class Line:
         self.telemetry.call_start(self.clock())
         self.flag_from, self.flag_pending, self.flag_turn_line, self.caller_turn_line = 1, None, None, None
         self.notes, self.never, self.last_caller, self.dropping = [], [], None, False
+        self.unanswered_caller, self._silent_retried = [], False
         self.turn_open, self.turn_uids, self.waiting_uids = False, [], []
         self.told_upto = 0              # the call record's length when my last turn was sent (what was told in notes by then)
         self._post_marker(f"[my phone call {call} · started · record {self.call_rec.path} · from line 1]")
@@ -339,7 +359,7 @@ class Line:
 
         def first_text():
             self.from_fork.put(("first_text", self.clock()))     # (timed here, on the reader thread, as it arrives)
-        self.updates, self.caller_waiting, self.fork_kind = [], None, None
+        self.updates, self.caller_waiting, self.fork_kind = [], [], None
         self.unended.clear()
         self.copy_state, self.pickup = None, None
         self._fork_cbs = (sentence, end, tool, usage, tag, first_text)
@@ -445,7 +465,8 @@ class Line:
             lines = pathlib.Path(rec.path).read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
         except OSError:
             lines = []
-        words = self.last_caller[1] if self.last_caller else ""
+        prior = self._unanswered_words()
+        words = " ".join(prior) if prior else (self.last_caller[1] if self.last_caller else "")
         self._send_fork(TAKEOVER.format(label=label, record="\n".join(lines), words=words), "takeover")
 
     def media_connected(self):
@@ -485,7 +506,7 @@ class Line:
             self.log(f"flags at call end: {type(x).__name__}")
         self.fork = None
         # the caller's words still waiting for a turn never reached a copy: they are kept (the next call's copy takes them, once)
-        waiting, self.waiting_uids, self.caller_waiting = self.waiting_uids, [], None
+        waiting, self.waiting_uids, self.caller_waiting = self.waiting_uids, [], []
         for uid in waiting:
             self.feed(C.Lost(uid, "the call ended before they went in"))
         self._copy_level()
@@ -553,16 +574,56 @@ class Line:
                    and x.get("call") == self.core.call      # (the copy's turns count from 1 again at every call)
                    for x in self.core.entries)
 
+    def _unanswered_words(self):
+        """All sent caller fragments whose reply has not sounded yet, in order (pruning anything now answered)."""
+        self.unanswered_caller = [(t, w) for t, w in self.unanswered_caller if not self._answered(t)]
+        return [w for _, w in self.unanswered_caller]
+
+    def _build_caller_turn(self, items, prior):
+        """Assemble one clean fork turn from one or more queued caller items plus any unanswered earlier fragments."""
+        rule = self.talker.turn_rule if self.talker.turn_rule is not None else PHONE_RULE
+        parts = []
+        if prior:
+            who = "both" if len(prior) == 1 and len(items) == 1 else "all of it"
+            parts.append(f"(call note: before this I heard «{' '.join(prior)}» and my answer to it never sounded; I answer {who} at once.)")
+        for head, rest, _ in items:
+            parts.append(head + ("\n" + rest if rest else ""))
+        if rule:
+            parts.append(rule)
+        return "\n".join(parts)
+
+    def _needs_silent_nudge(self, subtype):
+        """True when a direct caller turn ended cleanly with zero spoken words and the caller did not ask for silence."""
+        if (subtype != "success" or self.fork_kind != "caller" or self.turn_said > 0
+                or self.dropping or self.caller_waiting or self._silent_retried
+                or self.call_rec is None or self.fork is None or not self.fork.alive):
+            return False
+        words = self.last_caller[1] if self.last_caller else ""
+        if not words or _QUIET_ASK.search(words) or _QUIET_ONLY.match(words):
+            return False
+        return True
+
+    def _nudge_silent_caller(self):
+        self._silent_retried = True
+        self.log("caller turn produced no speech; nudging once")
+        if self.call_rec is not None:
+            self.call_rec.add("silent retry", "my last reply to the caller produced no spoken words; answering aloud now")
+        try:
+            self._send_fork(SILENT_NUDGE, "silent_nudge")
+        except (RuntimeError, OSError) as err:
+            self.log(f"silent retry failed: {type(err).__name__}")
+
     def _to_fork(self, e):
+        self._silent_retried = False
         words = e.text.split("\n", 1)[1] if "\n" in e.text else e.text
-        unanswered = ""
-        if self.last_caller is not None and not self._answered(self.last_caller[0]):
+        clean_words = _caller_words(e.text)
+        prior = self._unanswered_words()
+        if prior:
             # the caller's earlier words got no answer that sounded before the caller spoke again: that turn of the copy
-            # is stopped and nothing of it is spoken; the copy answers once, knowing both
-            unanswered = f"(call note: before this I heard «{self.last_caller[1]}» and my answer to it never sounded; I answer both at once.)"
-            if self.call_rec is not None:
+            # is stopped and nothing of it is spoken; the copy answers once, knowing all unanswered fragments
+            if not self.dropping and self.call_rec is not None:
                 self.call_rec.add("superseded", "my answer to the words before had not sounded when I heard these")
-            if self.fork is not None and self.fork.in_turn and self.fork_kind == "caller":
+            if self.fork is not None and self.fork.in_turn and self.fork_kind in ("caller", "silent_nudge"):
                 self.dropping = True
                 try:
                     self.fork.interrupt()
@@ -582,23 +643,21 @@ class Line:
         if self.fork is None or not self.fork.alive:
             self.feed(C.PostFailed(e.uid, "the talker is not running"))
             return
-        note = unanswered
-        rule = self.talker.turn_rule if self.talker.turn_rule is not None else PHONE_RULE
         head, _, rest = e.text.partition("\n")
         if first and head.endswith("]"):        # (the record line the caller's words begin on: a design talk's start can be cited)
             head = head[:-1] + f" · record line {first}]"
-        text = (note + "\n" if note else "") + head + ("\n" + rest if rest else "") + ("\n" + rule if rule else "")
+        item = (head, rest, clean_words)
         try:
             if (self.fork.in_turn or self.turn_open) and not getattr(self.fork, "queues_mid_turn", True) \
-                    and not (self.fork_kind in ("update", "pickup") or self.dropping):
+                    and not (self.fork_kind in ("update", "pickup", "silent_nudge") or self.dropping):
                 # (a copy that takes one turn at a time: the caller's words wait here for this turn's end, never on the line's
                 # thread; the turn's answer has begun to sound, so it is not interrupted)
-                self.caller_waiting = (self.caller_waiting + "\n" if self.caller_waiting else "") + text
+                self.caller_waiting.append(item)
                 self.waiting_uids.append(e.uid)
-            elif (self.fork.in_turn or self.turn_open) and (self.fork_kind in ("update", "pickup") or self.dropping):
+            elif (self.fork.in_turn or self.turn_open) and (self.fork_kind in ("update", "pickup", "silent_nudge") or self.dropping):
                 # the caller's words never wait behind an update: that turn is interrupted, the caller's go next;
                 # What it still sends after the caller's words is not spoken (written as not said, told with the caller's words)
-                self.caller_waiting = (self.caller_waiting + "\n" if self.caller_waiting else "") + text
+                self.caller_waiting.append(item)
                 self.waiting_uids.append(e.uid)
                 self.dropping = True
                 if self.fork_kind != "pickup":
@@ -609,7 +668,8 @@ class Line:
                 # nothing of it is spoken (written as not said, told once with the caller's words) and the caller's words are answered from
                 # the read it cached (2.2 s in one call, where the interrupt came before the copy was up and was ignored).
             else:
-                self._send_fork(text, "caller", uids=(self.turn_uids if unanswered else []) + [e.uid])
+                text = self._build_caller_turn([item], prior)
+                self._send_fork(text, "caller", uids=(self.turn_uids if prior else []) + [e.uid], caller_words=[clean_words])
         except (RuntimeError, OSError) as x:
             self.feed(C.PostFailed(e.uid, f"the talker: {type(x).__name__}"))
             return
@@ -623,7 +683,7 @@ class Line:
         self.notes, self.never = [], []
         return notes
 
-    def _send_fork(self, text, kind, uids=()):
+    def _send_fork(self, text, kind, uids=(), caller_words=None):
         saved_notes, saved_never = list(self.notes), list(self.never)
         notes = self._owed_notes()
         if kind == "caller" and getattr(self.talker, "pre_turn", None) is not None:
@@ -649,8 +709,15 @@ class Line:
         self.turn_uids, self.turn_said, self.turn_open = list(uids), 0, True
         self.telemetry.sent(self.fork_turn, kind, self.clock())
         if kind == "caller":
-            words = [w for w in text.split("(phone rule:")[0].strip().splitlines() if not w.startswith("(call note")]
-            self.last_caller = (self.fork_turn, " ".join(words[1:]) or " ".join(words))
+            if caller_words is None:
+                words = [w for w in text.split("(phone rule:")[0].strip().splitlines() if not w.startswith("(call note")]
+                joined = " ".join(words[1:]) or " ".join(words)
+            else:
+                joined = " ".join(w for w in caller_words if w)
+            self.unanswered_caller = [(t, w) for t, w in self.unanswered_caller if not self._answered(t)]
+            if joined:
+                self.unanswered_caller.append((self.fork_turn, joined))
+            self.last_caller = (self.fork_turn, joined)
         self.unended.append(self.fork_turn)
 
     def _owner(self):
@@ -832,6 +899,7 @@ class Line:
             else:
                 if self.fork_kind == "pickup" and self.pickup == "reading":
                     self.pickup = f"failed: the copy stopped ({x})" if x in ("exited", "lost") else "done"
+                was_silent_caller = self._needs_silent_nudge(x)
                 self.telemetry.turn_end(self._owner(), x, self.clock())
                 self.unended.clear()    # (the copy tells one end for a running turn and what it took in meanwhile)
                 self._raise_flag()
@@ -842,11 +910,14 @@ class Line:
                     self.call_rec.add("my turn ended", x)
                 if x == "limited":
                     self._switch_talker()
+                elif was_silent_caller:
+                    self._nudge_silent_caller()
         if self.caller_waiting and self.fork is not None and self.fork.alive and not self.fork.in_turn and not self.turn_open:
-            text, self.caller_waiting = self.caller_waiting, None      # (the caller's words that waited for the turn before to end)
+            items, self.caller_waiting = self.caller_waiting, []      # (the caller's words that waited for the turn before to end)
             uids, self.waiting_uids = self.waiting_uids, []
+            text = self._build_caller_turn(items, self._unanswered_words())
             try:
-                self._send_fork(text, "caller", uids=uids)
+                self._send_fork(text, "caller", uids=uids, caller_words=[w for _, _, w in items])
             except (RuntimeError, OSError) as err:
                 for uid in uids:
                     self.feed(C.Lost(uid, f"the talker: {type(err).__name__}"))
@@ -865,7 +936,7 @@ class Line:
         self.turn_uids = []                 # (the turn is over)
         if self.fork is None or not self.fork.alive:
             lost += self.waiting_uids
-            self.caller_waiting, self.waiting_uids = None, []
+            self.caller_waiting, self.waiting_uids = [], []
         for uid in lost:
             self.feed(C.Lost(uid, f"the copy stopped ({subtype})"))
 
