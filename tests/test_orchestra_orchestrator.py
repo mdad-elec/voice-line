@@ -199,6 +199,19 @@ class Tools(Base):
         self.assertIn("· ", log)                                # (its tool call)
         self.assertEqual(log.count("■ turn finished"), 2)
 
+    def test_search_sessions_finds_a_message_a_session_sent_in_a_tool_call_newest_first(self):
+        # (mdad 2026-12-12: the line could not read out the Telegram message a trading session had sent him)
+        rows = [{"type": "user", "timestamp": "2026-12-11T20:00:00Z", "message": {"role": "user", "content": "push the runner"}},
+                {"type": "assistant", "timestamp": "2026-12-11T20:01:00Z", "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "name": "Bash", "input": {"command": "openclaw message send --message 'Shadow GO for the minimal core'"}}]}},
+                {"type": "api-request-blob", "timestamp": "2026-12-11T20:02:00Z", "content": "a raw copy: GO for the minimal core"}]
+        write_jsonl(self.home / ".claude/projects/-w-bot" / "11111111-2222-3333-4444-555555555555.jsonl", rows)
+        ans = self.orch.call("search_sessions", {"query": "minimal core", "since": "30d"})
+        self.assertIn("1 match", ans)
+        self.assertIn("Shadow GO for the minimal core", ans)
+        self.assertIn("tool call Bash", ans)
+        self.assertIn("nothing", self.orch.call("search_sessions", {"query": "zebra quokka"}))
+
     def test_show_session_opens_a_window_for_any_session_once_with_its_recent_exchanges(self):
         from voice_line.orchestra import follow as FW
         opened = []
