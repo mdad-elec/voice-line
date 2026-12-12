@@ -90,15 +90,40 @@ def asked_you(evs):
 
 
 OPTION = re.compile(r"^\s*(?:([❯›>])\s*)?(\d{1,2})[.)]\s+(\S.*?)\s*$")
-_BLOCKING_PATTERNS = (
-    (re.compile(r"(\d+\s+new\s+MCP\s+servers?\s+found[^\n]*)", re.I), None),
-    (re.compile(r"(space to select\s*[·•]\s*esc to reject all)", re.I), "MCP server selection prompt"),
-    (re.compile(r"(Quick safety check:\s*Is this a project you created or one you trust[^\n]*)", re.I), "workspace trust prompt"),
-    (re.compile(r"(Do you trust the files in this folder[^\n]*|Trust this folder[^\n]*|Yes,\s*I trust this folder[^\n]*|workspace trust[^\n]*)", re.I), "workspace trust prompt"),
-    (re.compile(r"(Requesting permission for:[^\n]*)", re.I), None),
-    (re.compile(r"(Run this command\?)", re.I), None),
-    (re.compile(r"(Do you want to (?:proceed|run|allow)[^\n]*)", re.I), None),
+_HRULE = re.compile(r"^[─━═▔\-]{10,}$")
+_MODAL_CHOICE_PREFIX = re.compile(
+    r"^[❯›>]\s*(?:\d{1,2}[.)]\s|\[[✔✓xX ]\]|no,\s*(?:exit|i don)|yes,\s*(?:i trust|proceed|run|allow)|"
+    r"exit claude code\b|change login\b|copy to\b)",
+    re.I,
 )
+_BLOCKING_PATTERNS = (
+    (re.compile(r"^\s*(\d+\s+new\s+MCP\s+servers?\s+found[^\n]*)", re.I | re.M), None),
+    (re.compile(r"^\s*(space to select\s*[·•]\s*esc to reject all)\s*$", re.I | re.M), "MCP server selection prompt"),
+    (re.compile(r"^\s*(Quick safety check:\s*Is this a project you created or one you trust[^\n]*)", re.I | re.M), "workspace trust prompt"),
+    (re.compile(r"^\s*(?:[❯›>]\s*)?(?:\d{1,2}[.)]\s*)?(Do you trust the files in this folder[^\n]*|Yes,\s*I trust this folder)\s*$", re.I | re.M), "workspace trust prompt"),
+    (re.compile(r"^\s*(This session belongs to another account)\s*$", re.I | re.M), "this session belongs to another account"),
+    (re.compile(r"^\s*(Requesting permission for:[^\n]*)", re.I | re.M), None),
+    (re.compile(r"^\s*(Run this command\?)\s*$", re.I | re.M), None),
+    (re.compile(r"^\s*(Do you want to (?:proceed|run|allow)[^\n]*\?)\s*$", re.I | re.M), None),
+)
+
+
+def _at_chat_input(screen):
+    """True when the bottom of `screen` clearly shows the CLI's normal bordered chat input box (e.g. Claude Code or
+    Antigravity `──── / > ... / ────`), meaning any prompt-like words above it are conversation history, NOT a modal."""
+    lines = [ln.strip() for ln in (screen or "").splitlines() if ln.strip()]
+    bottom = lines[-10:]
+    for i in range(len(bottom) - 2):
+        if not _HRULE.match(bottom[i]):
+            continue
+        first = bottom[i + 1]
+        if not (first and first[0] in ("❯", "›", ">")) or _MODAL_CHOICE_PREFIX.match(first):
+            continue
+        # Look for the closing horizontal rule of the input box within the next 1..4 non-empty lines
+        for j in range(i + 2, min(len(bottom), i + 6)):
+            if _HRULE.match(bottom[j]):
+                return True
+    return False
 
 
 def options(screen):
@@ -139,14 +164,17 @@ def blocking_prompt(screen):
     """If `screen` shows an interactive startup modal or permission prompt that would eat typed chat text,
     return a short description of it; otherwise None."""
     s = (screen or "").strip()
-    if not s:
+    if not s or _at_chat_input(s):
         return None
-    tail = "\n".join(s.splitlines()[-35:])
+    tail = "\n".join(s.splitlines()[-22:])
     for pat, label in _BLOCKING_PATTERNS:
         m = pat.search(tail)
         if m:
             return label or " ".join(m.group(1).split())[:120]
-    if options(tail) and ("esc to cancel" in tail.lower() or "↑/↓" in tail):
+    opts = options(tail)
+    bottom = "\n".join(s.splitlines()[-12:]).lower()
+    if (len(opts) >= 2 and opts[0][0] == "1" and opts[1][0] == "2"
+            and ("esc to cancel" in bottom or "enter to confirm" in bottom or "esc to exit" in bottom or "↑/↓" in bottom)):
         return "an interactive permission or selection prompt"
     return None
 
@@ -155,7 +183,7 @@ def startup_clear_keys(screen):
     """If `screen` shows a known CLI startup dialog (workspace trust or project MCP approval) blocking a freshly opened
     window, return `(label, keys_tuple)` to clear it safely; otherwise None. Never matches tool-execution permission prompts."""
     s = (screen or "").strip()
-    if not s:
+    if not s or _at_chat_input(s):
         return None
     tail_lines = s.splitlines()[-35:]
     tail = "\n".join(tail_lines)

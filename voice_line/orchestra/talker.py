@@ -48,10 +48,12 @@ PICKUP = ("(call note: the call has started (call {call}). The caller is on the 
           "seed («New since the last call you heard»), in its order: replies and reports written to the watched folders and "
           "work that finished WITH A RESULT first, then work waiting on them, work that failed, work that stopped "
           "unfinished (when it stopped and what was left), what else finished, then what is running now; naming each piece "
-          "of work by what it is about, then I offer more. For finished work WITH A RESULT: if its excerpt is marked "
-          "truncated or ends with '…', I call read_session for its last turn FIRST, then give a faithful, complete "
-          "spoken summary covering every major fix, finding, verdict, and open caveat — never omit half the work or "
-          "reduce a multi-part report to a thin misleading fragment. Only when every list there says none do I say "
+          "of work by what it is about, then I offer more. When multiple jobs finished, I open with ONE headline sentence "
+          "naming ALL of them before going through each in turn, so none gets buried. For finished work WITH A RESULT: if "
+          "its excerpt is marked truncated or ends with '…', I call read_session for its last turn FIRST, then give a "
+          "crisp, faithful spoken summary in plain prose (no markdown bold, no bullets, no backticks; 2 to 4 sentences per "
+          "job) covering every major fix, finding, verdict, and open caveat — never omit a finished job or reduce a "
+          "multi-part report to a misleading fragment. Only when every list there says none do I say "
           "nothing new happened. \"Nothing is running\" never stands alone: if work stopped unfinished, I say so in the "
           "same breath.)")
 PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)

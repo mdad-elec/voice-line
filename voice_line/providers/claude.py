@@ -55,13 +55,23 @@ _URL_BARE = re.compile(r"(?:https?://|www\.)\S+")
 _EMPTY_SOURCES = re.compile(r"(?i)\b(?:sources|references)\s*:\s*[.,;:\s]*$")
 
 
+_MD_LINK = re.compile(r"\[([^\]]+)\]\((?:https?://|file:///)[^)]+\)")
+
+
 def clean_spoken(sentence):
-    """Strip URLs, web-search Sources blocks, and markdown link residue so TTS never spells out links aloud."""
-    s = _SOURCES_TAIL.sub("", sentence or "")
+    """Strip URLs, web-search Sources blocks, and markdown formatting so TTS reads clean natural prose."""
+    s = _MD_LINK.sub(r"\1", sentence or "")
+    s = _SOURCES_TAIL.sub("", s)
     s = _URL_PAREN.sub("", s)
     s = _URL_BARE.sub("", s)
     s = re.sub(r"\(\s*\)", "", s)
     s = _EMPTY_SOURCES.sub("", s)
+    # Strip markdown emphasis, inline code backticks, leading bullets and heading hashes
+    s = re.sub(r"^\s*#{1,6}\s+", "", s)
+    s = re.sub(r"^\s*[-*•]\s+", "", s)
+    s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+    s = re.sub(r"__([^_]+)__", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
     s = re.sub(r"\s+([,.;:!?])", r"\1", s)
     s = re.sub(r"[,;]\s*[,;]+", ",", s)
     return " ".join(s.split()).strip(" ,;:")

@@ -573,6 +573,54 @@ class DidntCatchVisibilityAndDesk(unittest.TestCase):
                 self.assertTrue(any(item in u for u in updates))
             o.close()
 
+    def test_blocking_prompt_never_false_triggers_on_chat_output_above_idle_input_box(self):
+        from voice_line.orchestra import waiting as W
+        # Exact live Antigravity idle screen from call c18f09885fb4ae610 that falsely blocked send_message 6 times!
+        agy_idle_with_report = (
+            "2. Opened windows getting stuck on startup prompts (MCP servers / workspace trust)\n"
+            "   - detects Quick safety check... ❯ No, exit / Yes, I trust this folder\n"
+            "   - prevents 4 new MCP servers found in this project\n"
+            "4. Faithful spoken summaries of finished work\n"
+            "   • Git: Committed locally on branch fix/call-regressions-20261212.\n"
+            "────────────────────────────────────────────────────────────────────────────\n"
+            "> \n"
+            "────────────────────────────────────────────────────────────────────────────\n"
+            "esc to cancel                                   auto · Gemini 4 Neon · xhigh\n"
+        )
+        self.assertIsNone(W.blocking_prompt(agy_idle_with_report))
+        self.assertIsNone(W.startup_clear_keys(agy_idle_with_report))
+        # Even without a bordered input box, a single stray numbered item ("4. ...") + footer must NOT trigger
+        stray_numbered = "4. Faithful spoken summaries of finished work\nesc to cancel\n"
+        self.assertIsNone(W.blocking_prompt(stray_numbered))
+        # Real cross-account modal (exact live vl-claude-38736d2a screen) IS detected
+        other_account = (
+            "▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔\n"
+            "  This session belongs to another account\n"
+            "  Started as    another account\n"
+            "  Logged in as  agent@designershaik.com\n"
+            "  ❯ Exit Claude Code\n"
+            "    Change login\n"
+            "    Copy to agent@designershaik.com and continue\n"
+            "  enter to confirm · esc to exit\n"
+        )
+        self.assertEqual(W.blocking_prompt(other_account), "this session belongs to another account")
+        self.assertIsNone(W.startup_clear_keys(other_account))
+
+    def test_clean_spoken_strips_markdown_bold_bullets_headings_and_backticks(self):
+        from voice_line.providers import claude as PC
+        self.assertEqual(
+            PC.clean_spoken("**Search listing (soutalumma.net):** All fixed."),
+            "Search listing (soutalumma.net): All fixed.",
+        )
+        self.assertEqual(
+            PC.clean_spoken("- Made-up addresses like `/page/3` now return not found."),
+            "Made-up addresses like /page/3 now return not found.",
+        )
+        self.assertEqual(
+            PC.clean_spoken("### Summary [desk.py](file:///Users/me/desk.py)"),
+            "Summary desk.py",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
