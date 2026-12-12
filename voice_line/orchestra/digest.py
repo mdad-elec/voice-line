@@ -25,6 +25,7 @@ PER_SESSION = 8             # a session's newest consequential lines in its dige
 BIG = ("pr", "commit", "push", "merge", "deploy")
 RESULT_CUT = 300            # a tool result in a page of read_session
 TURN_CUT = 4000             # ... in one whole turn (at=)
+UNLIMITED = 10 ** 9         # a read asked for with no limit (chars=0)
 READ_MAX_CHARS = 16000      # hard character budget for a multi-turn read_session page (~4k tokens)
 QUIET_REPLIES = {"NO_REPLY", "HEARTBEAT_OK"}     # a routine check's "nothing to say": not news
 # The line's own nudge to a session it runs ("your background work is still running", runs.BG_WAIT) starts a turn whose
@@ -77,10 +78,11 @@ def failed_end(t):
     return f"ended on a failed {what}: {X.clip(r.get('text') or '', 120)}{more}"
 
 
-def unfinished(evs, now, stall_s=STALL_S):
+def unfinished(evs, now, stall_s=None):
     """What a session left unfinished -> [line]: its last turn stopped without ending and has been quiet longer than
     `stall_s` (the process died, hung or was interrupted mid-work), and background work it started (an agent, a
     background command) that never came back, or whose last notice says it is still waiting on its own work."""
+    stall_s = STALL_S if stall_s is None else stall_s
     out = []
     ts_ = X.turns(evs)
     if ts_ and (ts_[-1]["user"] or ts_[-1]["said"] or ts_[-1]["tools"]) and not ts_[-1]["ended"] \
@@ -334,13 +336,26 @@ class Digester:
             return []
         return [f"  its recent turns in full ({len(blocks)} of {len(ex)}):"] + [ln for b in blocks for ln in b]
 
-    def render(self, since, budget_tokens=4000, now=None):
+    def render(self, since, budget_tokens=4000, now=None, card_of=None):
+        """The seed's part from the sessions: the head (what is new since `since`), then each active session's digest,
+        or its live state card when `card_of` is given (orchestra.seed = "cards": card_of(key, now) -> text)."""
         now = self.orch.clock() if now is None else now
         with self.mu:
             ks = self.keys()
             clis = {k[0] for k in ks}
             writers = {c: self.orch._writers(c) for c in clis}
-            ds = [d for d in (self.digest(k, since, now, writers=writers) for k in ks) if d]
+            ds = []
+            for k in ks:
+                d = self.digest(k, since, now, writers=writers)
+                if d and card_of is not None:
+                    try:
+                        c = card_of(k, now)
+                    except Exception:  # noqa: BLE001 (its digest, then)
+                        c = None
+                    if c:
+                        d = (d[0], d[1], c.splitlines())
+                if d:
+                    ds.append(d)
             head = self.news(ks, since, now, writers)
         self.last_head = [f"(at the pick-up of {X.hm(now)})"] + head
         ds.sort(key=lambda d: (-d[0], -d[1]))
@@ -354,9 +369,12 @@ class Digester:
                 kept.append(ln)
                 size += len(ln) + 1
             head = kept
-        out = head + [f"## Active and recent sessions: what each did since the last call ({X.hm(since)}; now {X.hm(now)})",
-                      "From each session's own transcript, running and most consequential first. read_session for the "
-                      "whole story (since=, full=true)."]
+        out = head + ([f"## Active and recent sessions: their state cards ({X.hm(since)} to {X.hm(now)})",
+                       "Each card as of the pick-up, every line with its time; running and most consequential first. "
+                       "read_cards for a card now, read_session for the whole story."] if card_of is not None else
+                      [f"## Active and recent sessions: what each did since the last call ({X.hm(since)}; now {X.hm(now)})",
+                       "From each session's own transcript, running and most consequential first. read_session for the "
+                       "whole story (since=, full=true)."])
         shown = 0
         used = sum(len(x) + 1 for x in out)
         for _w, _last, lines in ds:
@@ -575,7 +593,8 @@ def session_events(orch, cli, sid, since, meta=None):
     return X.events(cli, s.path, since)
 
 
-def read(orch, cli, sid, turns=6, since=None, before=None, full=False, at=None, meta=None, max_chars=READ_MAX_CHARS):
+def read(orch, cli, sid, turns=6, since=None, before=None, full=False, at=None, meta=None, max_chars=None):
+    max_chars = READ_MAX_CHARS if max_chars is None else max_chars
     now = orch.clock()
     start = X.since_arg(since, now) if since else None
     end = X.since_arg(before, now) if before else None
@@ -602,13 +621,14 @@ def read(orch, cli, sid, turns=6, since=None, before=None, full=False, at=None, 
             next((t for t in all_turns if t["at"] >= one), None)
         if hit is None:
             return out + [f"no turn at {X.iso(one)}"]
-        return out + _turn(hit, full=True, cut=TURN_CUT)
+        return out + _turn(hit, full=True, cut=UNLIMITED if max_chars >= UNLIMITED else TURN_CUT)
     ex = [t for t in all_turns if X.is_exchange(t) and (end is None or t["at"] < end)]
     total = len(ex)
     page = ex if start is not None and end is None and len(ex) <= turns * 4 else ex[-turns:]
     blocks, used = [], 0
+    whole = max_chars >= UNLIMITED          # (chars=0: nothing in the page is cut)
     for t in reversed(page):
-        block = _turn(t, full=full, cut=RESULT_CUT)
+        block = _turn(t, full=full, cut=UNLIMITED if whole else RESULT_CUT)
         bchars = sum(len(ln) + 1 for ln in block)
         if blocks and max_chars and used + bchars > max_chars:
             break
@@ -630,7 +650,8 @@ def read(orch, cli, sid, turns=6, since=None, before=None, full=False, at=None, 
 
 
 def _turn(t, full, cut):
-    out = [f"[{X.iso(t['at'])}] " + (f"user: {X.clip(t['user'], 600 if cut <= RESULT_CUT else 4000)}" if t["user"]
+    whole = cut >= UNLIMITED
+    out = [f"[{X.iso(t['at'])}] " + (f"user: {t['user'] if whole else X.clip(t['user'], 600 if cut <= RESULT_CUT else 4000)}" if t["user"]
                                       else "(it went on by itself)")]
     for e in t["bg"]:
         out.append(f"  background {e['status']}: {X.clip(e['summary'], 200)}" + (f" — {X.clip(e['result'], cut)}"
@@ -638,7 +659,8 @@ def _turn(t, full, cut):
     if full:
         for e in t["tools"]:
             r = t["results"].get(e["id"])
-            out.append(f"  → {e['name']}: {X.clip(e['cmd'] or e['path'] or e['what'], 300)}")
+            what = e['cmd'] or e['path'] or e['what']
+            out.append(f"  → {e['name']}: {what if whole else X.clip(what, 300)}")
             if r is not None:
                 text = " ".join((r["text"] or "").split())
                 more = f" (+{len(text) - cut} chars: at={X.iso(t['at'])})" if len(text) > cut else ""
@@ -648,7 +670,7 @@ def _turn(t, full, cut):
         out.append(f"  [{len(t['tools'])} tool calls: {said.split(', ', 1)[1] if ', ' in said else 'reads and lookups'}]")
     if t["said"]:
         said = "\n".join(t["said"])
-        out.append(f"  it: {X.clip(said, 600) if cut <= RESULT_CUT else said[:8000]}")
+        out.append(f"  it: {said if whole else X.clip(said, 600) if cut <= RESULT_CUT else said[:8000]}")
     if not t["ended"]:
         out.append("  (turn not ended)")
     return out

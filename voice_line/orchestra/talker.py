@@ -17,6 +17,10 @@ from . import guide as G
 from . import index as ix
 from . import orchestrator as O
 from . import outside as OU
+from . import cards as CD
+from . import desk as DK
+from . import search as SR
+from . import tuning
 
 PROMPT = pathlib.Path(__file__).resolve().parent.parent / "prompts" / "orchestra.md"
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -50,6 +54,17 @@ PICKUP = ("(call note: the call has started (call {call}). The caller is on the 
 PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)
 
 
+def prompt_path(value):
+    """orchestra.prompt_file -> a path, or None (the packaged orchestra.md): a bare name is a packaged prompt."""
+    value = str(value or "").strip()
+    if not value:
+        return None
+    p = pathlib.Path(value).expanduser()
+    if not p.is_absolute() and len(p.parts) == 1 and (PROMPT.parent / p).exists():
+        return PROMPT.parent / p
+    return p
+
+
 class NoDoor:
     """No working session in this mode: always there, nothing to post into, no record."""
 
@@ -66,7 +81,7 @@ class NoDoor:
         return None
 
 
-def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, caller_name=""):
+def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, caller_name="", cards=None):
     """The talker's instructions, how the CLIs and tools work, the index (the last refresh; never built on the call path
     unless none was built yet), and the digests of the sessions active since `since` (the previous call's end)."""
     prompt = pathlib.Path(prompt_file) if prompt_file else PROMPT
@@ -78,7 +93,9 @@ def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, 
             digester.start_call()
             orch.driven.clear()
             orch.flagged.clear()
-            parts.append(digester.render(since, digest_tokens))
+            if hasattr(orch, "call_start"):
+                orch.call_start()
+            parts.append(digester.render(since, digest_tokens, card_of=cards.card if cards is not None else None))
         else:
             parts.append("## Active and recent sessions\n(still being read as the line starts: use read_session.)")
     return "\n\n".join(parts)
@@ -128,18 +145,40 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     """-> (orchestrator, bridge, TalkerConfig) for the server. inbox_post: how a message reaches a Claude Code session open
     in a terminal (the server's hand-off for session.id; default: its inbox)."""
     from ..providers import claude
+    prompt_file = prompt_file or prompt_path(cfg.orchestra.prompt_file)
+    log(f"orchestra prompt: {prompt_file or PROMPT}")
+    log("orchestra limits: " + ", ".join(f"{k}={v}" for k, v in tuning.apply(cfg).items()))
+    oc_db = cfg.orchestra.openclaw_db
+    SR.OPENCLAW_DB = str(pathlib.Path(oc_db).expanduser()) if oc_db else ""
+    windows = cfg.orchestra.windows if cfg.orchestra.show_sessions else "off"
+    desk = DK.Desk(log=log) if windows == "real" else None
+    if desk is not None and not desk.ready():
+        log("orchestra.windows = real, but tmux is not on this machine: session windows follow the log instead")
+        desk, windows = None, "log"
     orch = O.Orchestrator(pathlib.Path(state) / "orchestra", clis=tuple(cfg.orchestra.clis), on_update=on_update,
                           on_busy=wake, read_turns=cfg.orchestra.read_turns, index_tokens=cfg.orchestra.index_tokens,
                           recent_days=cfg.orchestra.recent_days, quiet_s=cfg.orchestra.session_quiet_s, inbox_post=inbox_post,
                           attest=cfg.handoff.attest, on_event=on_event,
                           follow=(FW.Follow(pathlib.Path(state) / "orchestra" / "follow", log=log)
-                                  if cfg.orchestra.show_sessions else None))
+                                  if windows == "log" else None), desk=desk)
+    orch.memory_on, orch.verify_on = cfg.orchestra.memory, cfg.orchestra.verify
+    orch.adopt_runs = cfg.orchestra.adopt_runs
     sock = pathlib.Path(state) / "orchestra" / "tools.sock"
     br = B.Bridge(orch, sock).start()
     orch.start_refresh()
     hours = cfg.orchestra.digest_hours
     digester = DG.Digester(orch, hours, cfg.orchestra.active_tokens)
     orch.digester = digester
+    cards = None
+    if cfg.orchestra.cards:
+        cards = CD.Cards(digester, orch, pathlib.Path(state) / "orchestra" / "cards").start(cfg.orchestra.cards_every_s)
+        orch.cards = cards
+        atexit.register(cards.close)
+    seed_cards = cards if cfg.orchestra.seed == "cards" else None
+    if orch.adopt_runs:
+        n = orch.adopt()
+        if n:
+            log(f"orchestra: picked {n} run(s) back up after the restart")
     if on_tool is not None:
         orch.on_tool = on_tool
     if cfg.orchestra.watch_folders or "codex" in cfg.orchestra.clis or shutil.which("codex"):
@@ -152,12 +191,13 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     calls = pathlib.Path(state) / "calls"
     common = dict(calls_dir=calls, wake=wake, turn_rule=TURN_RULE, pickup=lambda call: pickup(call, calls),
                   update_head=UPDATE_HEAD, update_rule=UPDATE_RULE, work_busy=orch.busy, show_own_tools=True,
-                  session_title=orch.title_of)
+                  session_title=orch.title_of, pre_turn=orch.fresh_check if cfg.orchestra.verify else None)
 
     def text(call):
         t0 = time.monotonic()
         since = max(last_call_end(calls, call, hours * 3600), orch.clock() - hours * 3600)
-        t = seed(orch, prompt_file, since, digester, cfg.orchestra.digest_tokens, caller_name=cfg.line.caller_name)
+        t = seed(orch, prompt_file, since, digester, cfg.orchestra.digest_tokens, caller_name=cfg.line.caller_name,
+                 cards=seed_cards)
         log(f"orchestra seed: {ix.tokens(t)} tokens, built in {time.monotonic() - t0:.2f} s")
         return t
     def maker(prov, mdl):

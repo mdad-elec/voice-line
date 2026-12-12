@@ -40,7 +40,6 @@ TURN_END_WAIT_S = config.settings().copy.turn_end_wait_s           # the longest
 RETRY_NOTE = "(call note: my previous reply did not reach the caller. I answer their last message now.)"
 QUIET_S = claude.QUIET_S      # a turn whose process puts out nothing at all for this long has hung: ended as one that died
 SAVED_CHECK_S = config.settings().copy.saved_check_s             # the longest the retry waits to read the copy's saved session; past it, the caller's words are sent again
-SMALLEST = "gpt-6-luna"         # `codex debug models`: "Fast and affordable model for easier tasks" (current generation)
 
 
 def _write_prompt(p, text):

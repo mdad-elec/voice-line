@@ -136,6 +136,56 @@ SCHEMA = [
         "session_quiet_s": S(900.0, "float", "s", "A turn of a session the talker runs that puts out nothing at all for this "
                              "long has hung and is ended. Long, because one slow command (a build, a test run, a remote check) "
                              "can be silent for minutes; the talker's own bound is copy.silent_turn_s."),
+        "windows": S("real", "real|log|off", "", "How a session the talker runs or shows appears on the screen. real: its "
+                     "CLI's own interactive screen, resumed, in a Terminal window (inside tmux, so the line can type, press "
+                     "keys and read it; the caller types there too); a headless turn that is running hands over to it when "
+                     "it ends. log: a read-only window that follows its transcript. off: no windows. real needs tmux; "
+                     "without it, log is used."),
+        "window_wait_s": S(20.0, "float", "s", "A session's real window must hold the session within this long, else it "
+                           "runs without one."),
+        "adopt_runs": S(True, "bool", "", "Headless runs survive a restart of the line: their output goes to a file "
+                        "(not a pipe), a registry lists them, and the restarted line picks each one back up (follows it to "
+                        "its end, tells the call, queues messages for its next turn). Off: a restart stops them."),
+        "cards": S(True, "bool", "", "A live state card per active session (goal, last verdict and when, what it does "
+                   "now, what waits on the caller, the last message it sent him, its last write), rewritten after every "
+                   "turn of every session by the watcher, every card line with its time; older verdicts are marked "
+                   "superseded. The talker reads them with read_cards."),
+        "cards_every_s": S(10.0, "float", "s", "Between calls, the cards are brought up to date this often (during a call, "
+                           "every orchestra.watch_s)."),
+        "seed": S("cards", "cards|digests", "", "What the talker's pick-up seed carries about the sessions: cards (the "
+                  "live state cards, short and current) or digests (the older, longer summaries since the last call)."),
+        "verify": S(True, "bool", "", "Verify-before-speak, in code: before each of the caller's turns goes to the talker, "
+                    "every session the call has touched whose transcript was written after the talker last read it is "
+                    "named in a note (when it changed, when the talker last read it), so it reads again before stating "
+                    "that session's state."),
+        "memory": S(True, "bool", "", "The talker's working memory for the call: what it read of which session and up to "
+                    "when (kept by the line), and notes it keeps itself (remember / recall tools). Cleared at each call."),
+        "openclaw_db": S("", "path", "", "The OpenClaw agent database (openclaw-agent.sqlite): search_sessions also "
+                         "searches its transcripts (Telegram and other channel conversations, cron runs). Empty: not "
+                         "searched."),
+        "prompt_file": S("", "path", "", "The talker's instructions in this mode. Empty: the packaged prompts/orchestra.md; a "
+                         "bare name (orchestra-v2.md) is one of the packaged prompts; else a path."),
+    }),
+    ("limits", "Sizes and times the talker's tools and the seed work with (none of them is fixed in the code)", {
+        "text_cut": S(600, "int", "chars", "A session's message in an update is cut here (the rest: read_session)."),
+        "read_max_chars": S(16000, "int", "chars", "A read_session page (several turns) stops at this many characters. "
+                            "0: no limit. One read can ask for more with chars=."),
+        "result_cut": S(300, "int", "chars", "A tool result in a read_session page is cut here (one turn whole: "
+                        "limits.turn_cut; chars=0 on a read: nothing is cut)."),
+        "turn_cut": S(4000, "int", "chars", "A tool result in one whole turn (read_session at=) is cut here."),
+        "read_turns_active": S(12, "int", "", "Exchanges read_session gives by default for an active session."),
+        "active_s": S(1800.0, "float", "s", "A session written to within this is active (read deep, digest deep)."),
+        "stall_s": S(900.0, "float", "s", "A turn quiet this long without an end has stopped unfinished."),
+        "digest_lines": S(8, "int", "", "A session's newest consequential lines in its digest."),
+        "card_items": S(6, "int", "", "Recent consequential lines on a state card."),
+        "index_read_limit": S(400, "int", "", "Per CLI, the newest sessions whose files are read for the index."),
+        "search_tail_mb": S(6.0, "float", "MB", "search_sessions reads this much of the end of each transcript. 0: all."),
+        "search_excerpt": S(700, "int", "chars", "The length of each search hit's excerpt."),
+        "search_per_session": S(2, "int", "", "At most this many hits per session (so one busy session does not hide "
+                                "the rest). 0: no limit."),
+        "search_max": S(25, "int", "", "The most hits one search returns."),
+        "search_since": S("2d", "str", "", "How far back search_sessions looks by default (6h, 2d, 7d…)."),
+        "freshness_per_session": S(3, "int", "", "The freshness check's newer findings per session."),
     }),
     ("handoff", "The hand-off: how what the line passes on reaches the working session, and the watch over it "
                 "(docs/handoff.md)", {

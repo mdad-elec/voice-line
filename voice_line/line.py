@@ -626,6 +626,13 @@ class Line:
     def _send_fork(self, text, kind, uids=()):
         saved_notes, saved_never = list(self.notes), list(self.never)
         notes = self._owed_notes()
+        if kind == "caller" and getattr(self.talker, "pre_turn", None) is not None:
+            try:
+                fresh = self.talker.pre_turn()
+            except Exception:  # noqa: BLE001 (a check that fails never holds the caller's words)
+                fresh = ""
+            if fresh:
+                notes.append(fresh)
         if notes:
             text = "\n".join(notes) + "\n" + text
         try:

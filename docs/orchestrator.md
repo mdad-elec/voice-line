@@ -240,6 +240,29 @@ did on the same topic, from the digester's events (the last `orchestra.digest_ho
 The talker's rule (prompts/orchestra.md, "What is true"): newer facts first, say the answer came before them, offer to
 have it checked again, and on the caller's word send the newer fact to the session that answered.
 
+## 5b. Live state, the call's memory, restarts (2026-12-12)
+
+- **State cards** (`cards.py`, `orchestra.cards`, `cards_every_s`): one short card per followed session, rebuilt from its
+  transcript every few seconds and written to `<state>/orchestra/cards/` (0600). Every line carries its time: what it is
+  doing or since when it is idle, its goal, what it was last asked, its last result (marked `SUPERSEDED?` when later turns
+  came after it), what waits on the caller, what stopped unfinished, the last message it sent the caller, its last write.
+  `read_cards` reads them; `orchestra.seed = "cards"` puts them in the seed in place of the longer digests.
+- **Verify before speaking** (`orchestra.verify`): the line remembers, per call, when the talker last read each session
+  (`read_session`, `read_cards`). Before each of the caller's messages it checks those sessions' last write; any that
+  wrote since are named in a `(call note: fresh check: …)` ahead of the caller's words (`TalkerConfig.pre_turn`).
+- **Working memory** (`orchestra.memory`): `remember` / `recall`, kept for the call only.
+- **Restart adoption** (`orchestra.adopt_runs`): a run's output goes to spool files (`<state>/orchestra/spool/`, 0600)
+  and the run is listed in `<state>/orchestra/runs.json`. A run is its own process session, so a restart of the line
+  (launchd included) leaves it running; its input closes with the old line, so it finishes the turn it is on. The next
+  start replays what it wrote meanwhile and follows it to its end (`runs.Adopted`), or tells its end when it finished
+  while the line was down. A message for an adopted run goes in when its turn ends.
+- **Session windows** (`orchestra.windows`: real | log | off): `real` opens each session's own interactive screen in
+  tmux with a Terminal window (`desk.py`); without tmux it falls back to `log`.
+- **Limits** (`[limits]`, `tuning.py`): every size and time the tools and the seed use comes from the configuration;
+  `read_max_chars = 0` and `read_session chars=0` read with no limit. `search_sessions` also searches the OpenClaw agent
+  database when `orchestra.openclaw_db` is set (read-only).
+- **Prompt** (`orchestra.prompt_file`): empty is the packaged `orchestra.md`; `orchestra-v2.md` is the redesign's draft.
+
 ## 6. Answers back into the call
 
 Every run's events become update lines for the talker, delivered between turns when the floor is free (as the working

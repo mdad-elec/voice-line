@@ -135,6 +135,82 @@ model = ""
 # one slow command (a build, a test run, a remote check) can be silent for minutes; the talker's own bound is
 # copy.silent_turn_s. Unit: s. Variable: VOICE_LINE_ORCHESTRA_SESSION_QUIET_S.
 #session_quiet_s = 900.0
+# How a session the talker runs or shows appears on the screen. real: its CLI's own interactive screen, resumed, in a
+# Terminal window (inside tmux, so the line can type, press keys and read it; the caller types there too); a headless
+# turn that is running hands over to it when it ends. log: a read-only window that follows its transcript. off: no
+# windows. real needs tmux; without it, log is used. Variable: VOICE_LINE_ORCHESTRA_WINDOWS.
+#windows = "real"
+# A session's real window must hold the session within this long, else it runs without one. Unit: s. Variable:
+# VOICE_LINE_ORCHESTRA_WINDOW_WAIT_S.
+#window_wait_s = 20.0
+# Headless runs survive a restart of the line: their output goes to a file (not a pipe), a registry lists them, and
+# the restarted line picks each one back up (follows it to its end, tells the call, queues messages for its next
+# turn). Off: a restart stops them. Variable: VOICE_LINE_ORCHESTRA_ADOPT_RUNS.
+#adopt_runs = true
+# A live state card per active session (goal, last verdict and when, what it does now, what waits on the caller, the
+# last message it sent him, its last write), rewritten after every turn of every session by the watcher, every card
+# line with its time; older verdicts are marked superseded. The talker reads them with read_cards. Variable:
+# VOICE_LINE_ORCHESTRA_CARDS.
+#cards = true
+# Between calls, the cards are brought up to date this often (during a call, every orchestra.watch_s). Unit: s.
+# Variable: VOICE_LINE_ORCHESTRA_CARDS_EVERY_S.
+#cards_every_s = 10.0
+# What the talker's pick-up seed carries about the sessions: cards (the live state cards, short and current) or
+# digests (the older, longer summaries since the last call). Variable: VOICE_LINE_ORCHESTRA_SEED.
+#seed = "cards"
+# Verify-before-speak, in code: before each of the caller's turns goes to the talker, every session the call has
+# touched whose transcript was written after the talker last read it is named in a note (when it changed, when the
+# talker last read it), so it reads again before stating that session's state. Variable: VOICE_LINE_ORCHESTRA_VERIFY.
+#verify = true
+# The talker's working memory for the call: what it read of which session and up to when (kept by the line), and notes
+# it keeps itself (remember / recall tools). Cleared at each call. Variable: VOICE_LINE_ORCHESTRA_MEMORY.
+#memory = true
+# The OpenClaw agent database (openclaw-agent.sqlite): search_sessions also searches its transcripts (Telegram and
+# other channel conversations, cron runs). Empty: not searched. Variable: VOICE_LINE_ORCHESTRA_OPENCLAW_DB.
+#openclaw_db = ""
+# The talker's instructions in this mode. Empty: the packaged prompts/orchestra.md; a bare name (orchestra-v2.md) is
+# one of the packaged prompts; else a path. Variable: VOICE_LINE_ORCHESTRA_PROMPT_FILE.
+#prompt_file = ""
+
+# ---- Sizes and times the talker's tools and the seed work with (none of them is fixed in the code)
+[limits]
+# A session's message in an update is cut here (the rest: read_session). Unit: chars. Variable:
+# VOICE_LINE_LIMITS_TEXT_CUT.
+#text_cut = 600
+# A read_session page (several turns) stops at this many characters. 0: no limit. One read can ask for more with
+# chars=. Unit: chars. Variable: VOICE_LINE_LIMITS_READ_MAX_CHARS.
+#read_max_chars = 16000
+# A tool result in a read_session page is cut here (one turn whole: limits.turn_cut; chars=0 on a read: nothing is
+# cut). Unit: chars. Variable: VOICE_LINE_LIMITS_RESULT_CUT.
+#result_cut = 300
+# A tool result in one whole turn (read_session at=) is cut here. Unit: chars. Variable: VOICE_LINE_LIMITS_TURN_CUT.
+#turn_cut = 4000
+# Exchanges read_session gives by default for an active session. Variable: VOICE_LINE_LIMITS_READ_TURNS_ACTIVE.
+#read_turns_active = 12
+# A session written to within this is active (read deep, digest deep). Unit: s. Variable: VOICE_LINE_LIMITS_ACTIVE_S.
+#active_s = 1800.0
+# A turn quiet this long without an end has stopped unfinished. Unit: s. Variable: VOICE_LINE_LIMITS_STALL_S.
+#stall_s = 900.0
+# A session's newest consequential lines in its digest. Variable: VOICE_LINE_LIMITS_DIGEST_LINES.
+#digest_lines = 8
+# Recent consequential lines on a state card. Variable: VOICE_LINE_LIMITS_CARD_ITEMS.
+#card_items = 6
+# Per CLI, the newest sessions whose files are read for the index. Variable: VOICE_LINE_LIMITS_INDEX_READ_LIMIT.
+#index_read_limit = 400
+# search_sessions reads this much of the end of each transcript. 0: all. Unit: MB. Variable:
+# VOICE_LINE_LIMITS_SEARCH_TAIL_MB.
+#search_tail_mb = 6.0
+# The length of each search hit's excerpt. Unit: chars. Variable: VOICE_LINE_LIMITS_SEARCH_EXCERPT.
+#search_excerpt = 700
+# At most this many hits per session (so one busy session does not hide the rest). 0: no limit. Variable:
+# VOICE_LINE_LIMITS_SEARCH_PER_SESSION.
+#search_per_session = 2
+# The most hits one search returns. Variable: VOICE_LINE_LIMITS_SEARCH_MAX.
+#search_max = 25
+# How far back search_sessions looks by default (6h, 2d, 7d…). Variable: VOICE_LINE_LIMITS_SEARCH_SINCE.
+#search_since = "2d"
+# The freshness check's newer findings per session. Variable: VOICE_LINE_LIMITS_FRESHNESS_PER_SESSION.
+#freshness_per_session = 3
 
 # ---- The hand-off: how what the line passes on reaches the working session, and the watch over it (docs/handoff.md)
 [handoff]

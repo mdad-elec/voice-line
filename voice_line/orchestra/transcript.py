@@ -581,9 +581,13 @@ def is_exchange(t):
     return bool(t["user"] or t["said"] or t["tools"] or t["bg"])
 
 
-def running(evs, now=None, fresh_s=900.0):
+RUNNING_FRESH_S = 900.0     # a turn quiet this long without an end is no longer running (limits.stall_s)
+
+
+def running(evs, now=None, fresh_s=None):
     """One line on the running turn (its last tool or words, and since when), or None when its last turn ended or the
     record has been quiet longer than `fresh_s` (a process that died mid-turn writes no end)."""
+    fresh_s = RUNNING_FRESH_S if fresh_s is None else fresh_s
     now = time.time() if now is None else now
     ts_ = turns(evs)
     if not ts_ or ts_[-1]["ended"] or now - ts_[-1]["last"] > fresh_s:
