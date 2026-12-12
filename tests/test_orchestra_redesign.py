@@ -86,6 +86,10 @@ class Tuning(unittest.TestCase):
         self.assertIsNone(CD._sent(tool("rm -f a.js && echo 'no Telegram goes out'")))
         self.assertEqual(CD._sent(tool('openclaw message send --channel telegram --message "Deploy done"')), "Deploy done")
         self.assertTrue(CD._sent(tool("curl -s https://api.telegram.org/bot123:abc/sendMessage -d text=hi")))
+        self.assertIsNone(CD._sent(tool('git commit -m "only real sends (openclaw message send, the Bot API)"')))
+        self.assertIsNone(CD._sent(tool("cat > t.py <<'EOF'\nx = 'openclaw message send --message hi'\nEOF")))
+        self.assertEqual(CD._sent(tool('cd /w && /opt/bin/openclaw message send --message "ok"')), "ok")
+        self.assertIsNone(CD._sent(tool("cd /w && openclaw message send --help 2>&1 | head -30")))
 
 
 class CardsAndMemory(unittest.TestCase):
