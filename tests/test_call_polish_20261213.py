@@ -264,10 +264,21 @@ class PolishPass20261213(unittest.TestCase):
         ft._events()
         self.assertEqual(said, [])
         self.assertFalse(ft.acked)
-        # Slow read tool still gets its opener
+        # Slow read tool still gets its opener on caller turns
         ft.p = FakeProc([ev_read])
         ft._events()
         self.assertEqual(said, ["Let me check."])
+        # Never blurt "Let me check." on pickup or background update turns
+        for kind in ("pickup", "update"):
+            said.clear()
+            ft.acked = False
+            ft.text_seen = False
+            ft.turn_kind = kind
+            ft.p = FakeProc([ev_read])
+            ft._events()
+            self.assertEqual(said, [], f"must not auto-ack on {kind} turn")
+        # Multiline markdown bullets inside a sentence are stripped cleanly
+        self.assertEqual(PC.clean_spoken("I did two things:\n- First item here."), "I did two things: First item here.")
 
 
 class _StubFork:

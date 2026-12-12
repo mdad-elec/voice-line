@@ -95,9 +95,9 @@ def clean_spoken(sentence):
     s = _URL_BARE.sub("", s)
     s = re.sub(r"\(\s*\)", "", s)
     s = _EMPTY_SOURCES.sub("", s)
-    # Strip markdown emphasis, inline code backticks, leading bullets and heading hashes
-    s = re.sub(r"^\s*#{1,6}\s+", "", s)
-    s = re.sub(r"^\s*[-*•]\s+", "", s)
+    # Strip markdown emphasis, inline code backticks, leading bullets and heading hashes (including after newlines)
+    s = re.sub(r"(?m)^\s*#{1,6}\s+", "", s)
+    s = re.sub(r"(?m)^\s*[-*•]\s+", "", s)
     s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
     s = re.sub(r"__([^_]+)__", r"\1", s)
     s = re.sub(r"`([^`]+)`", r"\1", s)
@@ -248,6 +248,7 @@ class ForkTalker:
         self.text_seen = False
         self.p = None
         self.acked = self.ack_spoken = False    # (this turn: the line said its own acknowledgement / then the talker's first)
+        self.turn_kind = "caller"               # set by Line._send_fork: "pickup" | "update" | "caller" | ...
         self._greeted = False                   # (suppress a repeated "Hi mdad." after a tool call in the same turn)
         self.progress_s = TOOL_PROGRESS_S       # silence budget before narrating a chained tool step
         self._last_spoke_at = 0.0
@@ -360,7 +361,8 @@ class ForkTalker:
                             tname, tinp = b.get("name", ""), b.get("input") or {}
                             self.on_tool(tname, tinp)
                             now = time.monotonic()
-                            if self.in_turn and self.progress_s > 0 and now - self._last_spoke_at >= self.progress_s:
+                            if (self.in_turn and self.turn_kind != "update"
+                                    and self.progress_s > 0 and now - self._last_spoke_at >= self.progress_s):
                                 msg = progress_for(tname, tinp)
                                 if msg == self._last_progress:
                                     msg = "Still working on it." if msg != "Still working on it." else ""
@@ -379,6 +381,7 @@ class ForkTalker:
                 e = ev.get("event") or {}
                 cb = e.get("content_block") or {}
                 if (e.get("type") == "content_block_start" and cb.get("type") == "tool_use" and self.in_turn
+                        and self.turn_kind not in ("pickup", "update")
                         and not self.text_seen and not self.acked
                         and not any((cb.get("name") or "").endswith(t) for t in SILENT_TOOLS)):
                     # (a slow tool call comes before any word: say something now, before it runs, not after it with the result)

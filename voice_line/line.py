@@ -695,9 +695,14 @@ class Line:
                 notes.append(fresh)
         if notes:
             text = "\n".join(notes) + "\n" + text
+        prev_turn_kind = getattr(self.fork, "turn_kind", None)
+        if hasattr(self.fork, "turn_kind"):
+            self.fork.turn_kind = kind
         try:
             self.fork.send(text)
         except Exception:
+            if hasattr(self.fork, "turn_kind"):
+                self.fork.turn_kind = prev_turn_kind
             # Restore owed notes on write failure and never leave turn_open wedged
             self.notes[:0] = saved_notes
             self.never[:0] = saved_never
