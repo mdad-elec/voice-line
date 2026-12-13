@@ -20,7 +20,8 @@ license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "mdad-elec" }]
 keywords = [
     "voice", "voice-assistant", "webrtc", "speech-to-text", "text-to-speech", "claude-code", "codex", "opencode",
-    "coding-agents", "orchestration", "local-first",
+    "coding-agents", "orchestration", "local-first", "voice-control", "ai-agents", "antigravity", "hands-free",
+    "speech-recognition",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

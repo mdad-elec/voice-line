@@ -3,8 +3,9 @@
 [![tests](https://github.com/mdad-elec/voice-line/actions/workflows/tests.yml/badge.svg)](https://github.com/mdad-elec/voice-line/actions/workflows/tests.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-**Call your coding agents.** One voice, on your phone or in a browser, that knows and drives every Claude Code, Codex,
-OpenCode and Antigravity session on your machine, with speech handled entirely on your own CPU.
+**Call your coding agents.** Hands-free voice control for AI coding agents: one voice, on your phone or in a browser,
+that knows and drives every Claude Code, Codex, OpenCode and Antigravity session on your machine, with speech-to-text and
+text-to-speech handled entirely on your own CPU.
 
 <p align="center"><img src="docs/assets/demo.gif" alt="A call: the line starts, reads your sessions, and tells you what they did since your last call" width="300"></p>
 
