@@ -35,7 +35,14 @@ from voice_line.orchestra import orchestrator as O  # noqa: E402
 from voice_line.orchestra import search as SR  # noqa: E402
 from voice_line.orchestra import stores as S  # noqa: E402
 from voice_line.orchestra import waiting as W  # noqa: E402
+from voice_line.orchestra import clis as CLIS  # noqa: E402
 from voice_line.providers import claude as CL  # noqa: E402
+
+
+def _needs_cli(cli):
+    """Skip where the real CLI binary is absent (CI runners): send_message checks it is installed before typing."""
+    a = CLIS.adapter(cli)
+    return unittest.skipUnless(a.installed(), f"{a.label} is not installed here")
 
 
 def _tone(hz, secs, amp=8000):
@@ -207,6 +214,7 @@ class BlockingPromptsAndAnswers(unittest.TestCase):
         self.assertIn("permission", W.blocking_prompt(self.AGY_SCREEN).lower())
         self.assertIsNone(W.blocking_prompt("Normal shell output\n> "))
 
+    @_needs_cli("claude")
     def test_send_message_refuses_to_paste_into_blocked_modal(self):
         with tempfile.TemporaryDirectory() as d:
             tgt = self._make_target(self.MCP_SCREEN)
@@ -388,6 +396,7 @@ class DidntCatchVisibilityAndDesk(unittest.TestCase):
         self.assertEqual(len(res), 1)
         self.assertFalse(res[0]["error"])
 
+    @_needs_cli("claude")
     def test_claude_in_terminal_app_prefers_inbox_and_mac_terminal_sends_followup_enter(self):
         from voice_line.orchestra import keys as K
         self.assertIn('delay 0.25\n                            do script "" in t', K._TERMINAL)
@@ -426,6 +435,7 @@ class DidntCatchVisibilityAndDesk(unittest.TestCase):
             self.assertEqual(tgt.typed, [])
             o.close()
 
+    @_needs_cli("agy")
     def test_typed_terminal_retries_enter_and_verifies_turn_started_or_reports_stuck(self):
         # 1. Text sits in input box after first type(), then starts when retry Enter is pressed
         class StickyThenStarts:
