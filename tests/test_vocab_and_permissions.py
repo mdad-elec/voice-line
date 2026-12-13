@@ -38,28 +38,28 @@ class VocabTests(unittest.TestCase):
             self.assertEqual(V.load(p).terms, [])
             ok, _ = V.add("speech-to-text", ["speech detects", "speech the text"], path=p)
             self.assertTrue(ok)
-            V.add("Sout Al Umma", ["south al uma"], path=p)
-            V.add("OpenClaw", ["open claw"], path=p)
-            V.add("rizz", path=p)
+            V.add("Acme Cloud", ["acme loud"], path=p)
+            V.add("ToolBox", ["tool box"], path=p)
+            V.add("jargon", path=p)
             v = V.load(p)
-            self.assertEqual(v.terms, ["speech-to-text", "Sout Al Umma", "OpenClaw", "rizz"])
+            self.assertEqual(v.terms, ["speech-to-text", "Acme Cloud", "ToolBox", "jargon"])
             # Explicit aliases + hyphenated + multi-word proper-noun casing rewrite cleanly
             self.assertEqual(
-                v.apply("fix the speech detects and open claw for sout al umma and speech to text"),
-                "fix the speech-to-text and OpenClaw for Sout Al Umma and speech-to-text",
+                v.apply("fix the speech detects and tool box for acme cloud and speech to text"),
+                "fix the speech-to-text and ToolBox for Acme Cloud and speech-to-text",
             )
             # Plain single-word term does NOT corrupt unrelated English words
             self.assertEqual(v.apply("this is a normal sentence"), "this is a normal sentence")
-            self.assertIn("Sout Al Umma", v.seed_text())
+            self.assertIn("Acme Cloud", v.seed_text())
             self.assertIn("Vocabulary: speech-to-text", v.prompt_text())
             # Adding another alias to an existing term merges cleanly without duplicating
             ok2, _ = V.add("speech-to-text", ["speech stacked"], path=p)
             self.assertTrue(ok2)
             self.assertEqual(V.load(p).apply("the speech stacked part"), "the speech-to-text part")
             # Removing a term removes it immediately on hot reload
-            ok3, _ = V.remove("rizz", path=p)
+            ok3, _ = V.remove("jargon", path=p)
             self.assertTrue(ok3)
-            self.assertNotIn("rizz", V.load(p).terms)
+            self.assertNotIn("jargon", V.load(p).terms)
 
     def test_orchestrator_manage_vocab_tool_and_seed_integration(self):
         with tempfile.TemporaryDirectory() as td:
@@ -283,25 +283,22 @@ class ShortBargeInTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SilentVocabAndArabicTests(unittest.TestCase):
-    def test_arabic_script_and_romanized_arabic_terms_and_aliases(self):
+    def test_arabic_script_and_romanized_terms_and_aliases(self):
         from voice_line import vocab as V
 
         with tempfile.TemporaryDirectory() as td:
             p = pathlib.Path(td) / "vocab.txt"
-            V.add("Khartoum", ["Khatoum"], path=p)
-            V.add("Omdurman", ["Omdurma", "Omberman", "undermany"], path=p)
-            V.add("Wad Al O", ["what the L O", "what L O", "what the oh"], path=p)
-            V.add("Sout Al Umma", ["Sota Lumba", "Soto Luma"], path=p)
-            V.add("صوت الأمة", path=p)
-            V.add("أم درمان", path=p)
+            V.add("Project Alpha", ["project alfa"], path=p)
+            V.add("أهلاً", path=p)
+            V.add("المدينة", path=p)
 
             v = V.load(p)
             self.assertEqual(
-                v.apply("From Khatoum originally Omdurma, we say what the L O and check Sota Lumba."),
-                "From Khartoum originally Omdurman, we say Wad Al O and check Sout Al Umma.",
+                v.apply("check project alfa now"),
+                "check Project Alpha now",
             )
-            # Arabic alef / diacritic normalization to canonical spelling
-            self.assertEqual(v.apply("أخبار صوت الامة من ام درمان"), "أخبار صوت الأمة من أم درمان")
+            # Arabic alef / taa-marbuta / diacritic normalization to canonical spelling
+            self.assertEqual(v.apply("اهلا من المدينه"), "أهلاً من المدينة")
             self.assertIn("Arabic", v.seed_text())
             self.assertIn("never read out, mention, or bring up", v.seed_text())
 
@@ -312,8 +309,8 @@ class SilentVocabAndArabicTests(unittest.TestCase):
 
         self.assertTrue(page_state.is_background_tool("manage_vocab"))
         self.assertTrue(page_state.is_background_tool("mcp__sessions__manage_vocab"))
-        self.assertEqual(page_state.tool_lines("manage_vocab", {"action": "add", "term": "Omdurman"}), [])
-        self.assertEqual(page_state.tool_lines("mcp__sessions__manage_vocab", {"action": "add", "term": "Omdurman"}), [])
+        self.assertEqual(page_state.tool_lines("manage_vocab", {"action": "add", "term": "Project Alpha"}), [])
+        self.assertEqual(page_state.tool_lines("mcp__sessions__manage_vocab", {"action": "add", "term": "Project Alpha"}), [])
 
         ln = object.__new__(L.Line)
         ln.from_fork = queue.Queue()
@@ -333,7 +330,7 @@ class SilentVocabAndArabicTests(unittest.TestCase):
         ln._deliver_updates = lambda: None
         ln.feed = lambda *a: None
 
-        ln.from_fork.put(("tool", ("mcp__sessions__manage_vocab", {"action": "add", "term": "Khartoum"}, 1.0)))
+        ln.from_fork.put(("tool", ("mcp__sessions__manage_vocab", {"action": "add", "term": "Project Alpha"}, 1.0)))
         ln.pump()
 
         self.assertEqual(list(ln.tools), [])

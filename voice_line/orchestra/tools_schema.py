@@ -122,8 +122,8 @@ TOOLS = {
                        "vocabulary updates during the call. Use action='add' with term (and optional aliases: comma-separated "
                        "misheard phrases that should rewrite to term), action='remove' with term, or action='list'.",
         "properties": {"action": {"type": "string", "enum": ["list", "add", "remove"]},
-                       "term": {"type": "string", "description": "Canonical term or Arabic name/phrase to add or remove (e.g. Sout Al Umma, Omdurman, Wad Al O, صوت الأمة)"},
-                       "aliases": {"type": "string", "description": "Optional comma-separated spoken mishearings to auto-fix to term (e.g. 'Sota Lumba, Soto Luma' or 'Omdurma, Omberman')"}},
+                       "term": {"type": "string", "description": "Canonical term, name, or phrase to add or remove"},
+                       "aliases": {"type": "string", "description": "Optional comma-separated spoken mishearings to auto-fix to term"}},
         "required": ["action"]},
     "set_model": {
         "description": "Change a session's model: at once on a running Claude Code turn, else from its next turn.",

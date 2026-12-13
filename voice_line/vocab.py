@@ -4,11 +4,8 @@ One plain-text file (default: vocab.txt beside voice-line.toml, i.e. ~/.config/v
 hot-reloaded automatically on mtime change with zero restart:
 
     # Comments start with #
-    Sout Al Umma
-    OpenClaw
-    rizz
+    ProjectName
     speech detects, speech the text => speech-to-text
-    open claw => OpenClaw
 
 Three lean uses (zero extra models):
   1. Deterministic transcript cleanup (apply): rewrites explicit `heard => canonical` aliases and exact
@@ -28,14 +25,8 @@ import uuid
 from . import config
 
 HEADER = """# Voice-line vocabulary hints (hot-reloaded silently in the background; no restart needed).
-# Add one term per line (English, jargon, Arabic names/terms, or Romanized Arabic), or explicit spoken-alias corrections with `=>`:
-#   Sout Al Umma
-#   Omdurman
-#   Khartoum
-#   صوت الأمة
-#   Sota Lumba, Soto Luma => Sout Al Umma
-#   Khatoum => Khartoum
-#   Omdurma, Omberman => Omdurman
+# Add one term per line (English, jargon, or non-Latin/Arabic names and terms), or explicit spoken-alias corrections with `=>`:
+#   ProjectName
 #   speech detects, speech the text => speech-to-text
 """
 
@@ -108,7 +99,7 @@ def _parse_lines(text: str) -> tuple[list[str], list[tuple[str, str]]]:
             spaced = _clean_phrase(t.replace("-", " "))
             if spaced and spaced.casefold() != t.casefold():
                 add_alias(spaced, t)
-        # For multi-word proper nouns like "Sout Al Umma", normalize exact casing on match;
+        # For multi-word proper nouns, normalize exact casing on match;
         # for Arabic terms, normalize alef/taa-marbuta/diacritic variants to the canonical spelling.
         if (" " in t and any(ch.isupper() for ch in t)) or _ARABIC_RANGE.search(t):
             key = _strip_arabic_marks(t).casefold()
