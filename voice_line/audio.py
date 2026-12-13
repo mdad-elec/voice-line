@@ -89,7 +89,14 @@ def warm(log=lambda *a: None):
     _load(f"Pocket TTS with the voice {VOICE} (kyutai/pocket-tts-without-voice-cloning, from models.hf_home)",
           lambda: (B.MOUTH.load(VOICE), list(B.MOUTH.generate("Ready.", VOICE))))
     _load("the AEC3 echo canceller (in the livekit package)", B.Echo)
-    _load(f"Parakeet TDT 0.6B v2 (from models.parakeet_dir, {B.SECOND_MODEL_DIR})", lambda: second_reading(b"\0\0" * 16000))
+    def _load_parakeet():
+        if E.ENGINE == "parakeet" and not B.SECOND_MODEL_DIR.exists():
+            raise FileNotFoundError(f"not found at {B.SECOND_MODEL_DIR}")
+        second_reading(b"\0\0" * 16000)
+        if E.ENGINE == "parakeet" and _SECOND.get("m") is None:
+            raise FileNotFoundError(f"Parakeet did not initialize from {B.SECOND_MODEL_DIR}")
+
+    _load(f"Parakeet TDT 0.6B v2 (from models.parakeet_dir, {B.SECOND_MODEL_DIR})", _load_parakeet)
     if PARTIAL_EVERY_S > 0 and E.ENGINE != "parakeet":
         _load(f"{first}, the instance for the page's live words", lambda: partial_reading(b"\0\0" * 16000))
     if E.ENGINE == "parakeet":

@@ -37,7 +37,9 @@ class ALoudStart(unittest.IsolatedAsyncioTestCase):
 
         def boom():
             raise FileNotFoundError("not in the cache")
-        with mock.patch.object(audio.EARS, "load", boom), mock.patch.object(server, "log", lambda *a: logged.append(" ".join(a))):
+        with mock.patch.object(audio.E, "ENGINE", "moonshine"), \
+                mock.patch.object(audio.EARS, "load", boom), \
+                mock.patch.object(server, "log", lambda *a: logged.append(" ".join(a))):
             ok = await server.warm_or_stop(audio.warm, stop=stopped.append)
         self.assertFalse(ok)
         self.assertEqual(stopped, [server.EX_CONFIG])
@@ -45,6 +47,27 @@ class ALoudStart(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Moonshine base", logged[0])
         self.assertIn(moonshine.REPO, logged[0])
         self.assertIn("not in the cache", logged[0])
+
+    async def test_missing_parakeet_stops_solo_parakeet_line_naming_it(self):
+        from voice_line import audio, server
+        stopped, logged = [], []
+
+        def boom(_pcm):
+            raise FileNotFoundError("not in the cache")
+        with mock.patch.object(audio.E, "ENGINE", "parakeet"), \
+                mock.patch.object(audio.SMART, "load", lambda: None), \
+                mock.patch.object(audio.B.MOUTH, "load", lambda v: None), \
+                mock.patch.object(audio.B.MOUTH, "generate", lambda t, v: []), \
+                mock.patch.object(audio.B, "Echo", lambda: None), \
+                mock.patch.object(audio.B, "SECOND_MODEL_DIR", pathlib.Path("/nonexistent/parakeet")), \
+                mock.patch.object(audio, "second_reading", boom), \
+                mock.patch.object(server, "log", lambda *a: logged.append(" ".join(a))):
+            ok = await server.warm_or_stop(audio.warm, stop=stopped.append)
+        self.assertFalse(ok)
+        self.assertEqual(stopped, [server.EX_CONFIG])
+        self.assertEqual(len(logged), 1)
+        self.assertIn("Parakeet TDT 0.6B v2", logged[0])
+        self.assertIn("models.parakeet_dir", logged[0])
 
     async def test_models_that_load_make_the_line_ready(self):
         from voice_line import server
