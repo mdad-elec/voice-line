@@ -132,6 +132,7 @@ class Gate:
         self.collect_dir = pathlib.Path(collect_dir).expanduser()
         self.log = log
         self.model = None
+        self._keep_seq = 0
 
     def _model(self):
         if self.model is None:
@@ -162,7 +163,11 @@ class Gate:
     def _keep(self, pcm):
         """Keep a turn for enrolment (the newest `collect` of them)."""
         self.collect_dir.mkdir(parents=True, exist_ok=True)
-        save_wav(self.collect_dir / f"turn-{time.strftime('%Y%m%dT%H%M%S')}-{int(time.time() * 1000) % 1000:03d}.wav", pcm)
+        self._keep_seq += 1
+        save_wav(
+            self.collect_dir / f"turn-{time.strftime('%Y%m%dT%H%M%S')}-{int(time.time() * 1000) % 1000:03d}-{self._keep_seq:04d}.wav",
+            pcm,
+        )
         kept = sorted(self.collect_dir.glob("turn-*.wav"))
         for old in kept[:-self.collect]:
             old.unlink(missing_ok=True)
