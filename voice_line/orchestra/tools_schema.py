@@ -86,26 +86,41 @@ TOOLS = {
     "start_session": {
         "description": "Start a new session in a folder. When session windows are on, opens directly in a real interactive "
                        "Terminal window right away (no waiting for a first turn); omit prompt to open a fresh empty window. "
-                       "When windows are off, runs headless with prompt and replies come back as updates.",
+                       "When windows are off, runs headless with prompt and replies come back as updates. Write prompt "
+                       "strictly in first person as the user typing directly (\"I want...\", \"I think...\"), with NO "
+                       "\"From ...\" or \"(voice)\" prefix and NO caller name (enforced by the tool).",
         "properties": {"cli": {"type": "string", "enum": list(CLIS)}, "folder": {"type": "string"},
-                       "prompt": {"type": "string"}, "model": {"type": "string"}, "effort": {"type": "string"},
+                       "prompt": {"type": "string", "description": "First-person prompt as the user typing directly; no 'From ...' prefix, no '(voice)' tag, and no caller name"},
+                       "model": {"type": "string"}, "effort": {"type": "string"},
                        "permission": {"type": "string"}, "title": {"type": "string"}},
         "required": ["cli", "folder"]},
     "send_message": {
-        "description": "Send a message to a session; it goes in at once, never held. when=queue (default): through the "
-                       "CLI's own queue (a running Claude Code turn takes it at its next step; Codex as its next turn). "
-                       "when=steer: urgent, the CLI's own steer (Claude Code: cuts the running step short and takes it now; "
-                       "where a CLI has none, its turn is interrupted and resumed with it). An idle session starts on it. "
-                       "(now = steer and after_turn = queue, the older names.) Its replies come back as updates.",
-        "properties": {"session": {"type": "string"}, "text": {"type": "string"},
+        "description": "Send a message to a session; it goes in at once, never held. Write text strictly in first person "
+                       "as the user typing directly (\"I want...\", \"I think...\", \"Fix...\"), NEVER in third person, "
+                       "with NO \"From ...\" or \"(voice)\" prefix and NO caller name (enforced by the tool). "
+                       "NEVER use send_message to fake session controls like a goal loop, slash commands (/goal, /compact, "
+                       "/plan, /review, /rename, /rewind, /clear), or model/effort/permission changes — use run_command, "
+                       "set_model, set_effort, or set_permission instead (the tool rejects faked goal-loop prose and "
+                       "leading slash commands). when=queue (default): through the CLI's own queue (a running Claude "
+                       "Code turn takes it at its next step; Codex as its next turn). when=steer: urgent, the CLI's own "
+                       "steer (Claude Code: cuts the running step short and takes it now; where a CLI has none, its turn is "
+                       "interrupted and resumed with it). An idle session starts on it. (now = steer and after_turn = queue, "
+                       "the older names.) Its replies come back as updates.",
+        "properties": {"session": {"type": "string"},
+                       "text": {"type": "string", "description": "First-person message as the user typing directly; no 'From ...' prefix, no '(voice)' tag, no caller name, and no faked /commands or goal-loop prose"},
                        "when": {"type": "string", "enum": ["queue", "steer", "now", "after_turn"]}},
         "required": ["session", "text"]},
     "run_command": {
-        "description": "Run one of a session's own slash commands (the list per CLI is in my guide: compact, context, "
-                       "init, review, ...), the way that CLI takes it: headless for an idle session, after the running "
-                       "turn for one I run, typed into its terminal. args: the command's arguments.",
-        "properties": {"session": {"type": "string"}, "command": {"type": "string", "description": "e.g. compact"},
-                       "args": {"type": "string"}},
+        "description": "Run a session's real slash command or control (NEVER fake it in send_message text). Use command='goal' "
+                       "with args='<objective>' to put a session into real goal mode / goal loop (native /goal on Claude "
+                       "Code and interactive Antigravity terminals; orchestrator-managed goal loop on Codex or headless "
+                       "Antigravity; plainly refused on CLIs with no /goal like OpenCode/Gemini; args='off' clears a kept "
+                       "goal loop). Also runs compact, compress, review, code-review, plan, boost, grill-me, rename, rewind, "
+                       "clear, context, init, etc. per the CLI guide. If a CLI or window cannot run a command, this tool "
+                       "says so plainly so you can tell the caller honestly.",
+        "properties": {"session": {"type": "string"},
+                       "command": {"type": "string", "description": "Slash command name without leading slash (e.g. goal, compact, plan, review, rename, rewind, clear, context)"},
+                       "args": {"type": "string", "description": "Command arguments (for goal: the first-person objective with completion criteria, or 'off' to clear a kept loop)"}},
         "required": ["session", "command"]},
     "stop_session": {
         "description": "Interrupt the session's running turn (and drop what was queued for it).",
@@ -126,17 +141,28 @@ TOOLS = {
                        "aliases": {"type": "string", "description": "Optional comma-separated spoken mishearings to auto-fix to term"}},
         "required": ["action"]},
     "set_model": {
-        "description": "Change a session's model: at once on a running Claude Code turn, else from its next turn.",
+        "description": "Change a session's model via its real control (never fake it in send_message): live on a running "
+                       "Claude Code turn, restarts a running headless turn on other CLIs, types /model into a typeable "
+                       "Claude Code or Antigravity terminal, or applies from the next turn when idle. Reports plainly when "
+                       "an already-open terminal cannot be changed remotely.",
         "properties": {"session": {"type": "string"}, "model": {"type": "string"}}, "required": ["session", "model"]},
     "set_effort": {
-        "description": "Change a session's reasoning effort, from its next turn.",
+        "description": "Change a session's reasoning effort via its real control (never fake it in send_message): types "
+                       "/effort into a typeable Claude Code or Antigravity terminal, applies on the next turn for idle or "
+                       "Claude headless runs, restarts other headless runs, and refuses plainly on CLIs that do not support "
+                       "effort (e.g. Gemini CLI) or untypeable terminals.",
         "properties": {"session": {"type": "string"}, "effort": {"type": "string"}}, "required": ["session", "effort"]},
     "set_permission": {
-        "description": "Change a session's permission mode: at once on a running Claude Code turn, else from its next turn.",
+        "description": "Change a session's permission mode via its real control (never fake it in send_message): live on a "
+                       "running Claude Code headless turn, restarts other headless runs, applies on the next turn when idle, "
+                       "and reports plainly when an already-open terminal window cannot change permissions remotely.",
         "properties": {"session": {"type": "string"}, "permission": {"type": "string"}}, "required": ["session", "permission"]},
     "fork_session": {
-        "description": "Start a new session from an existing one (the CLI's own fork) with a prompt; the original is untouched.",
-        "properties": {"session": {"type": "string"}, "prompt": {"type": "string"}}, "required": ["session", "prompt"]},
+        "description": "Start a new session from an existing one (the CLI's own fork) with a first-person prompt (no 'From ...' "
+                       "prefix, no '(voice)' tag, no caller name); the original is untouched.",
+        "properties": {"session": {"type": "string"},
+                       "prompt": {"type": "string", "description": "First-person prompt as the user typing directly; no prefix or caller name"}},
+        "required": ["session", "prompt"]},
     "list_models": {
         "description": "The models a CLI accepts.",
         "properties": {"cli": {"type": "string", "enum": list(CLIS)}}, "required": ["cli"]},

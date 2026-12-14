@@ -190,6 +190,7 @@ class TalkerConfig:
     work_busy: object = None        # () -> True while work the talker started runs (the thinking sound)
     show_own_tools: bool = False    # the talker's own tool calls are shown under the orb (the orchestrator mode)
     session_title: object = None    # a session's handle or cli:id -> its title (the talker's tool lines name it by it)
+    session_info: object = None     # a session's handle or cli:id -> (cli, title) for call-page CLI icon + session badge
     fallbacks: tuple = ()           # (label, make) talkers to switch to, in order, on a usage limit (copy.fallback)
     fallback_hold_s: float = 3600.0 # after a limit, calls start on the fallback this long
     pre_turn: object = None         # () -> a call note for the caller's next message ("": none): verify-before-speak

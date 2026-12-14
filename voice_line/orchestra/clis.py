@@ -48,6 +48,7 @@ class Adapter:
     binary = ""
     prompt_via = "argv"
     live_input = False
+    supports_effort = True
     efforts: tuple = ()
     permissions: tuple = ()
     can_fork = True
@@ -62,8 +63,11 @@ class Adapter:
 
     def check(self, settings):
         """-> None, or why a setting cannot be given to this CLI."""
-        if settings.effort and self.efforts and settings.effort not in self.efforts:
-            return f"{self.label} takes effort {', '.join(self.efforts)}"
+        if settings.effort:
+            if not self.supports_effort:
+                return f"{self.label} does not support setting reasoning effort"
+            if self.efforts and settings.effort not in self.efforts:
+                return f"{self.label} takes effort {', '.join(self.efforts)}"
         if settings.permission and settings.permission not in self.permissions:
             return f"{self.label} takes permission {', '.join(self.permissions)}"
         return None
@@ -173,7 +177,7 @@ class Claude(Adapter):
             if permissions:
                 res["updatedPermissions"] = permissions
         else:
-            res = {"behavior": "deny", "message": message or "The caller said no."}
+            res = {"behavior": "deny", "message": message or "No, don't do that."}
         return json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": request_id,
                                                                     "response": res}}, ensure_ascii=False)
 
@@ -483,6 +487,7 @@ class Gemini(Adapter):
     `error`, and `result`. Resume: `--resume <session_id>`. Models: `gemini --list-models`."""
     name, label, letter, binary = "gemini", "Gemini CLI", "g", "gemini"
     can_fork = False
+    supports_effort = False
     efforts = ()
     permissions = ("default", "auto_edit", "yolo", "plan")
 

@@ -195,11 +195,16 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid color-mix(in s
 .vo-work .tl { display: flex; align-items: center; gap: 6px; height: 22px; font: 12px/22px var(--ct-font-mono); color: var(--ct-secondary-label); transition: opacity 900ms; }
 .vo-work .tl .ic { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--ct-icon-muted); }
 .vo-work .tl .ic svg { width: 14px; height: 14px; }
+.vo-work .tl .ses { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 12.5em; height: 18px; padding: 0 6px 0 4px; border-radius: 999px; background: var(--ct-accent); border: 1px solid var(--ct-border); color: var(--ct-foreground); font: 11px/16px var(--ct-font-sans); }
+.vo-work .tl .ses .ci { width: 12px; height: 12px; flex: none; display: grid; place-items: center; color: var(--ct-secondary-label); }
+.vo-work .tl .ses .ci svg { width: 11px; height: 11px; }
+.vo-work .tl .ses .sn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vo-work .tl .c { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 760px) {
 	.ct-topbar, .ct-column, .ct-dock { --ct-gutter: 0.75rem; }
 	.ct-bubble { max-width: 88%; }
 	.ct-ctl.model { display: none; }
+	.vo-work .tl .ses { max-width: 9.5em; }
 }
 @media (prefers-reduced-motion: reduce) {
 	*, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
@@ -590,6 +595,28 @@ var TOOL_ICON = {
 	models: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>',
 	other: '<path d="M14.5 6.5a4 4 0 0 0-5.3 5.3L4 17l3 3 5.2-5.2a4 4 0 0 0 5.3-5.3l-2.5 2.5-2.5-.5-.5-2.5z"/>'
 };
+var CLI_ICON = {
+	claude: '<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"/>',
+	agy: '<path d="M12 3l8 14h-4.5L12 10.5 8.5 17H4z"/><path d="M5 20.5h14"/>',
+	codex: '<polygon points="12 2.5 20 7.2 20 16.8 12 21.5 4 16.8 4 7.2"/><circle cx="12" cy="12" r="2.5"/>',
+	opencode: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/>',
+	gemini: '<path d="M12 2.5c1.5 5.2 4.3 8 9.5 9.5-5.2 1.5-8 4.3-9.5 9.5-1.5-5.2-4.3-8-9.5-9.5 5.2-1.5 8-4.3 9.5-9.5z"/>'
+};
+var CLI_LABEL = { claude: 'Claude Code', agy: 'Antigravity', codex: 'Codex', opencode: 'OpenCode', gemini: 'Gemini CLI' };
+function toolDisplayText(r) {
+	var t = String(r.text || ''), s = r.session;
+	if (!s || !r.kind || r.kind.indexOf('session-') !== 0) return t;
+	var prefixMap = { 'Sending to ': 'Sending', 'Reading ': 'Reading', 'Stopping ': 'Stopping', 'Forking ': 'Forking',
+		'Opening ': 'Opening', 'Screen of ': 'Screen', 'Keys to ': 'Keys' };
+	for (var p in prefixMap) {
+		if (t === p + s) return prefixMap[p];
+	}
+	if (r.kind === 'session-start' && t.slice(-(4 + s.length)) === ' in ' + s) return 'Starting';
+	if (t.indexOf(s + ': ') === 0) return t.slice(s.length + 2);
+	var idx = t.indexOf(' ' + s + ': ');
+	if (idx > 0) return t.slice(0, idx).replace(/\s+(?:of|in)$/, '') + t.slice(idx + 1 + s.length);
+	return t;
+}
 var toolSeen = new Map(), toolRows = [];
 function onTools(rows) {
 	var now = performance.now();
@@ -605,7 +632,21 @@ function drawTools() {
 		var e = el('div', 'tl'), ic = el('span', 'ic');
 		ic.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (TOOL_ICON[r.kind] || TOOL_ICON.other) + '</svg>';
 		e.dataset.kind = r.kind;
-		e.append(ic, el('span', 'c', r.text));
+		e.append(ic);
+		if (r.cli || r.session) {
+			var ses = el('span', 'ses');
+			if (r.cli) ses.dataset.cli = r.cli;
+			var label = (CLI_LABEL[r.cli] || r.cli || '');
+			ses.title = label && r.session ? (label + ' · ' + r.session) : (r.session || label);
+			if (r.cli && CLI_ICON[r.cli]) {
+				var ci = el('span', 'ci');
+				ci.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + CLI_ICON[r.cli] + '</svg>';
+				ses.append(ci);
+			}
+			if (r.session) ses.append(el('span', 'sn', r.session));
+			e.append(ses);
+		}
+		e.append(el('span', 'c', toolDisplayText(r)));
 		var left = TOOL_FADE_S * 1000 - (now - (toolSeen.get(r.id) || now));
 		e.style.opacity = left < 1000 ? 0 : TOOL_RANK[i];
 		box.appendChild(e);

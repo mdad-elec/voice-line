@@ -739,28 +739,37 @@ class Line:
         if self.talker.wake:
             self.talker.wake()
 
-    def add_tool(self, name, inp):
+    def add_tool(self, name, inp, session=None):
         """(orchestrator mode, any thread) A tool call of a session the talker drives: a line under the orb, as the
-        working session's tool calls were in the fork mode."""
-        self.inbox.put(("tool", name, inp))
+        working session's tool calls were in the fork mode. Optional `session` carries {'cli', 'name'} for page badges."""
+        self.inbox.put(("tool", name, inp, session))
         if self.talker.wake:
             self.talker.wake()
 
-    def _page_tool(self, name, inp, now=None):
+    def _page_tool(self, name, inp, now=None, session=None):
         now = time.monotonic() if now is None else now
         lines = page_state.tool_lines(name, inp, self.talker.session_title)
         if lines and name not in page_state.SILENT_ROWS:      # (a line that tells, not a tool that runs: no tool sound)
             self.tool_starts += 1
             self.session_seen = now
+        cli, sname = page_state.tool_session(
+            name, inp, title_of=self.talker.session_title,
+            session_info=getattr(self.talker, "session_info", None), session=session,
+        )
         for kind, text in lines:
             self.tools_n += 1
-            self.tools.append({"id": self.tools_n, "kind": kind, "text": text, "seen": now})
+            row = {"id": self.tools_n, "kind": kind, "text": text, "seen": now}
+            if cli:
+                row["cli"] = cli
+            if sname:
+                row["session"] = sname
+            self.tools.append(row)
 
     def _take_inbox(self):
         while not self.inbox.empty():
             text = self.inbox.get()
             if isinstance(text, tuple):
-                self._page_tool(text[1], text[2])
+                self._page_tool(text[1], text[2], session=text[3] if len(text) > 3 else None)
                 continue
             if self.call_rec is not None:
                 self.updates.append(f"[{time.strftime('%H:%M:%S', time.gmtime(self.clock()))}Z] {text}")

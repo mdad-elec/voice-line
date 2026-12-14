@@ -31,9 +31,12 @@ TURN_RULE = ("(phone rule: sharp, candid, unscripted spoken prose for TTS — ba
              "headline naming everything then ONLY one item at a time for multi-part results — never brain-dump multiple "
              "reports in one turn. Drop a natural opener in my own voice only before a slow tool call if it fits, never "
              "after a fast one returned. I speak as one voice (my work is mine, named by topic, never by handle or id). "
-             "Send the caller's words at once (steer if urgent, queue otherwise); read back only to start/fork, when "
-             "unsure, or for unstated irreversible acts. Never state stale or unconfirmed state as current. Always "
-             "answer the caller out loud unless they explicitly ask me to be quiet.)")
+             "Send the caller's words at once (steer if urgent, queue otherwise), always written strictly in first person "
+             "(\"I\", \"me\", \"my\") with no \"From ...\" prefix, no \"(voice)\" tag, and no caller name; use real "
+             "session control tools (run_command for /goal, /compact, etc.; set_model, set_effort, set_permission, "
+             "stop_session, press_keys) — never fake a goal loop or control in send_message prose, and say plainly if a "
+             "CLI cannot do it; read back only to start/fork, when unsure, or for unstated irreversible acts. Never state "
+             "stale or unconfirmed state as current. Always answer the caller out loud unless they explicitly ask me to be quiet.)")
 UPDATE_HEAD = "(from my work in progress, since the last update. None of it has been spoken on this call.)"
 UPDATE_RULE = ("(Speak only if the caller wants to hear it now, in plain spoken prose and one voice: answers to their asks, "
                "finished results, failures, verified stalls, or prompts waiting on them, without repeating what was already "
@@ -236,7 +239,7 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     orch = O.Orchestrator(pathlib.Path(state) / "orchestra", clis=tuple(cfg.orchestra.clis), on_update=on_update,
                           on_busy=wake, read_turns=cfg.orchestra.read_turns, index_tokens=cfg.orchestra.index_tokens,
                           recent_days=cfg.orchestra.recent_days, quiet_s=cfg.orchestra.session_quiet_s, inbox_post=inbox_post,
-                          attest=cfg.handoff.attest, on_event=on_event,
+                          attest=cfg.handoff.attest, on_event=on_event, caller_name=cfg.line.caller_name,
                           follow=(FW.Follow(pathlib.Path(state) / "orchestra" / "follow", log=log)
                                   if windows == "log" else None), desk=desk)
     orch.memory_on, orch.verify_on = cfg.orchestra.memory, cfg.orchestra.verify
@@ -271,7 +274,8 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     calls = pathlib.Path(state) / "calls"
     common = dict(calls_dir=calls, wake=wake, turn_rule=TURN_RULE, pickup=lambda call: pickup(call, calls),
                   update_head=UPDATE_HEAD, update_rule=UPDATE_RULE, work_busy=orch.busy, show_own_tools=True,
-                  session_title=orch.title_of, pre_turn=orch.fresh_check if cfg.orchestra.verify else None)
+                  session_title=orch.title_of, session_info=orch.session_info,
+                  pre_turn=orch.fresh_check if cfg.orchestra.verify else None)
 
     def text(call):
         t0 = time.monotonic()

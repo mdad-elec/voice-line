@@ -15,6 +15,7 @@ I run is going (Codex when its queue refuses, OpenCode with no server found, Ant
 from __future__ import annotations
 
 import concurrent.futures
+import inspect
 import json
 import os
 import pathlib
@@ -24,10 +25,12 @@ import threading
 import time
 import uuid
 
+from .. import caller as _caller
 from .. import door as doors
 from . import clis as C
 from . import digest as DG
 from . import freshness as F
+from . import relay
 from . import waiting as W
 from . import search as SR
 from .. import page_state as PS
@@ -87,8 +90,10 @@ def _type_into(target, cli, text):
 class Orchestrator:
     def __init__(self, state_dir, *, clis=C.CLIS, on_update=None, on_busy=None, stores=None, adapters=None,
                  read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None,
-                 typer=None, oc_find=None, held_of=None, attest=True, on_event=None, follow=None, desk=None):
+                 typer=None, oc_find=None, held_of=None, attest=True, on_event=None, follow=None, desk=None,
+                 caller_name=""):
         self.state = pathlib.Path(state_dir)
+        self.caller_name = _caller.clean(caller_name)
         self.locks = self.state / "locks"
         self.clis = tuple(c for c in clis if c in C.CLIS)
         self.adapters = adapters or {c: C.adapter(c) for c in self.clis}
@@ -212,6 +217,42 @@ class Orchestrator:
         cache[(cli, sid)] = " ".join(title.split())
         return cache[(cli, sid)]
 
+    def session_info(self, ref):
+        """A session's handle or cli:id -> (cli, title) for call-page badges, or None if unknown; never raises."""
+        try:
+            cli, sid = self.resolve(ref)
+        except LookupError:
+            return None
+        title = self.title_of(f"{cli}:{sid}")
+        return cli, title or (self.adapters[cli].label if cli in self.adapters else cli)
+
+    def session_meta(self, cli, sid):
+        """(cli, sid) -> {'cli': cli, 'name': title} for call-page attribution, or None when cli is empty."""
+        if not cli:
+            return None
+        title = self.title_of(f"{cli}:{sid}") if sid else None
+        if not title:
+            title = self.adapters[cli].label if cli in self.adapters else cli
+        return {"cli": cli, "name": title}
+
+    def _emit_tool(self, name, inp, cli=None, sid=None):
+        """Forward a tool call to `self.on_tool`, passing session metadata when the callback accepts a 3rd arg."""
+        cb = self.on_tool
+        if cb is None:
+            return
+        meta = self.session_meta(cli, sid) if cli else None
+        if meta is not None:
+            try:
+                params = list(inspect.signature(cb).parameters.values())
+                has_var = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
+                pos = [p for p in params if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+                if has_var or len(pos) >= 3:
+                    cb(name, inp, meta)
+                    return
+            except (TypeError, ValueError):
+                pass
+        cb(name, inp)
+
     # ------------------------------------------------------------------------------------------------ tools
     def call(self, tool, args):
         fn = getattr(self, "t_" + tool, None)
@@ -279,6 +320,8 @@ class Orchestrator:
         """Answer what a session waits on, on the caller's word: allow | always | deny | answer (with text)."""
         if decision not in ("allow", "always", "deny", "answer"):
             raise LookupError("decision is allow, always, deny or answer")
+        if text:
+            relay.assert_outgoing(text, self.caller_name)
         cli, sid = self.resolve(session)
         h = self.handle(cli, sid)
         with self.mu:
@@ -288,7 +331,7 @@ class Orchestrator:
             rid, (tool, inp, extra, _at) = held[0]
             if tool == "AskUserQuestion":
                 if decision == "deny":
-                    ok = run.answer(rid, "deny", message=text or "The caller did not answer that.")
+                    ok = run.answer(rid, "deny", message=text or "I don't want to answer that.")
                 else:
                     if not text:
                         raise LookupError("its question needs the caller's answer as text")
@@ -300,7 +343,7 @@ class Orchestrator:
                 ok = run.answer(rid, "allow", inp, permissions=(extra or {}).get("suggestions")
                                 if decision == "always" else None)
             else:                       # deny, or an answer that tells it what to do instead
-                ok = run.answer(rid, "deny", message=text or "The caller said no.")
+                ok = run.answer(rid, "deny", message=text or "No, don't do that.")
             if not ok:
                 return f"{h}'s request could not be answered: its run has ended"
             self.event("sent")
@@ -880,6 +923,8 @@ class Orchestrator:
         if why:
             raise LookupError(why)
         prompt = (prompt or "").strip()
+        if prompt:
+            relay.assert_outgoing(prompt, self.caller_name)
         # When real session windows are enabled, open the fresh session directly in a Terminal window right away
         # (never force headless -p first, and support opening an empty fresh window when prompt is omitted).
         if self._desk_ok(cli):
@@ -1004,6 +1049,8 @@ class Orchestrator:
         return cleared, remaining
 
     def t_fork_session(self, session, prompt):
+        if prompt:
+            relay.assert_outgoing(prompt, self.caller_name)
         cli, sid = self.resolve(session)
         a = self._ready(cli)
         s = self._resume_settings(cli, sid)
@@ -1043,6 +1090,8 @@ class Orchestrator:
             pass
 
     def t_send_message(self, session, text, when="queue"):
+        relay.assert_outgoing(text, self.caller_name)
+        relay.assert_send_not_faking_control(text)
         said = self._send_message(session, text, when)
         if "so it did not go in." not in said:
             self.event("sent")
@@ -1076,11 +1125,13 @@ class Orchestrator:
         (work the line runs has no window anywhere: "where is it?")."""
         try:
             how, opener = self.where(cli, sid)
-            self.on_tool("mcp__sessions__where", {"session": self.handle(cli, sid), "how": how, "open": opener})
+            self._emit_tool("mcp__sessions__where", {"session": self.handle(cli, sid), "how": how, "open": opener},
+                            cli=cli, sid=sid)
         except Exception:  # noqa: BLE001
             pass
 
     def _send_message(self, session, text, when="queue"):
+        relay.assert_outgoing(text, self.caller_name)
         cli, sid = self.resolve(session)
         self._ready(cli)
         mode = WHEN.get(when)
@@ -1413,8 +1464,7 @@ class Orchestrator:
         carries the work on, or, for a CLI with no headless fork (Antigravity), a new session in its folder that reads the
         held one's transcript first. The held window keeps its own copy."""
         a = self._ready(cli)
-        lead = (f"(Handed over from {h}, which is open in a window the voice line cannot write into; you carry its work on. "
-                f"The caller's message follows.)\n\n")
+        lead = f"(Handed over from {h}, which is open in another window; pick up its history and continue with the request below.)\n\n"
         if a.fork_argv(sid, "", self._resume_settings(cli, sid), self._folder(cli, sid)) is not None:
             said = self.t_fork_session(f"{cli}:{sid}", lead + text)
             return (f"{h} is open in a window I cannot write into, so I handed the work to a fork of it with your message "
@@ -1664,7 +1714,10 @@ class Orchestrator:
             raise LookupError("which command?")
         name, args = parts[0], " ".join(x for x in (parts[1] if len(parts) > 1 else "", args or "") if x).strip()
         table = G.COMMANDS.get(cli, {})
-        _, where = table.get(name, (None, "any" if cli in G.OPEN_ENDED else "none"))
+        if name in G.UNSUPPORTED.get(cli, ()):
+            where = "none"
+        else:
+            _, where = table.get(name, (None, "any" if cli in G.OPEN_ENDED else "none"))
         if where == "none":
             runs = ", ".join(n for n, (_, w) in table.items() if w)
             return f"{a.label} has no /{name} I can run; it runs: {runs}."
@@ -1672,8 +1725,13 @@ class Orchestrator:
             return f"/{name} needs {a.label}'s own screen (a picker or dialog); I can't run it from here."
         key, h = (cli, sid), self.handle(cli, sid)
         self.driven.add(key)
-        if name == "goal" and where != "any":
-            return self._keep_goal(cli, sid, h, args)
+        if name == "goal":
+            if args and args.lower() not in ("off", "clear", "stop", "none"):
+                relay.assert_outgoing(args, self.caller_name)
+            if cli == "agy":
+                return self._agy_goal(sid, h, args)
+            if where != "any":
+                return self._keep_goal(cli, sid, h, args)
         line = a.command_line(name, args)
         with self.mu:
             run = self.runs.get(key)
@@ -1701,6 +1759,36 @@ class Orchestrator:
                 except Held:
                     w = self._writers(cli).get(sid)
         return self._command_terminal(cli, sid, h, name, args, line, w, where)
+
+    def _agy_goal(self, sid, h, goal):
+        """Antigravity has a native /goal command in its interactive CLI terminal. Prefer typing real /goal into its
+        terminal window (or opening one when desk is enabled); fall back to an orchestrator-managed multi-turn loop
+        only when running headless with no interactive window, and report plainly if a window cannot be typed into."""
+        cli = "agy"
+        key = (cli, sid)
+        a = self.adapters[cli]
+        if not goal or goal.lower() in ("off", "clear", "stop", "none"):
+            with self.mu:
+                has_kept = key in self.goals
+            if has_kept:
+                return self._keep_goal(cli, sid, h, goal)
+            return (f"{h} has no orchestrator-managed goal loop running; to cancel an active native Antigravity /goal, "
+                    f"send {h} a follow-up message asking it to stop the current goal.")
+        state, w = self.state_of(cli, sid)
+        if state != "running" and w is None and self._desk_ok(cli) and key not in self.desk_failed:
+            w = self._desk_up(cli, sid)
+        if w is not None:
+            target = self.typer(w.pid) if w.pid else None
+            if target is not None:
+                ok, why = _type_into(target, cli, a.command_line("goal", goal))
+                if ok:
+                    self.event("sent")
+                    return f"started native Antigravity /goal mode in {h}'s terminal ({target.how})."
+                return (f"tried typing /goal into {h}'s terminal ({target.how}) but it failed ({why}); "
+                        f"{h} is NOT in goal mode.")
+            return (f"Antigravity's native /goal runs in its terminal, and {h} is open in a window I cannot type into "
+                    f"(not tmux, Terminal.app, or iTerm2), so I could not put {h} into goal mode.")
+        return self._keep_goal(cli, sid, h, goal) + " (orchestrator-managed goal loop; no interactive terminal open for native /goal)"
 
     def _keep_goal(self, cli, sid, h, goal):
         """/goal for a CLI that takes it only typed on its own screen (Antigravity, Codex): I keep the goal myself. After
@@ -1791,7 +1879,22 @@ class Orchestrator:
             self.settings[key] = (self.settings.get(key) or C.Settings()).merged(C.Settings(**{field: value}))
             run = self.runs.get(key)
         if run is None:
-            return f"{h}: {field} {value} from its next turn."
+            _state, w = self.state_of(cli, sid)
+            if w is None:
+                return f"{h}: {field} {value} from its next turn."
+            if cli in ("claude", "agy") and field in ("model", "effort"):
+                target = self.typer(w.pid) if w.pid else None
+                if target is not None:
+                    ok, why = _type_into(target, cli, a.command_line(field, value))
+                    if ok:
+                        self.event("sent")
+                        return f"{h}: ran /{field} {value} in its terminal ({target.how})."
+                    return (f"tried running /{field} {value} in {h}'s terminal ({target.how}) but it failed ({why}); "
+                            f"saved only for future headless turns.")
+                return (f"{h} is open in a {a.label} window I cannot type into, so I could not change its {field} live; "
+                        f"switch it in that window (saved only for future headless turns).")
+            return (f"{h} is already open in a {a.label} terminal window where {field} cannot be changed remotely; "
+                    f"change it directly in that window (saved only for future headless turns).")
         if not live_kind or run.adapter.control_line(live_kind, value) is None:
             if run.adapter.live_input:      # (Claude Code's effort: its next turn, never worth cutting a turn short)
                 return f"{h}: {field} {value} from its next turn."
@@ -1959,7 +2062,7 @@ class Orchestrator:
                                      run.prompt)
             return
         if kind == "tool":                  # (the session it drives: under the orb on the call page)
-            self.on_tool(ev[1], ev[2] if len(ev) > 2 else {})
+            self._emit_tool(ev[1], ev[2] if len(ev) > 2 else {}, cli=cli, sid=run.session_id)
             if self.follow is not None and run.session_id:
                 for _, line in PS.tool_lines(ev[1], ev[2] if len(ev) > 2 else {}) or [("", ev[1])]:
                     self.follow.tool(cli, run.session_id, line)

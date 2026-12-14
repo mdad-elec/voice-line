@@ -498,10 +498,10 @@ class Digester:
         """The new tool calls of the terminal sessions the talker drives on this call (it sent to them), read now from
         their transcripts, as (name, input) for the call page; what is read also waits for watch()."""
         tools, _urgent = self.poll_driven()
-        return tools
+        return [(name, inp) for name, inp, _key in tools]
 
     def poll_driven(self):
-        """Poll driven terminal sessions once: -> ([(name, input)], has_urgent_update).
+        """Poll driven terminal sessions once: -> ([(name, input, (cli, sid))], has_urgent_update).
         Urgent updates are replies (`said`), background completions (`bg`), tool errors, or turn ends (`end`),
         so Warm can deliver them right away instead of waiting up to `watch_s`."""
         with self.orch.mu:
@@ -520,7 +520,7 @@ class Digester:
                     self.unseen.setdefault(key, []).extend(new)
                     if any(e["k"] in ("said", "bg", "end") or (e["k"] == "result" and e.get("error")) for e in new):
                         urgent = True
-                out += [page_input(e) for e in new if e["k"] == "tool"]
+                out += [(*page_input(e), key) for e in new if e["k"] == "tool"]
         return out, urgent
 
     def start_call(self, writers=None):
@@ -750,8 +750,23 @@ class Warm:
                         tools = now
                         tool_rows, urgent = self.d.poll_driven()
                         if self.on_tool is not None:
-                            for name, inp in tool_rows:
-                                self.on_tool(name, inp)
+                            for name, inp, key in tool_rows:
+                                if hasattr(self.d.orch, "_emit_tool") and self.on_tool is getattr(self.d.orch, "on_tool", None):
+                                    self.d.orch._emit_tool(name, inp, cli=key[0], sid=key[1])
+                                else:
+                                    meta = self.d.orch.session_meta(*key) if hasattr(self.d.orch, "session_meta") else None
+                                    if meta is not None:
+                                        import inspect
+                                        try:
+                                            params = list(inspect.signature(self.on_tool).parameters.values())
+                                            pos = [p for p in params if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+                                            has_var = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
+                                            if has_var or len(pos) >= 3:
+                                                self.on_tool(name, inp, meta)
+                                                continue
+                                        except (TypeError, ValueError):
+                                            pass
+                                    self.on_tool(name, inp)
                         if urgent:
                             for line in self.d.watch(refresh=False):
                                 self.on_update(line)

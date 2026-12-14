@@ -234,7 +234,7 @@ class Server:
                 CFG, STATE, provider, model, wake=self.wake, on_update=lambda text: self.line.add_update(text), log=log,
                 inbox_post=self.orchestra_post,
                 in_call=lambda: getattr(self, "line", None) is not None and self.line.call_rec is not None,
-                on_tool=(lambda name, inp: self.line.add_tool(name, inp)) if CFG.orchestra.session_tools else None,
+                on_tool=(lambda name, inp, session=None: self.line.add_tool(name, inp, session=session)) if CFG.orchestra.session_tools else None,
                 on_event=lambda kind: getattr(self, "line", None) is not None and self.line.add_event(kind))
         elif provider == "codex":
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
@@ -356,8 +356,15 @@ class Server:
     def tools_message(self):
         """The working session's latest tool calls (page_state.tool_line), each with how long ago the line saw it."""
         now = time.monotonic()
-        return {"type": "tools", "rows": [{"id": t["id"], "kind": t["kind"], "text": t["text"], "age_s": round(now - t["seen"], 1)}
-                                          for t in self.line.tools]}
+        rows = []
+        for t in self.line.tools:
+            row = {"id": t["id"], "kind": t["kind"], "text": t["text"], "age_s": round(now - t["seen"], 1)}
+            if t.get("cli"):
+                row["cli"] = t["cli"]
+            if t.get("session"):
+                row["session"] = t["session"]
+            rows.append(row)
+        return {"type": "tools", "rows": rows}
 
     def page_state(self):
         """Level: the readiness and the tool lines go to every page when they changed; the view, when what the work is

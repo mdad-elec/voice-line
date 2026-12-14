@@ -79,12 +79,17 @@ def readiness(*, models, there, there_why="", call=None, media_wait=False, copy=
 # ------------------------------------------------------------------------------------------------------------ tool lines
 KINDS = ("shell", "git", "read", "edit", "search", "web", "agent", "session-read", "session-list", "session-send",
          "session-start", "session-stop", "session-fork", "session-settings", "models", "other")
+CLIS = ("claude", "codex", "opencode", "agy", "gemini")
+_HANDLE_CLI = {"c": "claude", "x": "codex", "o": "opencode", "a": "agy", "g": "gemini"}
+_HANDLE_RE = re.compile(r"^([cxoag])\d+$", re.I)
 # The talker's own tools (the orchestrator's sessions server) -> (kind, words before the session's title)
 SILENT_ROWS = {"mcp__sessions__where"}      # rows the line adds itself (where work runs): shown, no tool sound
 SESSION_TOOLS = {"read_session": ("session-read", "Reading"), "send_message": ("session-send", "Sending to"),
                  "stop_session": ("session-stop", "Stopping"), "fork_session": ("session-fork", "Forking"),
                  "set_model": ("session-settings", "Model of"), "set_effort": ("session-settings", "Effort of"),
-                 "set_permission": ("session-settings", "Permissions of")}
+                 "set_permission": ("session-settings", "Permissions of"),
+                 "show_session": ("session-read", "Opening"), "session_screen": ("session-read", "Screen of"),
+                 "press_keys": ("session-send", "Keys to"), "run_command": ("session-send", "Running in")}
 _GIT = re.compile(r"^(?:cd\s+\S+\s*(?:&&|;)\s*)?(?:git|gh)\b")
 BACKGROUND_TOOLS = {"manage_vocab", "mcp__sessions__manage_vocab"}
 _SKIP = {"todowrite", "update_plan", "write_stdin", "bashoutput", "killshell", "killbash", "taskoutput", "exitplanmode", "wait",
@@ -217,7 +222,8 @@ def session_line(tool, inp, title_of=None):
     if tool in SESSION_TOOLS:
         kind, verb = SESSION_TOOLS[tool]
         extra = {"set_model": inp.get("model"), "set_effort": inp.get("effort"),
-                 "set_permission": inp.get("permission")}.get(tool)
+                 "set_permission": inp.get("permission"),
+                 "run_command": (("/" + str(inp.get("command")).lstrip("/")) if inp.get("command") else None)}.get(tool)
         return kind, f"{verb} {title(inp.get('session'))}" + (f": {extra}" if extra else "")
     if tool == "start_session":
         where = os.path.basename(str(inp.get("folder") or "").rstrip("/")) or "a folder"
@@ -250,6 +256,64 @@ def _cli_name(cli):
 def _short_title(t, n=48):
     t = " ".join(str(t).split())
     return t if len(t) <= n else t[:n - 1].rstrip() + "…"
+
+
+def infer_cli(ref):
+    """Best-effort CLI id ('claude', 'codex', 'opencode', 'agy', 'gemini') from a handle ('c1', 'a4') or 'cli:id'."""
+    s = str(ref or "").strip()
+    if not s:
+        return None
+    if ":" in s:
+        head = s.split(":", 1)[0].strip().lower()
+        if head in CLIS:
+            return head
+    m = _HANDLE_RE.match(s)
+    if m:
+        return _HANDLE_CLI.get(m.group(1).lower())
+    return None
+
+
+def tool_session(name, inp, *, title_of=None, session_info=None, session=None):
+    """Resolve (cli, short_session_name) for a tool call shown on the call page, or (None, None)."""
+    cli = sname = None
+    if isinstance(session, dict):
+        cli = str(session.get("cli") or "").strip().lower() or None
+        sname = str(session.get("name") or session.get("title") or "").strip() or None
+    elif isinstance(session, (tuple, list)) and len(session) >= 2:
+        cli = str(session[0] or "").strip().lower() or None
+        sname = str(session[1] or "").strip() or None
+
+    n = (name or "").strip()
+    low = n.lower()
+    inp = inp if isinstance(inp, dict) else {}
+    if not cli and not sname and low.startswith("mcp__sessions__"):
+        sub = n.split("__", 2)[2]
+        if sub == "start_session":
+            cli = str(inp.get("cli") or "").strip().lower() or None
+            where = os.path.basename(str(inp.get("folder") or "").rstrip("/"))
+            sname = str(inp.get("title") or "").strip() or where or None
+        elif sub == "list_models":
+            cli = str(inp.get("cli") or "").strip().lower() or None
+        elif inp.get("session"):
+            ref = str(inp.get("session")).strip()
+            if session_info is not None:
+                try:
+                    info = session_info(ref)
+                except Exception:  # noqa: BLE001
+                    info = None
+                if info:
+                    cli, sname = info[0], info[1]
+            if not cli:
+                cli = infer_cli(ref)
+            if not sname:
+                t = title_of(ref) if title_of else None
+                sname = t or ref
+
+    if cli and cli not in CLIS:
+        cli = None
+    if sname:
+        sname = _short_title(mask(_home(sname)), 48)
+    return cli, sname
 
 
 def tool_line(name, inp, title_of=None):

@@ -16,7 +16,9 @@ COMMANDS = {
         "context": ("show what fills the context", "any"),
         "init": ("write a CLAUDE.md for the project", "any"),
         "recap": ("a one-line recap of the session", "any"),
-        "goal": ("set a goal it checks before stopping (args: the goal)", "any"),
+        "goal": ("put the session in native goal mode until the objective is verified (args: the goal)", "any"),
+        "model": ("switch the session's model (args: alias or model name)", "any"),
+        "effort": ("set reasoning effort (args: low, medium, high, xhigh, max)", "any"),
         "code-review": ("review the current diff for bugs", "any"),
         "security-review": ("security review of the branch's pending changes", "any"),
         "simplify": ("review the changed code for simplifications and apply them", "any"),
@@ -33,6 +35,7 @@ COMMANDS = {
         "hooks": (None, None), "agents": (None, None), "theme": (None, None), "help": (None, None),
     },
     # Codex: `codex exec` reads no slash commands (its prompt is plain text); only its TUI does.
+    # Codex has no native /goal command; run_command("goal", ...) runs an orchestrator-managed multi-turn goal loop.
     "codex": {
         "compact": ("summarize the conversation to free context", "terminal"),
         "review": ("review the current changes", "terminal"),
@@ -40,7 +43,7 @@ COMMANDS = {
         "diff": ("show the git diff", "terminal"),
         "status": ("show the session's settings and token use", "terminal"),
         "plan": ("plan mode", "terminal"),
-        "goal": ("set a goal; I keep it and send the session on after each turn until it says the goal is done (args: the goal, or off)", "terminal"),
+        "goal": ("orchestrator-managed goal loop (Codex has no native /goal; sends it on after each turn until GOAL DONE; args: the goal, or off)", "terminal"),
         "rename": ("rename the thread (args: the new title)", "terminal"),
         "mcp": ("list its MCP tools", "terminal"),
         "stop": ("stop its background terminals", "terminal"),
@@ -49,7 +52,7 @@ COMMANDS = {
         "theme": (None, None), "copy": (None, None), "mention": (None, None), "agents": (None, None),
     },
     # OpenCode: its server and `opencode run --command` run server-side commands (init, review, the project's own
-    # commands); compact, undo, redo and share are TUI actions.
+    # commands); compact, undo, redo and share are TUI actions. OpenCode has no built-in /goal.
     "opencode": {
         "init": ("write an AGENTS.md for the project", "any"),
         "review": ("review the current changes", "any"),
@@ -61,19 +64,28 @@ COMMANDS = {
         "models": (None, None), "sessions": (None, None), "themes": (None, None), "help": (None, None),
         "editor": (None, None), "export": (None, None), "agents": (None, None),
     },
-    # Antigravity: `agy -p` expands slash commands (documented for these); the panels need its screen.
+    # Antigravity: `agy -p` expands slash commands (compact, changelog, usage, skills); interactive terminal TUI
+    # supports native /goal, /plan, /boost, /grill-me, /learn, /schedule, /model, /effort, /rewind, /rename, /clear.
     "agy": {
         "compact": ("summarize the conversation (args: what to keep)", "any"),
         "changelog": ("what changed in the CLI", "any"),
         "usage": ("show quota use", "any"),
-        "plan": ("plan first", "terminal"),
-        "goal": ("set a goal; I keep it and send the session on after each turn until it says the goal is done (args: the goal, or off)", "terminal"),
+        "goal": ("put the session in native Antigravity /goal mode in its terminal (falls back to an orchestrator-managed loop only when headless; args: the goal, or off to clear a kept loop)", "terminal"),
+        "plan": ("plan before editing (args: optional task)", "terminal"),
+        "boost": ("run multi-agent deep reasoning loop (args: task)", "terminal"),
+        "grill-me": ("interactive alignment interview before starting (args: task)", "terminal"),
+        "learn": ("capture a correction as a persistent rule/skill", "terminal"),
+        "schedule": ("set a timer or recurring schedule", "terminal"),
+        "model": ("switch the active model (args: model name)", "terminal"),
+        "effort": ("set reasoning effort (args: low|medium|high|xhigh|max)", "terminal"),
         "rewind": ("undo the last turn", "terminal"),
-        "rename": ("rename the conversation", "terminal"),
-        "btw": (None, None), "model": (None, None), "config": (None, None), "permissions": (None, None),
-        "agents": (None, None), "context": (None, None), "diff": (None, None), "help": (None, None),
+        "rename": ("rename the conversation (args: new title)", "terminal"),
+        "clear": ("clear and reset active context", "terminal"),
+        "btw": (None, None), "config": (None, None), "permissions": (None, None),
+        "agents": (None, None), "context": (None, None), "diff": (None, None),
+        "mcp": (None, None), "hooks": (None, None), "help": (None, None),
     },
-    # Gemini CLI: `gemini -p` takes slash commands headless or typed in a terminal.
+    # Gemini CLI: `gemini -p` takes slash commands headless or typed in a terminal. No built-in /goal or effort.
     "gemini": {
         "compress": ("summarize and compact the conversation", "any"),
         "clear": ("clear the conversation context", "terminal"),
@@ -84,6 +96,8 @@ COMMANDS = {
 }
 
 OPEN_ENDED = {"claude", "opencode", "agy", "gemini"}     # (a name not listed may still be the session's own: passed on as it is)
+# Commands explicitly NOT supported by a CLI (never passed through OPEN_ENDED as a fake slash command).
+UNSUPPORTED = {"opencode": ("goal",), "gemini": ("goal",)}
 
 NOTES = {
     "claude": ("Claude Code: a message goes into a running turn at once (send_message, queue: it takes it at its next "
@@ -117,6 +131,7 @@ def commands_line(cli):
     anywhere = [n for n, (_, w) in table.items() if w == "any"]
     typed = [n for n, (_, w) in table.items() if w == "terminal"]
     screen = [n for n, (_, w) in table.items() if w is None]
+    unsupported = list(UNSUPPORTED.get(cli, ()))
     out = []
     if anywhere:
         out.append("run_command: " + ", ".join(anywhere) + ("; its own skills and custom commands by name"
@@ -124,6 +139,8 @@ def commands_line(cli):
     if typed:
         out.append(("only typed into its terminal: " if anywhere else "run_command only typed into its terminal: ")
                    + ", ".join(typed))
+    if unsupported:
+        out.append("not supported: " + ", ".join(unsupported))
     if screen:
         out.append("need its screen (not available): " + ", ".join(screen))
     return "Commands: " + "; ".join(out) + "." if out else ""
@@ -140,7 +157,8 @@ def guide(adapters):
              "One writer per session: I never resume a session that something else is running; a message for it goes "
              "through whatever runs it."]
     for name, a in adapters.items():
-        eff = ", ".join(a.efforts) if a.efforts else "the model's variant name"
+        eff = (", ".join(a.efforts) if a.efforts else
+               ("the model's variant name" if getattr(a, "supports_effort", True) else "not supported"))
         lines.append(f"- {NOTES[name]} Effort: {eff}. Permission modes: {', '.join(a.permissions)}. {commands_line(name)}"
                      + ("" if a.installed() else " Not installed on this machine."))
     return "\n".join(lines)
