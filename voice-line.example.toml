@@ -245,6 +245,24 @@ model = ""
 # would split its record). Unit: s. Variable: VOICE_LINE_HANDOFF_HOLD_S.
 #hold_s = 600.0
 
+# ---- Approvals on a call: the caller says yes to something waiting on them on their platform (docs/approvals.md)
+[approvals]
+# The platform's origin (https://host), e.g. your DSS deployment. Empty: approvals are off. Variable:
+# VOICE_LINE_APPROVALS_URL.
+#url = ""
+# File holding YOUR OWN bearer for the platform (your own device sign-in, one line). Read when needed, sent only to
+# url, never logged. Never put anyone else's here. Variable: VOICE_LINE_APPROVALS_TOKEN_FILE.
+#token_file = ""
+# A command that prints your own bearer, used instead of token_file when set. Variable:
+# VOICE_LINE_APPROVALS_TOKEN_COMMAND.
+#token_command = ""
+# The id of one of your own threads on the platform (e.g. your Personal agent chat): each call is recorded there as
+# yours, so a spoken yes counts. Empty: approvals are off. Variable: VOICE_LINE_APPROVALS_THREAD.
+#thread = ""
+# During a call, how often what waits on you is read again (newly waiting items are told to the talker). 0: only at
+# pick-up. Unit: s. Variable: VOICE_LINE_APPROVALS_POLL_S.
+#poll_s = 30.0
+
 # ---- Speech models: where `voice-line fetch-models` puts them and the line loads them
 [models]
 # The Hugging Face home holding Moonshine and Pocket TTS (its hub/ cache). Set as HF_HOME for the line's process.

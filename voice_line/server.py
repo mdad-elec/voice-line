@@ -17,6 +17,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response  # noqa: E402
 
+from . import approvals  # noqa: E402
 from . import config  # noqa: E402
 from . import core as C  # noqa: E402
 from . import door as doors  # noqa: E402
@@ -256,7 +257,8 @@ class Server:
                 calls_dir=STATE / "calls", wake=lambda: self.loop.call_soon_threadsafe(self.line.pump))
         self.handoff_session, handoff = self.make_handoff(stand_in, provider, sid_now)
         self.line = runtime.Line(runtime.Transcript(STATE / "thread.jsonl"), self.door, records.Follower(self.door.record, facts_fn), log=log,
-                                talker=talker, handoff=handoff, handoff_markers=not (ORCHESTRA and not stand_in))
+                                talker=talker, handoff=handoff, handoff_markers=not (ORCHESTRA and not stand_in),
+                                approvals=approvals.from_settings(CFG.approvals, log=log))
         self.line.on_view = self.changed
         self.pages, self.lease, self.audio, self.view_due = set(), Lease(), None, False
         self.ready = {"audio": False, "protocol": False}

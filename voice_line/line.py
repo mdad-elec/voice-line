@@ -208,7 +208,8 @@ class Transcript:
 
 
 class Line:
-    def __init__(self, transcript, door, follower, clock=time.time, log=None, *, talker, handoff=None, handoff_markers=True):
+    def __init__(self, transcript, door, follower, clock=time.time, log=None, *, talker, handoff=None, handoff_markers=True,
+                 approvals=None):
         if talker is None:
             raise ValueError("the line needs a talker (providers.claude.TalkerConfig): a copy of the working session per call")
         self.transcript, self.door, self.follower, self.clock = transcript, door, follower, clock
@@ -217,6 +218,7 @@ class Line:
         # working session of its own (orchestra mode: there it carries only the talker's messages to session.id)
         self.handoff = handoff or handoffs.Direct(door)
         self.handoff_markers = handoff_markers
+        self.approvals = approvals      # (approvals.Approvals or None) the caller's yes to what waits on them on their platform
         self.handoff_untold = []        # hand-off failures seen with no call open: told at the next pick-up
         self.fork, self.call_rec, self.call_id = None, None, None
         self.limited_at, self.limited_idx, self.talker_idx, self._fork_cbs = None, 0, 0, None   # (copy.fallback)
@@ -272,6 +274,8 @@ class Line:
         at = self.clock()
         if self.call_rec is not None:
             self._measure(inp, at)
+        if self.approvals is not None and isinstance(inp, C.CallerVoiceOn):
+            self.approvals.voice_on(at)     # (an answer to a read-back is words whose voice began after it ended)
         effects = self.core.step(inp, at)
         if self.keep_trace:
             self.trace.append((at, inp, effects))
@@ -289,6 +293,8 @@ class Line:
         if isinstance(e, C.Append):
             self.transcript.add(e.entry)
             self._to_call_record(e.entry)
+            if self.approvals is not None:
+                self._read_back_seen(e.entry)
         elif isinstance(e, C.ToTalker):
             self._to_fork(e)
         elif isinstance(e, C.TalkerCut):
@@ -382,6 +388,11 @@ class Line:
             record = self.door.record()
             find = cfg.presence or records.presence_point
             note = pickup_note(call, cfg.calls_dir, self.call_rec.path, find(record) if record else None)
+        if self.approvals is not None:
+            try:
+                note += "\n\n" + self.approvals.call_started(on_update=self.add_update)
+            except Exception as x:  # noqa: BLE001 (approvals never hold the call up)
+                self.log(f"approvals at pick-up: {type(x).__name__}")
         if self.handoff_untold:
             note += "\n\n" + "\n".join(HANDOFF_UNTOLD.format(text=t) for t in self.handoff_untold)
             self.handoff_untold = []
@@ -514,6 +525,11 @@ class Line:
             self.telemetry.call_end(self.clock())   # (what is still open gets its timing line before the end line)
         except Exception as x:  # noqa: BLE001
             self.log(f"numbers at call end: {type(x).__name__}")
+        if self.approvals is not None:
+            try:
+                self.approvals.call_ended()     # (nothing armed survives the call; the platform's call is closed)
+            except Exception as x:  # noqa: BLE001
+                self.log(f"approvals at call end: {type(x).__name__}")
         rec, call, self.call_rec = self.call_rec, self.call_id, None
         self._end_marker(rec, call, why)
 
@@ -615,6 +631,12 @@ class Line:
 
     def _to_fork(self, e):
         self._silent_retried = False
+        if self.approvals is not None:
+            answered = self.approvals.heard(e.text, _caller_words(e.text))
+            if answered:
+                self.notes.append(answered)     # (told with the caller's words, which go on to the talker as always)
+                if self.call_rec is not None:
+                    self.call_rec.add("approval", answered[len("(call note: "):-2] if answered.startswith("(call note: ") else answered)
         words = e.text.split("\n", 1)[1] if "\n" in e.text else e.text
         clean_words = _caller_words(e.text)
         prior = self._unanswered_words()
@@ -965,6 +987,9 @@ class Line:
         ends (or is cut, or the call ends): an order given before a cut still counts."""
         if self.call_rec is None:
             return
+        if self.approvals is not None and inner.strip().lower().startswith("approve"):
+            self._read_back(inner)
+            return
         f = parse_flag(inner)
         if f is None:
             self.call_rec.add("fault", f"a flag tag that is not one of {', '.join(FLAG_KINDS)}: [{inner[:80]}]; no marker")
@@ -983,6 +1008,30 @@ class Line:
         start = frm if kind == "direction" and frm is not None and 1 <= frm < upto else self.flag_from
         self._post_marker(f"[my phone call {self.call_id} · {kind} · read {self.call_rec.path} lines {start}-{upto}]")
         self.flag_from, self.flag_turn_line = upto + 1, turn_line
+
+    # ------------------------------------------------------------------------------------------------- approvals
+    def _read_back(self, tag):
+        """[approve: <id>] in my reply: the line reads the item on the platform and speaks its read-back verbatim (never my words),
+        or tells me why not."""
+        out = self.approvals.read_back(tag)
+        if out[0] == "say":
+            self.call_rec.add("read-back", out[1])
+            self.feed(C.ReadBack(out[1], out[2]))
+        else:
+            self.call_rec.add("approval", out[1])
+            self.inbox.put(out[1])
+            if self.talker.wake:
+                self.talker.wake()
+
+    def _read_back_seen(self, entry):
+        """A read-back's fate, from the thread's own lines: played whole arms the answer; cut or never said does not."""
+        if entry.get("kind") == "read_back" and entry.get("k") == "me":
+            self.approvals.played((entry.get("refs") or [None])[0], entry.get("at", self.clock()))
+        elif entry.get("kind") == "read_back" and entry.get("k") == "cut":
+            self.approvals.not_heard(ref=(entry.get("refs") or [None])[0])
+        elif entry.get("k") == "unsaid":
+            for text in entry.get("texts") or ():
+                self.approvals.not_heard(text=text)
 
     # ------------------------------------------------------------------------------------------------- the door and the record
     def boot(self):
