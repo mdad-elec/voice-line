@@ -2,7 +2,7 @@
 
 When something waits on your answer on your platform (an approval another person or an agent asked you for), you can say yes
 to it on a call. The line reads it back to you in the platform's own words and sends your yes on the platform's own answer
-route, with your words and the read-back recorded. DSS is the first platform that speaks this protocol.
+route, with your words and the read-back recorded.
 
 ## Set up
 

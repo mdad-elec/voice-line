@@ -5,7 +5,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-- Approvals on a call (`[approvals]`, docs/approvals.md): say yes to something waiting on you on your platform (DSS first).
+- Approvals on a call (`[approvals]`, docs/approvals.md): say yes to something waiting on you on your platform.
   The line records the call as yours with your own bearer, reads the item back in the platform's own words, and sends your
   plain yes on the platform's answer route only after the read-back played whole and your voice began after it; anything
   else answers nothing. The talker only names the item and hears what the platform recorded.

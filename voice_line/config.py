@@ -214,7 +214,7 @@ SCHEMA = [
                     "wait this long for it to let go (two writers would split its record)."),
     }),
     ("approvals", "Approvals on a call: the caller says yes to something waiting on them on their platform (docs/approvals.md)", {
-        "url": S("", "str", "", "The platform's origin (https://host), e.g. your DSS deployment. Empty: approvals are off."),
+        "url": S("", "str", "", "The platform's origin (https://host), Empty: approvals are off."),
         "token_file": S("", "path", "", "File holding YOUR OWN bearer for the platform (your own device sign-in, one line). "
                         "Read when needed, sent only to url, never logged. Never put anyone else's here.", True),
         "token_command": S("", "str", "", "A command that prints your own bearer, used instead of token_file when set.", True),

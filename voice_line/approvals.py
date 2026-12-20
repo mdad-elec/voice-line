@@ -1,6 +1,6 @@
 """Approvals answered on a call: the caller says yes to something that waits on them on their platform, and the line answers it.
 
-A platform that keeps approvals (DSS is the first) lists what waits on a person and takes their answer on one route. The line
+A platform that keeps approvals lists what waits on a person and takes their answer on one route. The line
 is one more client of the caller there, holding the caller's OWN bearer (their own device sign-in, read from a file or a command
 they name in [approvals]); it never holds anyone else's. Nothing here is a path of its own on the platform: the routes are the
 ones any client of the caller uses.
@@ -35,7 +35,7 @@ import urllib.request
 LINE_NAME = "voice-line"
 QUESTION = "So: {read_back}. Shall I go ahead?"
 TAG = re.compile(r"^\s*approve\s*:\s*([0-9a-fA-F-]{8,64})\s*$")
-# The platform's closed set of plain yeses (DSS `decision_answers::words_refusal`): with nothing else said. Mirrored so the line
+# The platform's closed set of plain yeses (its answer route refuses any other words): with nothing else said. Mirrored so the line
 # sends nothing that cannot count; the platform is the judge.
 PLAIN_YES = frozenset({
     "yes", "yes please", "yes go ahead", "yes do it", "yes approve", "yes approved", "yes i approve", "yes confirm", "approve",
