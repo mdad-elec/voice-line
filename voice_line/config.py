@@ -213,6 +213,16 @@ SCHEMA = [
                     "(Claude Code: its inbox) at once; only when that process takes nothing from outside does the hand-off "
                     "wait this long for it to let go (two writers would split its record)."),
     }),
+    ("approvals", "Approvals on a call: the caller says yes to something waiting on them on their platform (docs/approvals.md)", {
+        "url": S("", "str", "", "The platform's origin (https://host), Empty: approvals are off."),
+        "token_file": S("", "path", "", "File holding YOUR OWN bearer for the platform (your own device sign-in, one line). "
+                        "Read when needed, sent only to url, never logged. Never put anyone else's here.", True),
+        "token_command": S("", "str", "", "A command that prints your own bearer, used instead of token_file when set.", True),
+        "thread": S("", "str", "", "The id of one of your own threads on the platform (e.g. your Personal agent chat): each "
+                    "call is recorded there as yours, so a spoken yes counts. Empty: approvals are off."),
+        "poll_s": S(30.0, "float", "s", "During a call, how often what waits on you is read again (newly waiting items are told "
+                    "to the talker). 0: only at pick-up."),
+    }),
     ("models", "Speech models: where `voice-line fetch-models` puts them and the line loads them", {
         "hf_home": S("~/.local/share/voice-line/models/hf", "path", "", "The Hugging Face home holding Moonshine and "
                      "Pocket TTS (its hub/ cache). Set as HF_HOME for the line's process."),

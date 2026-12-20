@@ -14,7 +14,7 @@ THE THREAD is the only durable state; Core(entries) rebuilds itself from the lin
     post    the caller's words as passed to the copy: uid, us (the utterances it carries), text (exactly what was passed)
     got     what became of a post: uid, state = received | read | failed
     hold    utterances kept while the working session is away or no copy is running: us
-    me      a sentence of mine that finished playing: text, piece, kind, refs
+    me      a sentence of mine that finished playing: text, piece, kind (talk, a line's own, read_back), refs
     cut     the sentence in the air when my voice stopped; unsaid: sentences that never started
     event   call_start | call_end | presence | owed (a notice the caller must hear at the next call)
 
@@ -120,6 +120,12 @@ class CallerVoiceOn:
 class TalkerSays:               # one sentence of the copy's reply, as it streams (turn: the copy's turn number)
     text: str
     turn: int
+
+
+@dc.dataclass(frozen=True)
+class ReadBack:                 # the line's read-back of an approval (approvals.py): spoken verbatim, one piece, never merged
+    text: str
+    ref: str
 
 
 @dc.dataclass(frozen=True)
@@ -454,6 +460,12 @@ class Core:
         """A sentence of the copy's reply, spoken in order as it streams (one turn of the mouth per reply)."""
         if self.call and i.text.strip():
             self._say_text(i.text, [f"t{i.turn}"], kind="talk")
+
+    def _on_ReadBack(self, i):
+        """The line's read-back of an approval, in the platform's own words: one piece of its own kind, so it is played whole or
+        not at all (a "me" line of kind read_back says it played to its end; a cut or unsaid line says it did not)."""
+        if self.call and i.text.strip():
+            self._say_text(i.text, [i.ref], kind="read_back")
 
     def _on_NearVoice(self, i):
         """Round 5: near-end voice (the canceller's output) while I speak: my voice pauses at once. The cut is provisional
