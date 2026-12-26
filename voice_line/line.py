@@ -92,6 +92,8 @@ TAKEOVER = ("(call note: the talker before you on this call stopped: its provide
             "and take this call over now, mid-way. Say in one short sentence that you switched to {label} because of the "
             "usage limit, then carry on. The call so far, from its record:\n{record}\n"
             "The caller's last words, not answered yet: «{words}»)")
+MANUAL_SWITCH = ("(call note: the caller switched this call's talker to {label}. Say in one short sentence that you "
+                 "switched to {label} and are ready, then carry on. The call so far, from its record:\n{record})")
 BUSY_STALE_S = 900.0        # a tool call counts as running at most this long after the last line of the session's record
 THINKING_FRESH_S = 8.0      # the talker's thinking is shown for this long after its last piece
 ACTIVITY_CHARS = 90         # the line under the orb: the end of the thinking, about this many characters
@@ -219,6 +221,9 @@ class Line:
         self.handoff_markers = handoff_markers
         self.handoff_untold = []        # hand-off failures seen with no call open: told at the next pick-up
         self.fork, self.call_rec, self.call_id = None, None, None
+        self.active_provider = getattr(talker, "provider", "") or ""
+        self.active_model = getattr(talker, "model", "") or ""
+        self.on_talker_change = None
         self.limited_at, self.limited_idx, self.talker_idx, self._fork_cbs = None, 0, 0, None   # (copy.fallback)
         self.from_fork = queue.Queue()  # ("sentence", text) | ("end", subtype): from the fork's reader thread
         self.fork_turn, self.flag_from = 0, 1
@@ -399,6 +404,12 @@ class Line:
         self.limited_at, self.limited_idx = None, 0
         return 0
 
+    def _call_make(self, fn, call, sentence, end, tool, usage, tag, first_text, thinking):
+        try:
+            return fn(call, sentence, end, self.log, tool, usage, tag, on_text=first_text, on_thinking=thinking)
+        except TypeError:
+            return fn(call, sentence, end, self.log, tool, usage, tag)
+
     def _make_fork(self, call, idx):
         cfg = self.talker
         self.fork_gen = gen = getattr(self, "fork_gen", 0) + 1
@@ -406,13 +417,62 @@ class Line:
         def live(fn):                   # (a replaced talker's late events, its own "exited" first, are dropped)
             return lambda *a: fn(*a) if self.fork_gen == gen else None
         sentence, end, tool, usage, tag, first_text = (live(f) for f in self._fork_cbs)
+        thinking = live(self.note_thinking)
         self.talker_idx = idx
         if idx > 0:
-            return cfg.fallbacks[idx - 1][1](call, sentence, end, self.log, tool, usage, tag)
+            return self._call_make(cfg.fallbacks[idx - 1][1], call, sentence, end, tool, usage, tag, first_text, thinking)
+        if cfg.make_for is not None and self.active_provider and self.active_model:
+            return self._call_make(cfg.make_for(self.active_provider, self.active_model),
+                                   call, sentence, end, tool, usage, tag, first_text, thinking)
         if cfg.make is not None:        # (another provider's copy: providers.codex.CodexForkTalker)
-            return cfg.make(call, sentence, end, self.log, tool, usage, tag)
+            return self._call_make(cfg.make, call, sentence, end, tool, usage, tag, first_text, thinking)
         return claude.ForkTalker(cfg.command(call), sentence, end, log=self.log, on_tool=tool, on_usage=usage,
-                                 on_text=first_text, on_tag=tag, on_thinking=live(self.note_thinking))
+                                 on_text=first_text, on_tag=tag, on_thinking=thinking)
+
+    def set_talker(self, provider, model):
+        """Change the talker provider & model (takes effect immediately, including mid-call when supported).
+        -> (ok, error_message)."""
+        cfg = self.talker
+        if cfg.make_for is None:
+            return False, "switching talker is only available in orchestra mode"
+        prev_p, prev_m = self.active_provider, self.active_model
+        if provider == prev_p and model == prev_m and self.talker_idx == 0:
+            return True, ""
+        self.active_provider, self.active_model = provider, model
+        self.limited_at, self.limited_idx, self.talker_idx = None, 0, 0
+        rec = self.call_rec
+        if rec is None or self._fork_cbs is None or self.call_id is None:
+            if self.on_talker_change is not None:
+                self.on_talker_change()
+            return True, ""
+        label = f"{provider}:{model}"
+        rec.add("talker", f"caller switched to {label}")
+        self.log(f"talker switched by caller: {label}")
+        self.fork_gen = getattr(self, "fork_gen", 0) + 1
+        old_fork = self.fork
+        try:
+            if old_fork is not None:
+                old_fork.stop()
+        except Exception as x:  # noqa: BLE001
+            self.log(f"fork stop at manual switch: {type(x).__name__}")
+        self.turn_open, self.dropping = False, False
+        self.unended.clear()
+        self.fork = self._make_fork(self.call_id, 0)
+        try:
+            self.fork.start()
+        except OSError as x:
+            self.log(f"manual switch talker {label} did not start: {type(x).__name__}")
+            rec.add("fault", f"switched talker {label} did not start: {type(x).__name__}")
+            self.fork = None
+            return False, f"could not start {label}: {type(x).__name__}"
+        try:
+            lines = pathlib.Path(rec.path).read_text(encoding="utf-8", errors="replace").splitlines()[-40:]
+        except OSError:
+            lines = []
+        self._send_fork(MANUAL_SWITCH.format(label=label, record="\n".join(lines)), "takeover")
+        if self.on_talker_change is not None:
+            self.on_talker_change()
+        return True, ""
 
     def note_thinking(self, text, now=None):
         """(the talker's reader thread) A piece of the talker's thinking: kept, the latest only, for the line under the orb."""
@@ -448,6 +508,11 @@ class Line:
         rec.add("talker", f"usage limit reached: switching to {label}")
         self.log(f"talker usage limit: switching to {label}")
         self.limited_at, self.limited_idx = self.clock(), nxt
+        fb_p, _, fb_m = label.partition(":")
+        if fb_p and fb_m:
+            self.active_provider, self.active_model = fb_p, fb_m
+            if self.on_talker_change is not None:
+                self.on_talker_change()
         self.fork_gen = getattr(self, "fork_gen", 0) + 1     # (the old talker's events, its "exited" as it stops, are dropped)
         try:
             if self.fork is not None:

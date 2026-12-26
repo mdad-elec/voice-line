@@ -143,6 +143,9 @@ class Orchestrator:
         self.pending_file = self.state / "pending.json"
         self.dismissed_stalls_file = self.state / "dismissed_stalls.json"
         self.dismissed_stalls = {}  # "cli:sid" -> session's last event timestamp when stall was dismissed
+        self.talker_ids_file = self.state / "talker_ids.json"
+        self.talker_ids = {}        # cli -> [sid, ...] of the line's own talker conversations to ignore
+        self._wait_screen_cache = {}   # (cli, sid) -> (monotonic_at, screen_text) for maybe-permission verification
         self.adopt_runs = False                     # (orchestra.adopt_runs: runs write to spool files and outlive a restart)
         self.spool = self.state / "spool"
         self.runs_file = self.state / "runs.json"   # the spooled runs now (0600): what a restart picks back up (adopt)
@@ -151,6 +154,7 @@ class Orchestrator:
         self._stop = threading.Event()
         self._load_pending()
         self._load_dismissed_stalls()
+        self._load_talker_ids()
 
     # ------------------------------------------------------------------------------------------------ handles
     def handle(self, cli, sid):
@@ -290,6 +294,27 @@ class Orchestrator:
             what = f"{tool} {X.clip(target, 160)}".strip() + (f" ({X.clip(desc, 120)})" if desc else "")
         return W.Wait("permission", what, at, rid, "run")
 
+    def _screen_for_wait(self, cli, sid, writer=None):
+        """Read the session's live terminal screen (cached briefly) to verify ambiguous `maybe-permission` waits."""
+        key = (cli, sid)
+        now_m = time.monotonic()
+        cached = self._wait_screen_cache.get(key)
+        if cached is not None and now_m - cached[0] < 5.0:
+            return cached[1]
+        pid = writer.pid if writer is not None else None
+        if not pid and self.desk is not None and self.desk.has(cli, sid):
+            pid = self.desk.pane_pid(cli, sid)
+        screen = ""
+        if pid:
+            try:
+                target = self.typer(pid)
+                if target is not None and hasattr(target, "screen"):
+                    screen = target.screen() or ""
+            except Exception:  # noqa: BLE001
+                screen = ""
+        self._wait_screen_cache[key] = (now_m, screen)
+        return screen
+
     def waits_of(self, cli, sid, evs=None, meta=None, writer=_UNSET):
         """What the session waits on the caller for, now: the requests a run of mine holds, else what its transcript and
         its CLI's status show (waiting.py). Never raises."""
@@ -306,12 +331,23 @@ class Orchestrator:
                 evs = d.events((cli, sid)) if d is not None else []
             if not evs:
                 return []
-            if meta is None and cli in ("claude", "codex"):
+            if meta is None and cli in ("claude", "codex", "agy"):
                 meta = self.stores[cli].find(sid)
             if writer is _UNSET:
                 writer = self._writers(cli).get(sid)
             status = writer.status if writer is not None and writer.how == "registry" else ""
-            w = W.pending(evs, self.clock(), meta.permission if meta else "", status)
+            perm = (getattr(writer, "permission", "") if writer is not None else "") or (meta.permission if meta else "")
+            w = W.pending(evs, self.clock(), perm, status)
+            if w is not None and w.kind == "maybe-permission":
+                screen = self._screen_for_wait(cli, sid, writer)
+                if screen.strip():
+                    if W.blocking_prompt(screen):
+                        clean = w.what.replace(" (a permission prompt, or still running)", "")
+                        return [W.Wait("permission", clean, w.at, w.tool_id)]
+                    if W._at_chat_input(screen) or W.screen_auto_mode(screen):
+                        return []
+                elif perm == "auto":
+                    return []
             return [w] if w else []
         except Exception:  # noqa: BLE001
             return []
@@ -1600,6 +1636,69 @@ class Orchestrator:
                     raise
             except OSError:
                 pass
+
+    def _load_talker_ids(self):
+        try:
+            data = json.loads(self.talker_ids_file.read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        for cli, ids in data.items():
+            if not isinstance(cli, str) or not isinstance(ids, list):
+                continue
+            cleaned = [str(x) for x in ids if isinstance(x, str) and x][-100:]
+            if not cleaned:
+                continue
+            self.talker_ids[cli] = cleaned
+            st = self.stores.get(cli)
+            if st is not None and hasattr(st, "add_ignore_id"):
+                for sid in cleaned:
+                    st.add_ignore_id(sid)
+
+    def _save_talker_ids(self):
+        with self._pending_lock:
+            with self.mu:
+                data = {cli: list(ids[-100:]) for cli, ids in self.talker_ids.items() if ids}
+            try:
+                if not data:
+                    self.talker_ids_file.unlink(missing_ok=True)
+                    return
+                self.talker_ids_file.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.talker_ids_file.with_name(f".{self.talker_ids_file.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+                fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    with os.fdopen(fd, "w") as f:
+                        json.dump(data, f, ensure_ascii=False)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(tmp, self.talker_ids_file)
+                except OSError:
+                    tmp.unlink(missing_ok=True)
+                    raise
+            except OSError:
+                pass
+
+    def ignore_talker_session(self, cli, sid):
+        """Record a talker conversation id so stores and digester never watch or relay the talker's own turns."""
+        if not cli or not sid:
+            return
+        with self.mu:
+            cur = self.talker_ids.setdefault(cli, [])
+            if sid in cur:
+                cur.remove(sid)
+            cur.append(sid)
+            if len(cur) > 100:
+                del cur[:-100]
+        st = self.stores.get(cli)
+        if st is not None and hasattr(st, "add_ignore_id"):
+            st.add_ignore_id(sid)
+        d = self.digester
+        if d is not None:
+            with d.mu:
+                d.followers.pop((cli, sid), None)
+                d.unseen.pop((cli, sid), None)
+        self._save_talker_ids()
 
     def stall_dismissed(self, cli, sid, last_ts):
         """True if this session's stall at `last_ts` was already dismissed/acknowledged (re-arms if newer events arrive)."""

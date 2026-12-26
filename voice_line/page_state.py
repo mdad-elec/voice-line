@@ -334,8 +334,10 @@ def tool_line(name, inp, title_of=None):
         kind, cmd = "shell", _shell_words(inp.get("command") if "command" in inp else inp.get("cmd"))
         if _GIT.match(cmd or ""):
             kind = "git"
-    elif low in ("read", "view_image", "notebookread", "ls"):
-        kind, cmd = "read", _first_str(inp, "file_path", "path", "notebook_path")
+    elif low in ("read", "read_file", "view_image", "notebookread", "ls"):
+        kind, cmd = "read", _first_str(inp, "file_path", "path", "Path", "notebook_path")
+        if "/.gemini/antigravity-cli/mcp/sessions/" in cmd:
+            return None
     elif low in ("edit", "multiedit", "write", "notebookedit"):
         kind, cmd = "edit", _first_str(inp, "file_path", "notebook_path", "path")
     elif low == "apply_patch":

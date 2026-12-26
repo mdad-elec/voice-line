@@ -325,6 +325,7 @@ class Leg:
         self.line_ready = asyncio.get_running_loop().create_future()
         self.call_identity = None
         self.ua = "webrtc-leg"
+        self.talker = None
         self.connected_once = False
 
     def to_page(self, text):
@@ -379,9 +380,12 @@ class Leg:
             raise RuntimeError("RTC attachment changed")
         self._send_q = asyncio.Queue(maxsize=2048)
         # (media pending: the line makes no record and no copy for this call until its sound connects)
-        await self.ws.send(json.dumps({"type": "call_start", "ua": f"webrtc-leg ({self.ua[:160]})", "ctx_rate": OUT_RATE, "capture": "worklet", "mode": "default",
-                                       "out": RTC_CUE_OUT, "track": {"label": "webrtc leg (aiortc)", "sampleRate": 16000},
-                                       "media": "pending"}))
+        start_msg = {"type": "call_start", "ua": f"webrtc-leg ({self.ua[:160]})", "ctx_rate": OUT_RATE, "capture": "worklet", "mode": "default",
+                     "out": RTC_CUE_OUT, "track": {"label": "webrtc leg (aiortc)", "sampleRate": 16000},
+                     "media": "pending"}
+        if self.talker:
+            start_msg["talker"] = self.talker
+        await self.ws.send(json.dumps(start_msg))
         self.tasks.extend([asyncio.create_task(self._ws_pump()), asyncio.create_task(self._from_line()),
                            asyncio.create_task(self._keep_mic()), asyncio.create_task(self._net())])
         started = time.monotonic()
@@ -751,6 +755,8 @@ async def offer(request):
                 LEGS.pop(lid, None)
 
     leg.ua = str(body.get("ua") or "webrtc-leg")
+    if isinstance(body.get("talker"), (str, dict)):
+        leg.talker = body.get("talker")
 
     @pc.on("datachannel")
     def on_dc(ch):
@@ -779,6 +785,13 @@ async def offer(request):
                 if leg.paused:
                     leg.voice.stop_cue()
                     leg.voice.working.stop()
+            if j.get("type") == "set_talker":
+                prov = j.get("provider")
+                mdl = j.get("model")
+                if isinstance(prov, str) and prov.strip():
+                    leg.send({"type": "set_talker", "provider": prov.strip()[:40],
+                              "model": mdl.strip()[:120] if isinstance(mdl, str) else ""})
+                return
             if j.get("type") in ("mute", "pause", "call_end", "stage_close"):
                 leg.send(j)
             if j.get("type") == "call_end":

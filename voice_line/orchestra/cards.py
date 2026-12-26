@@ -49,6 +49,9 @@ def _sent(e):
     if e["k"] != "tool":
         return None
     what = e.get("cmd") or e.get("what") or ""
+    low = what.lower()
+    if "openclaw" not in low and "api.telegram.org" not in low:
+        return None
     if not SENT.search(what) or re.search(r"openclaw\s+message\s+send\s+(?:-h|--help)\b", what):
         return None
     m = re.search(r"--(?:message|text)\s+(?:\"([^\"]*)\"|'([^']*)'|(\S+))", what)
@@ -63,7 +66,7 @@ class Cards:
         self.written = None                     # when the cards were last written (None: never)
 
     # ------------------------------------------------------------------------------------------- one card
-    def card(self, key, now=None, writers=None):
+    def card(self, key, now=None, writers=None, bag=None):
         now = self.orch.clock() if now is None else now
         evs = self.d.events(key)
         s = self.d.meta(key)
@@ -131,7 +134,7 @@ class Cards:
             stalls = DG.unfinished_for(self.orch, key, evs, now)[:2]
             if stalls:
                 from . import freshness as F
-                sup = F.superseded_stall(self.d, key, evs, meta=s)
+                sup = F.superseded_stall(self.d, key, evs, meta=s, bag=bag)
                 note = (f" (SUPERSEDED by {self.orch.handle(*sup.key)} {_at(sup.at, now)}: {sup.what})"
                         if sup is not None else "")
                 for u in stalls:

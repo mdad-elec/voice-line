@@ -75,9 +75,9 @@ class Parsing(unittest.TestCase):
 
     def test_fallback_entries(self):
         logs = []
-        got = OT.fallback_talkers(["codex:gpt-x", "agy:gemini", "claude", f"claude:{'sonnet'}"], logs.append)
-        self.assertNotIn(("agy", "gemini"), got)
-        self.assertTrue(any("agy:gemini" in x for x in logs))
+        got = OT.fallback_talkers(["codex:gpt-x", "agy:gemini-4-neon-medium", "bogus:model", "claude", f"claude:{'sonnet'}"], logs.append)
+        self.assertNotIn(("bogus", "model"), got)
+        self.assertTrue(any("bogus:model" in x for x in logs))
         self.assertTrue(any("'claude'" in x for x in logs))
 
 

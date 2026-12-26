@@ -36,13 +36,16 @@ INSTALL = {"claude": "curl -fsSL https://claude.ai/install.sh | bash",
 INSTALL_DOCS = {"claude": "https://code.claude.com/docs/en/setup", "codex": "https://github.com/openai/codex",
                 "opencode": "https://opencode.ai/docs/", "agy": "https://antigravity.google/docs/cli/",
                 "gemini": "https://github.com/google-gemini/gemini-cli"}
-MODELS = {"claude": "sonnet", "codex": ""}
+MODELS = {"claude": "sonnet", "codex": "", "agy": "gemini-4-neon-medium"}
 MODEL_CHOICES = {
     "claude": [("sonnet", "Fast & capable (recommended for voice calls)"),
                ("haiku", "Fastest & lowest cost"),
                ("opus", "Deepest reasoning (slower first word)")],
-    "codex": [("gpt-5.4-mini", "Fast Codex model"),
-              ("o4-mini", "Compact reasoning model")],
+    "codex": [("gpt-6.2-sol", "Fast Codex model"),
+              ("gpt-6.3-astra", "Most capable Codex model")],
+    "agy": [("gemini-4-neon-medium", "Balanced Gemini Neon (recommended for calls)"),
+            ("gemini-4-carbon-medium", "Fast Gemini Carbon"),
+            ("gemini-4-hydrogen-medium", "Lightweight & fast Gemini Hydrogen")],
 }
 SMALL_RAM = 8 * 1024 ** 3          # under this, the line hears with one recogniser (Parakeet, the second, is left out)
 SOUND_STATES = {"hearing": ("hearing_sound", "file", "your words have ended and are being read"),
@@ -353,7 +356,7 @@ class Wizard:
             return self._env
         found = {c: self.m.version(c) for c in CLIS}
         have = [c for c in CLIS if found[c]]
-        talkers = [c for c in ("claude", "codex") if found.get(c)]
+        talkers = [c for c in ("claude", "codex", "agy") if found.get(c)]
         ram = self.m.ram_bytes()
         ram_gb = (ram / 1024 ** 3) if ram else None
         small_ram = ram is not None and ram < SMALL_RAM
@@ -619,14 +622,15 @@ class Wizard:
                  "typed into when running in tmux" + ("" if self.m.which("tmux") else " (tmux is not installed)"))
 
     def step_talker(self):
-        have = [c for c in ("claude", "codex") if self.m.which(c)]
+        have = [c for c in ("claude", "codex", "agy") if self.m.which(c)]
         cur = self.file.get("session", "provider", "") or (have[0] if have else "claude")
         if self.a.use_tui and len(have) == 1 and "provider" not in self.a.answers:
             provider = have[0]
             self.say(f"  talker CLI: {LABELS[provider]} (auto-detected)")
         else:
-            provider = self.a.choose("provider", "The CLI the talker runs on", ["claude", "codex"], cur,
-                                     labels={"claude": "Claude Code (streaming, fastest)", "codex": "Codex CLI"})
+            provider = self.a.choose("provider", "The CLI the talker runs on", ["claude", "codex", "agy"], cur,
+                                     labels={"claude": "Claude Code (streaming, fastest)", "codex": "Codex CLI",
+                                             "agy": "Antigravity CLI (Gemini / Claude models)"})
         self.set("session", "provider", provider)
         cur_model = self.file.get("copy", "model", "") or MODELS[provider]
         if self.a.use_tui and provider in MODEL_CHOICES and "model" not in self.a.answers:
@@ -643,15 +647,23 @@ class Wizard:
         if model:
             self.set("copy", "model", model)
         else:
-            self.say("  copy.model is empty: the line will not start until it is set (`codex debug models` lists names)")
+            self.say("  copy.model is empty: the line will not start until it is set (`codex debug models` / `agy models` list names)")
         cli = self.m.which(provider)
         if not cli:
             self.say(f"  {provider} is not installed: the talker cannot run (the clis step shows how to install it)")
             return
-        argv = [cli, "auth", "status"] if provider == "claude" else [cli, "login", "status"]
+        if provider == "claude":
+            argv = [cli, "auth", "status"]
+            login_hint = "claude auth login"
+        elif provider == "agy":
+            argv = [cli, "login", "--status"]
+            login_hint = "agy login"
+        else:
+            argv = [cli, "login", "status"]
+            login_hint = "codex login"
         rc, out = self.m.run(argv, timeout=20)
         self.say(f"  {LABELS[provider]} sign-in: " + ("ok" if rc == 0 else f"not signed in ({' '.join(argv[1:])}: exit {rc}); "
-                                                      f"run `{provider} {'auth login' if provider == 'claude' else 'login'}`"))
+                                                      f"run `{login_hint}`"))
         self.say("  The talker uses that CLI's own sign-in; the line keeps no model key of its own.")
 
     def step_models(self):

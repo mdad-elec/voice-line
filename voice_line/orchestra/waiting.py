@@ -103,9 +103,19 @@ _BLOCKING_PATTERNS = (
     (re.compile(r"^\s*(?:[❯›>]\s*)?(?:\d{1,2}[.)]\s*)?(Do you trust the files in this folder[^\n]*|Yes,\s*I trust this folder)\s*$", re.I | re.M), "workspace trust prompt"),
     (re.compile(r"^\s*(This session belongs to another account)\s*$", re.I | re.M), "this session belongs to another account"),
     (re.compile(r"^\s*(Requesting permission for:[^\n]*)", re.I | re.M), None),
+    (re.compile(r"^\s*(Permission (?:required|requested)[^\n]*)", re.I | re.M), None),
     (re.compile(r"^\s*(Run this command\?)\s*$", re.I | re.M), None),
+    (re.compile(r"^\s*(Allow (?:this |the )?(?:command|tool|action|edit|write)[^\n]*\??)\s*$", re.I | re.M), None),
+    (re.compile(r"^\s*(Approve (?:this |the )?(?:command|tool|action)[^\n]*\??)\s*$", re.I | re.M), None),
     (re.compile(r"^\s*(Do you want to (?:proceed|run|allow)[^\n]*\?)\s*$", re.I | re.M), None),
 )
+_AUTO_STATUS = re.compile(r"(?:^|[\s\t▸›>])(?:auto\s*[·•]|bypass permissions on\b)", re.I)
+
+
+def screen_auto_mode(screen):
+    """True when the terminal status footer shows auto/bypass permission mode (e.g. Antigravity's `auto · Gemini Neon`)."""
+    lines = [ln.strip() for ln in (screen or "").splitlines() if ln.strip()]
+    return any(_AUTO_STATUS.search(ln) for ln in lines[-6:])
 
 
 def _at_chat_input(screen):
@@ -174,7 +184,8 @@ def blocking_prompt(screen):
     opts = options(tail)
     bottom = "\n".join(s.splitlines()[-12:]).lower()
     if (len(opts) >= 2 and opts[0][0] == "1" and opts[1][0] == "2"
-            and ("esc to cancel" in bottom or "enter to confirm" in bottom or "esc to exit" in bottom or "↑/↓" in bottom)):
+            and ("esc to cancel" in bottom or "enter to confirm" in bottom or "esc to exit" in bottom
+                 or "↑/↓" in bottom or "allow once" in bottom or "always allow" in bottom)):
         return "an interactive permission or selection prompt"
     return None
 

@@ -9,8 +9,10 @@ import json
 import os
 import pathlib
 import shlex
+import shutil
 import sys
 import time
+import uuid
 
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -28,6 +30,7 @@ from . import caller  # noqa: E402
 from . import page_state  # noqa: E402
 from . import calls_view  # noqa: E402
 from . import pick  # noqa: E402
+from . import talker_catalog  # noqa: E402
 from . import working_sound  # noqa: E402
 from .cue import RTC_CUE_OUT as rtc_cue_out  # noqa: E402
 from . import record as records  # noqa: E402
@@ -42,7 +45,7 @@ ORCHESTRA = CFG.orchestra.on        # the talker as orchestrator of the CLI sess
 DOOR_POLL_S = CFG.session.poll_s    # the session record is read this often
 HELD_TICK_S = 0.02                  # a held sentence of mine starts within this of the caller's quiet time being up
 NO_AUDIO = CFG.line.no_audio
-PROVIDER_NAMES = {"claude": "Claude Code", "codex": "Codex"}
+PROVIDER_NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
 PREFIXES = tuple(dict.fromkeys(("", CFG.line.path.rstrip("/"))))   # (served at the root and under line.path)
 HEARTBEAT_S = CFG.line.heartbeat_s
 NUMBERS_S = 1.0                     # the call's numbers go to the pages at most this often, and only when they changed
@@ -60,9 +63,10 @@ def page_key():
     return TOKEN.read_text().strip()
 
 
-def page_title(name, cfg):
-    """The name at the top of the call page: the working session's own name, else line.title, else the CLI's name."""
-    for x in (name, cfg.line.title, PROVIDER_NAMES.get(cfg.session.provider), cfg.line.label):
+def page_title(name, cfg, provider=None):
+    """The name at the top of the call page: the working session's own name, else line.title, else the active CLI's name."""
+    active = (provider or cfg.session.provider or "").strip()
+    for x in (name, cfg.line.title, PROVIDER_NAMES.get(active), cfg.line.label):
         if x and str(x).strip():
             return " ".join(str(x).split())[:120]
     return ""
@@ -163,9 +167,9 @@ class Lease:
         self.call, self.page = None, None
 
 
-PROVIDERS = ("claude", "codex")
+PROVIDERS = ("claude", "codex", "agy")
 EX_CONFIG = config.EX_CONFIG        # the exit status of a start refused for a missing setting (the unit does not restart on it)
-NO_TALKER = ("The line cannot start without its talker: set session.provider (claude or codex) and copy.model (the model "
+NO_TALKER = ("The line cannot start without its talker: set session.provider (claude, codex or agy) and copy.model (the model "
              "the copy of the working session answers the caller on). See voice-line.example.toml.")
 NO_SESSION = ("The line cannot start without its working session: set session.id (the id of the {cli} working session), "
               "or session.pick to find it. See voice-line.example.toml.")
@@ -185,6 +189,47 @@ def talker_settings(cfg):
     return provider, model
 
 
+def load_saved_talker(state_dir, *, cfg=None, which=shutil.which):
+    """Restore the last dropdown talker selection from `<state_dir>/talker.json`, unless overridden by env vars."""
+    env_given = getattr(cfg, "env_given", ()) if cfg is not None else ()
+    if ("session", "provider") in env_given or ("copy", "model") in env_given:
+        return None
+    p = pathlib.Path(state_dir) / "talker.json"
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    prov = str(data.get("provider") or "").strip().lower()
+    mdl = str(data.get("model") or "").strip()
+    if prov not in PROVIDERS or not mdl:
+        return None
+    if which and not which(prov):
+        return None
+    return prov, mdl
+
+
+def save_saved_talker(state_dir, provider, model):
+    """Atomically persist the selected dropdown talker `(provider, model)` to `<state_dir>/talker.json` (mode 0600)."""
+    p = pathlib.Path(state_dir) / "talker.json"
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(f".{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"provider": provider, "model": model}, f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+    except OSError:
+        pass
+
+
 class Server:
     def __init__(self):
         # TESTS ONLY (exists only with test.door_dir): a stand-in for the fork (tests/fake_fork.py), no model, no seat
@@ -199,6 +244,11 @@ class Server:
             raise Refused(str(e)) from None
         STATE.mkdir(parents=True, exist_ok=True)
         os.chmod(STATE, 0o700)
+        if ORCHESTRA and not stand_in and not CFG.test.door_dir:
+            saved = load_saved_talker(STATE, cfg=CFG)
+            if saved is not None:
+                provider, model = saved
+                log(f"talker restored: {provider}:{model}")
         self.stand_in, self.provider = stand_in, provider
         self.session_id, why = (SESSION, "") if SESSION.strip() else pick.resolve(CFG.session)
         if why and CFG.session.pick:
@@ -214,6 +264,8 @@ class Server:
                               "socket (set orchestra.on = false)")
             from .orchestra import talker as orchestra
             self.door = orchestra.NoDoor()
+        elif CFG.session.provider.strip() == "agy":
+            raise Refused("Antigravity talker (session.provider = \"agy\") runs in orchestra mode: set orchestra.on = true.")
         elif CFG.session.provider.strip() == "codex":    # (the door into a Codex CLI working session)
             from .providers import codex
             if not sid_now.strip():
@@ -258,10 +310,12 @@ class Server:
         self.line = runtime.Line(runtime.Transcript(STATE / "thread.jsonl"), self.door, records.Follower(self.door.record, facts_fn), log=log,
                                 talker=talker, handoff=handoff, handoff_markers=not (ORCHESTRA and not stand_in))
         self.line.on_view = self.changed
+        self.line.on_talker_change = self.broadcast_talker
+        self.catalog = talker_catalog.TalkerCatalog()
         self.pages, self.lease, self.audio, self.view_due = set(), Lease(), None, False
         self.ready = {"audio": False, "protocol": False}
         self.numbers_sent, self.numbers_at = 0, 0.0
-        self.title = page_title(None, CFG)
+        self.title = page_title(None, CFG, provider=provider if (ORCHESTRA and not stand_in) else None)
         self.readiness_sent, self.ready_call, self.tools_sent = None, None, 0
         self.sound_on, self.sound = False, None
 
@@ -443,6 +497,9 @@ class Server:
         for p in list(self.pages):
             p.post(v)
 
+    def _active_provider(self):
+        return (getattr(self.line, "active_provider", "") or self.provider or CFG.session.provider).strip()
+
     async def refresh_title(self):
         """The working session's own name as its CLI records it (door.session_name, read only), else the fallbacks."""
         try:
@@ -450,13 +507,68 @@ class Server:
         except Exception as e:  # noqa: BLE001
             log(f"session name: {type(e).__name__}")
             name = None
-        self.title = page_title(name, CFG)
+        self.title = page_title(name, CFG, provider=self._active_provider())
         return self.title
+
+    def talker_payload(self):
+        """Current talker selection and live provider/model catalog for the call-page dropdown."""
+        provider = self._active_provider()
+        model = getattr(self.line, "active_model", "") or CFG.copy.model.strip()
+        selectable = bool(getattr(self.line.talker, "make_for", None))
+        return self.catalog.snapshot(provider, model, selectable=selectable)
+
+    def broadcast_talker(self):
+        payload = self.talker_payload()
+        msg = {"type": "talker", **payload}
+        new_title = None
+        if ORCHESTRA and not self.stand_in:
+            new_title = page_title(None, CFG, provider=payload["provider"])
+            self.title = new_title
+        for p in list(self.pages):
+            p.post(msg)
+            if new_title is not None:
+                p.post({"type": "title", "title": new_title})
+
+    def select_talker(self, provider, model=""):
+        """Validate and switch the talker provider & model (takes effect for next call or live mid-call)."""
+        provider = str(provider or "").strip().lower()
+        model = str(model or "").strip()
+        if provider not in PROVIDERS:
+            return False, f"unknown talker provider: {provider!r}", self.talker_payload()
+        if not self.catalog.installed(provider):
+            label = PROVIDER_NAMES.get(provider, provider)
+            return False, f"{label} ({provider}) is not installed on this machine", self.talker_payload()
+        if not model:
+            model = self.catalog.default_model(provider)
+        if not model:
+            return False, f"no model selected for {PROVIDER_NAMES.get(provider, provider)}", self.talker_payload()
+        ok, err = self.line.set_talker(provider, model)
+        if not ok:
+            return False, err, self.talker_payload()
+        self.provider = provider
+        if ORCHESTRA and not self.stand_in and not CFG.test.door_dir:
+            save_saved_talker(STATE, provider, model)
+        log(f"talker selected: {provider}:{model}")
+        self.broadcast_talker()
+        return True, "", self.talker_payload()
+
+    def _apply_talker_spec(self, spec):
+        if not spec or not getattr(self.line.talker, "make_for", None):
+            return
+        if isinstance(spec, dict):
+            p, m = str(spec.get("provider") or "").strip(), str(spec.get("model") or "").strip()
+        else:
+            p, _, m = str(spec).partition(":")
+            p, m = p.strip(), m.strip()
+        if p in PROVIDERS:
+            ok, err, _ = self.select_talker(p, m)
+            if not ok and err:
+                log(f"call_start talker ignored: {err}")
 
     def hello(self):
         return {"type": "hello", "chat": {"title": self.title, "label": CFG.line.label, "ready": True, "error": None}, "rows": [],
                 "view": self.view(), "ready": self.ready["audio"], "protocol_only": NO_AUDIO,
-                "readiness": self.readiness(), "tools": self.tools_message()}
+                "readiness": self.readiness(), "tools": self.tools_message(), "talker": self.talker_payload()}
 
     def current_call(self, page):
         return self.lease.current(self.line.core.call, page, self.lease.generation)
@@ -489,6 +601,8 @@ class Server:
         plan = working_sound.plan()
         self.sound = working_sound.Conductor.of(plan, plan.lengths()) if plan.sounds else None
         log(f"call {call} started: {json.dumps(info)[:300]}")
+        if info.get("talker"):
+            self._apply_talker_spec(info.get("talker"))
         try:
             self.refresh_session()
         except Exception as e:  # noqa: BLE001      (a lookup that fails never stops the call: the line keeps its session)
@@ -550,6 +664,8 @@ class Server:
             self.line.feed(C.CallEnd("the line restarted"))
         self.line.boot()                    # (on the loop: it feeds the core, which posts the view)
         self._bg_tasks = [asyncio.create_task(self.door_loop()), asyncio.create_task(self.held_loop())]
+        if not CFG.test.door_dir:
+            self._bg_tasks.append(asyncio.create_task(self._refresh_catalog_bg()))
         if NO_AUDIO:
             self.ready["protocol"] = True
             self.page_state()
@@ -558,6 +674,14 @@ class Server:
         if await warm_or_stop(audio_shell.warm):
             self.ready["audio"] = True
             self.page_state()
+
+    async def _refresh_catalog_bg(self, force=False):
+        try:
+            changed = await asyncio.get_running_loop().run_in_executor(None, self.catalog.refresh, force)
+            if changed:
+                self.broadcast_talker()
+        except Exception as e:  # noqa: BLE001
+            log(f"talker catalog refresh: {type(e).__name__}: {e}")
 
 
 def _stop(status):
@@ -639,7 +763,27 @@ def make_app():
         r = srv.readiness()
         return JSONResponse({"title": srv.title, "label": CFG.line.label, "audio_ready": srv.ready["audio"], "protocol_ready": srv.ready["protocol"],
                              "call": core.call, "floor": core.floor, "there": core.there, "lines": len(core.entries),
-                             "ready": r["ready"], "steps": r["steps"], "working_sound": srv.sound_on})
+                             "ready": r["ready"], "steps": r["steps"], "working_sound": srv.sound_on,
+                             "provider": srv.line.active_provider or srv.provider, "model": srv.line.active_model or CFG.copy.model})
+
+    async def talker_get(request: Request):
+        need(request)
+        if request.query_params.get("refresh") == "1":
+            await asyncio.to_thread(srv.catalog.refresh, True)
+        return JSONResponse(srv.talker_payload(), headers={"cache-control": "no-store"})
+
+    async def talker_post(request: Request):
+        need(request)
+        try:
+            body = await request.json()
+        except (ValueError, TypeError):
+            raise HTTPException(400, "JSON body required") from None
+        if not isinstance(body, dict):
+            raise HTTPException(400, "JSON object required")
+        ok_sel, err, payload = srv.select_talker(body.get("provider"), body.get("model") or "")
+        if not ok_sel:
+            return JSONResponse({"error": err, **payload}, status_code=400, headers={"cache-control": "no-store"})
+        return JSONResponse(payload, headers={"cache-control": "no-store"})
 
     async def calls_page(request: Request):
         """What the line heard, said and did, call by call, and what its own work is doing now (any time, not only on
@@ -706,7 +850,7 @@ def make_app():
                     if not (srv.ready["audio"] or srv.ready["protocol"]):
                         pg.post({"type": "call", "state": "refused", "why": "the line is still loading its voice; try again in a moment"})
                         continue
-                    info = {k: j.get(k) for k in ("ua", "ctx_rate", "track", "out", "capture", "mode", "media") if k in j}
+                    info = {k: j.get(k) for k in ("ua", "ctx_rate", "track", "out", "capture", "mode", "media", "talker") if k in j}
                     call = await srv.start_call(pg, info)
                     if not call:
                         pg.post({"type": "call", "state": "refused", "why": "another call is already open; end it first"})
@@ -736,6 +880,12 @@ def make_app():
                 elif t == "net":                # (the WebRTC leg's reading of this call leg: the call's numbers)
                     if mine and srv.current_call(pg):
                         srv.line.telemetry.net(j)
+                elif t == "set_talker":
+                    ok_sel, err, _ = srv.select_talker(j.get("provider"), j.get("model") or "")
+                    if not ok_sel and err:
+                        pg.post({"type": "notice", "text": err})
+                elif t == "refresh_talker":
+                    asyncio.ensure_future(srv._refresh_catalog_bg(force=True))
                 elif t == "client":
                     log("page:", str(j.get("text"))[:300])
         except WebSocketDisconnect:
@@ -757,6 +907,8 @@ def make_app():
             app.add_api_route(base, shown, methods=["GET"])
         app.add_api_route(base + "/capture.js", capture_script, methods=["GET"])
         app.add_api_route(base + "/api/state", state, methods=["GET"])
+        app.add_api_route(base + "/api/talker", talker_get, methods=["GET"])
+        app.add_api_route(base + "/api/talker", talker_post, methods=["POST"])
         app.add_api_route(base + "/calls/", calls_page, methods=["GET"])
         app.add_api_route(base + "/calls", calls_page, methods=["GET"])
         app.add_api_route(base + "/api/calls", calls_api, methods=["GET"])

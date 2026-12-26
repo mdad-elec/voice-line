@@ -195,6 +195,9 @@ class TalkerConfig:
     fallback_hold_s: float = 3600.0 # after a limit, calls start on the fallback this long
     pre_turn: object = None         # () -> a call note for the caller's next message ("": none): verify-before-speak
                                     # (the orchestrator's fresh check: sessions that wrote since the talker last read them)
+    provider: str = ""              # initial talker provider ("claude" | "codex" | "agy")
+    model: str = ""                 # initial talker model name
+    make_for: object = None         # (provider, model) -> factory(call, on_sentence, on_end, log, on_tool, on_usage, on_tag, on_text, on_thinking)
 
 
 class ForkTalker:

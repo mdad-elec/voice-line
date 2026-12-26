@@ -124,15 +124,43 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid color-mix(in s
 .ct-card .btns button:disabled { opacity: 0.5; }
 .ct-card.closed { opacity: 0.7; }
 
-.ct-dock { flex: none; padding: 0 var(--ct-gutter) calc(12px + env(safe-area-inset-bottom)); }
+.ct-dock { position: relative; z-index: 10; flex: none; padding: 0 var(--ct-gutter) calc(12px + env(safe-area-inset-bottom)); }
 .ct-shell { max-width: var(--ct-chat-max); margin: 0 auto; }
 .ct-composer { border-radius: 16px; background: var(--ct-composer-surface); box-shadow: var(--ct-shadow-composer), inset 0 0 0 1px var(--ct-composer-outline); }
 .ct-editor { display: block; width: 100%; min-height: 46px; max-height: 160px; resize: none; border: 0; outline: 0; background: none; font: 16px/1.5 var(--ct-font-sans); padding: 12px 16px 4px; color: var(--ct-foreground); }
 .ct-editor::placeholder { color: var(--ct-muted-foreground); }
-.ct-controls { display: flex; align-items: center; gap: 2px; padding: 4px 8px 8px; min-width: 0; }
+.ct-controls { display: flex; align-items: center; gap: 6px; padding: 4px 8px 8px; min-width: 0; }
 .ct-controls .right { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
 .ct-ctl { position: relative; height: 32px; min-width: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 8px; border-radius: var(--ct-control-radius); font-size: 14px; font-weight: 500; color: color-mix(in srgb, var(--ct-foreground) 80%, transparent); white-space: nowrap; }
-.ct-ctl.model { color: var(--ct-muted-foreground); font-weight: 400; }
+.ct-picker { position: relative; min-width: 0; flex: 0 1 auto; display: inline-flex; }
+.ct-ctl.model { max-width: 15.5rem; min-width: 0; gap: 5px; padding: 0 9px; border-radius: 999px; font-size: 13px; font-weight: 500; color: var(--ct-foreground); background: var(--ct-accent); border: 1px solid var(--ct-border); transition: background 140ms, border-color 140ms; }
+.ct-ctl.model:hover:not(:disabled), .ct-picker.open .ct-ctl.model { border-color: var(--ct-input); background: color-mix(in srgb, var(--ct-foreground) 7%, transparent); }
+.ct-ctl.model:disabled { opacity: 0.7; cursor: default; }
+.ct-ctl.model:disabled .chev { display: none; }
+.ct-ctl.model .ci { width: 14px; height: 14px; flex: none; display: grid; place-items: center; color: var(--ct-secondary-label); }
+.ct-ctl.model .ci svg { width: 13px; height: 13px; }
+.ct-ctl.model .ml { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ct-ctl.model .chev { flex: none; color: var(--ct-muted-foreground); transition: transform 160ms ease; }
+.ct-picker.open .ct-ctl.model .chev { transform: rotate(180deg); }
+.ct-menu { display: none; position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 30; width: min(340px, calc(100vw - 24px)); background: var(--ct-card); border: 1px solid var(--ct-border); border-radius: 14px; box-shadow: 0 14px 36px -10px rgb(0 0 0 / 32%); overflow: hidden; }
+.ct-picker.open .ct-menu { display: flex; flex-direction: column; }
+.ct-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 6px; border-bottom: 1px solid var(--ct-border); background: var(--ct-muted); }
+.ct-tab { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; padding: 0 6px; border-radius: 9px; font-size: 12px; font-weight: 500; color: var(--ct-muted-foreground); border: 1px solid transparent; transition: background 120ms, color 120ms, border-color 120ms; min-width: 0; }
+.ct-tab .ci { width: 13px; height: 13px; flex: none; display: grid; place-items: center; }
+.ct-tab .ci svg { width: 12px; height: 12px; }
+.ct-tab .tl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-tab .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ct-primary); flex: none; display: none; }
+.ct-tab.live .dot { display: block; }
+.ct-tab.view { background: var(--ct-card); color: var(--ct-foreground); border-color: var(--ct-border); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
+.ct-tab:disabled { opacity: 0.4; cursor: not-allowed; }
+.ct-models { max-height: min(260px, 44vh); overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; -webkit-overflow-scrolling: touch; }
+.ct-mopt { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; min-height: 36px; padding: 6px 10px; border-radius: 8px; color: var(--ct-foreground); transition: background 100ms; }
+.ct-mopt:hover { background: var(--ct-accent); }
+.ct-mopt.active { background: color-mix(in srgb, var(--ct-primary) 13%, transparent); }
+.ct-mopt .mn { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ct-mopt .m1 { font-size: 13px; font-weight: 500; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-mopt .m2 { font: 11px/1.3 var(--ct-font-mono); color: var(--ct-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-mopt .chk { flex: none; font-size: 13px; font-weight: 600; color: var(--ct-primary); }
 .ct-ctl.call .x { display: none; }
 .in-call .ct-ctl.call { background: var(--ct-foreground); color: var(--ct-background); border-radius: 999px; }
 .in-call .ct-ctl.call .w { display: none; }
@@ -203,7 +231,7 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid color-mix(in s
 @media (max-width: 760px) {
 	.ct-topbar, .ct-column, .ct-dock { --ct-gutter: 0.75rem; }
 	.ct-bubble { max-width: 88%; }
-	.ct-ctl.model { display: none; }
+	.ct-ctl.model { max-width: 11rem; font-size: 12.5px; padding: 0 7px; }
 	.vo-work .tl .ses { max-width: 9.5em; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -228,7 +256,17 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid color-mix(in s
 	<div class="ct-dock"><div class="ct-shell"><div class="ct-banner" id="banner" role="status" aria-live="assertive"></div><div class="ct-composer">
 		<textarea class="ct-editor" id="editor" rows="1" placeholder="Type to the orchestrator" autocomplete="off"></textarea>
 		<div class="ct-controls">
-			<span class="ct-ctl model" id="model"></span>
+			<div class="ct-picker" id="talkerPicker">
+				<button class="ct-ctl model" id="modelBtn" type="button" aria-haspopup="dialog" aria-expanded="false" title="Switch talker CLI and model">
+					<span class="ci" id="modelCliIcon" aria-hidden="true"></span>
+					<span class="ml" id="model"></span>
+					<svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+				</button>
+				<div class="ct-menu" id="talkerMenu" role="dialog" aria-label="Select talker CLI and model">
+					<div class="ct-tabs" id="providerTabs" role="tablist"></div>
+					<div class="ct-models" id="modelList" role="listbox"></div>
+				</div>
+			</div>
 			<div class="right">
 				<button class="ct-ctl hold" id="mute" type="button" aria-pressed="false">Mute</button>
 				<button class="ct-ctl hold" id="pause" type="button" aria-pressed="false" style="display:none">Pause</button>
@@ -671,6 +709,8 @@ function onMessage(j) {
 		toolSeen.clear();
 		toolRows = [];
 		if (j.tools) onTools(j.tools.rows);
+		if (j.talker) drawTalker(j.talker);
+	} else if (j.type === 'talker') { drawTalker(j);
 	} else if (j.type === 'ready') { srvReady = j; drawReady();
 	} else if (j.type === 'tools') { onTools(j.rows);
 	} else if (j.type === 'view') { drawView(j);
@@ -699,6 +739,107 @@ function onMessage(j) {
 	else if (j.type === 'telemetry') { tele = j; drawTele(); }
 	else if (j.type === 'capture') { call.captureProblems = j.problems || []; dbg(); }
 }
+
+/* ---------- talker CLI & model dropdown (Claude Code / Codex / Antigravity) ---------- */
+var talkerPicker = $('talkerPicker'), modelBtn = $('modelBtn'), modelCliIcon = $('modelCliIcon'), modelLabelEl = $('model');
+var providerTabsEl = $('providerTabs'), modelListEl = $('modelList');
+var talkerState = null, talkerTab = null, talkerRefreshedAt = 0;
+function cliSvg(cli) {
+	var body = CLI_ICON[cli];
+	return body ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>' : '';
+}
+function closeTalkerMenu() {
+	talkerPicker.classList.remove('open');
+	modelBtn.setAttribute('aria-expanded', 'false');
+}
+function renderTalkerMenu() {
+	if (!talkerState) return;
+	var providers = talkerState.providers || [];
+	if (!talkerTab || !providers.some(function (p) { return p.id === talkerTab; })) {
+		talkerTab = talkerState.provider || (providers[0] && providers[0].id) || 'claude';
+	}
+	providerTabsEl.replaceChildren();
+	providers.forEach(function (p) {
+		var b = el('button', 'ct-tab' + (p.id === talkerTab ? ' view' : '') + (p.id === talkerState.provider ? ' live' : ''));
+		b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(p.id === talkerTab));
+		b.dataset.provider = p.id;
+		b.disabled = !p.installed;
+		b.title = p.installed ? p.label : (p.label + ' (not installed)');
+		var ic = el('span', 'ci'); ic.innerHTML = cliSvg(p.id);
+		b.append(ic, el('span', 'tl', p.label), el('span', 'dot'));
+		b.addEventListener('click', function () { talkerTab = p.id; renderTalkerMenu(); });
+		providerTabsEl.append(b);
+	});
+	var cur = providers.find(function (p) { return p.id === talkerTab; }) || providers[0];
+	modelListEl.replaceChildren();
+	if (!cur) return;
+	(cur.models || []).forEach(function (m) {
+		var active = cur.id === talkerState.provider && m.id === talkerState.model;
+		var b = el('button', 'ct-mopt' + (active ? ' active' : ''));
+		b.type = 'button'; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(active));
+		b.dataset.provider = cur.id; b.dataset.model = m.id;
+		var mn = el('span', 'mn');
+		mn.append(el('span', 'm1', m.label || m.id));
+		if (m.label && m.label.toLowerCase() !== m.id.toLowerCase()) mn.append(el('span', 'm2', m.id));
+		b.append(mn);
+		if (active) b.append(el('span', 'chk', '✓'));
+		b.addEventListener('click', function () { selectTalker(cur.id, m.id); });
+		modelListEl.append(b);
+	});
+}
+function isProviderTitle(s) {
+	return !s || Object.keys(CLI_LABEL).some(function (k) { return CLI_LABEL[k] === s; });
+}
+function drawTalker(t) {
+	if (!t) return;
+	talkerState = t;
+	if (!talkerPicker.classList.contains('open')) talkerTab = t.provider;
+	modelCliIcon.innerHTML = cliSvg(t.provider);
+	modelLabelEl.textContent = t.model_label || t.model || t.provider_label || '';
+	modelBtn.disabled = !t.selectable;
+	modelBtn.title = (t.provider_label || t.provider || '') + (t.model_label ? ' · ' + t.model_label : '');
+	talkerPicker.style.display = (t.provider || t.model) ? '' : 'none';
+	if (t.selectable && t.provider_label && isProviderTitle($('title').textContent)) showName(null, t.provider_label);
+	renderTalkerMenu();
+}
+function selectTalker(provider, model) {
+	closeTalkerMenu();
+	if (!provider) return;
+	if (talkerState) {
+		var p = (talkerState.providers || []).find(function (x) { return x.id === provider; });
+		var m = p && (p.models || []).find(function (x) { return x.id === model; });
+		modelCliIcon.innerHTML = cliSvg(provider);
+		modelLabelEl.textContent = (m && m.label) || model || (p && p.label) || provider;
+		if (talkerState.selectable && p && p.label && isProviderTitle($('title').textContent)) showName(null, p.label);
+	}
+	var payload = { type: 'set_talker', provider: provider, model: model || '' };
+	if (ws && ws.readyState === 1) { ws.send(JSON.stringify(payload)); return; }
+	if (call.rtc && dcSend(payload)) return;
+	fetch(base + 'api/talker?k=' + encodeURIComponent(KEY), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: provider, model: model || '' }) })
+		.then(function (r) { return r.json(); })
+		.then(function (j) { if (j && j.provider) drawTalker(j); if (j && j.error) localNote(j.error, 'local-talker'); })
+		.catch(function () { localNote('Could not switch model right now.', 'local-talker'); });
+}
+modelBtn.addEventListener('click', function (e) {
+	e.stopPropagation();
+	if (!talkerState || !talkerState.selectable) return;
+	var open = !talkerPicker.classList.contains('open');
+	if (open) {
+		talkerTab = talkerState.provider;
+		renderTalkerMenu();
+		talkerPicker.classList.add('open');
+		modelBtn.setAttribute('aria-expanded', 'true');
+		if (performance.now() - talkerRefreshedAt > 60000 && ws && ws.readyState === 1) {
+			talkerRefreshedAt = performance.now();
+			ws.send(JSON.stringify({ type: 'refresh_talker' }));
+		}
+	} else {
+		closeTalkerMenu();
+	}
+});
+document.addEventListener('click', function (e) { if (talkerPicker.classList.contains('open') && !talkerPicker.contains(e.target)) closeTalkerMenu(); });
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && talkerPicker.classList.contains('open')) closeTalkerMenu(); });
+talkerPicker.style.display = 'none';
 
 /* ---------- typing: the composer never goes away ---------- */
 var editor = $('editor'), sendBtn = $('send');
@@ -746,7 +887,7 @@ async function startCall(rejoinId) {
 	call.cap = makeCapture(stream, ctx);
 	call.bcGain = ctx.createGain(); call.bcGain.gain.value = 0.7; call.bcGain.connect(call.outNode);
 	call.startMsg = { type: 'call_start', ua: navigator.userAgent, ctx_rate: ctx.sampleRate, out: outMode, mode: WANT_MODE, bc: Q.get('bc') || undefined, cue: Q.get('cue') || undefined,
-		talker: Q.get('talker') || undefined,
+		talker: (talkerState && talkerState.selectable && talkerState.provider && talkerState.model) ? (talkerState.provider + ':' + talkerState.model) : (Q.get('talker') || undefined),
 		track: { label: track.label, sampleRate: st.sampleRate, channelCount: st.channelCount, echoCancellation: st.echoCancellation, noiseSuppression: st.noiseSuppression, autoGainControl: st.autoGainControl } };
 	if (rejoinId) { call.id = rejoinId; send(Object.assign({}, call.startMsg, { type: 'call_resume', call: rejoinId })); } else { call.id = null; send(call.startMsg); }
 	ctx.onstatechange = function () {
@@ -949,6 +1090,31 @@ function fetchOptsWithTimeout(opts, ms) {
 	}
 	return opts || {};
 }
+function waitIceGathering(pc, capMs) {
+	return new Promise(function (r) {
+		var hasCands = function () { return sdpCandidates(pc.localDescription && pc.localDescription.sdp) > 0; };
+		if (pc.iceGatheringState === 'complete' && hasCands()) return r('already-complete');
+		var done = false, sawGathering = pc.iceGatheringState === 'gathering';
+		function finish(why) {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			pc.removeEventListener('icegatheringstatechange', onState);
+			pc.removeEventListener('icecandidate', onCand);
+			r(why);
+		}
+		function onState() {
+			if (pc.iceGatheringState === 'gathering') sawGathering = true;
+			else if (pc.iceGatheringState === 'complete' && (sawGathering || hasCands())) finish('complete');
+		}
+		function onCand(e) {
+			if (!e.candidate && (sawGathering || hasCands())) finish('complete');
+		}
+		pc.addEventListener('icegatheringstatechange', onState);
+		pc.addEventListener('icecandidate', onCand);
+		var timer = setTimeout(function () { finish('cap-' + Math.round(capMs / 1000) + 's'); }, capMs);
+	});
+}
 async function restartRtcIce(why) {
 	if (!call.on || !call.rtc || !call.pc || !call.leg || call.iceRestartBusy) return;
 	call.iceRestartBusy = true;
@@ -957,7 +1123,7 @@ async function restartRtcIce(why) {
 		life('rtcdiag ice-restart (' + why + ')');
 		var offer = await pc.createOffer({ iceRestart: true });
 		await pc.setLocalDescription(offer);
-		await new Promise(function (r) { if (pc.iceGatheringState === 'complete') return r(); var prev = pc.onicegatheringstatechange; pc.onicegatheringstatechange = function () { if (pc.iceGatheringState === 'complete') { pc.onicegatheringstatechange = prev; r(); } }; setTimeout(r, 3000); });
+		await waitIceGathering(pc, 3000);
 		if (!sdpCandidates(pc.localDescription.sdp)) {
 			/* (2026-12-10 14:11: a reconnect offered no network address; the leg could never answer it) */
 			call.iceRestartTries = (call.iceRestartTries || 0) + 1;
@@ -1070,8 +1236,7 @@ async function startRtc() {
 		dc.onmessage = function (e) { var j; try { j = JSON.parse(e.data); } catch (er) { return; } if (j.type !== 'hello') onMessage(j); };
 		await pc.setLocalDescription(await pc.createOffer());
 		dg('local-description', 'set gathering ' + pc.iceGatheringState);
-		var dgWait = 'already-complete', capS = Math.round(capMs / 1000);
-		await new Promise(function (r) { if (pc.iceGatheringState === 'complete') return r(); pc.onicegatheringstatechange = function () { if (pc.iceGatheringState === 'complete') { if (dgWait === 'waiting') dgWait = 'complete'; r(); } }; dgWait = 'waiting'; setTimeout(function () { if (dgWait === 'waiting') dgWait = 'cap-' + capS + 's'; r(); }, capMs); });
+		var dgWait = await waitIceGathering(pc, capMs);
 		(function () { var n = {}; (pc.localDescription.sdp.match(/typ (host|srflx|relay|prflx)/g) || []).forEach(function (m) { var k = m.slice(4); n[k] = (n[k] || 0) + 1; }); life('offer candidates: ' + (JSON.stringify(n) || '{}') + ', relay list ' + ice.length); })();
 		return { pc: pc, dc: dc, wait: dgWait };
 	}
@@ -1092,7 +1257,8 @@ async function startRtc() {
 	dgSent = true;
 	pc.oniceconnectionstatechange = function () { life('ice ' + pc.iceConnectionState); };
 	var res, ot = performance.now();
-	try { res = await fetch(RTC_LEG + '/offer' + kq, fetchOptsWithTimeout({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, ua: navigator.userAgent,
+	var rtcTalker = (talkerState && talkerState.selectable && talkerState.provider && talkerState.model) ? (talkerState.provider + ':' + talkerState.model) : (Q.get('talker') || undefined);
+	try { res = await fetch(RTC_LEG + '/offer' + kq, fetchOptsWithTimeout({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, ua: navigator.userAgent, talker: rtcTalker,
 		diag: ('wait ' + dgWait + ' gathering ' + pc.iceGatheringState + ' events ' + (dgOffer.join(',') || 'none') + ' sdp ' + dgSdp + ' relay-list ' + fst + ' ' + rtcDiagEnv()).slice(0, 900) }) }, 20000)); }
 	catch (e) { dg('offer-post', 'failed ' + Math.round(performance.now() - ot) + 'ms ' + (e && e.name) + ': ' + String(e && e.message).slice(0, 80) + ' online ' + navigator.onLine + ' page ' + document.visibilityState); throw e; }
 	dg('offer-post', 'status ' + res.status + ' ' + Math.round(performance.now() - ot) + 'ms');
@@ -1492,7 +1658,7 @@ function dbg() {
 }
 setInterval(dbg, 1000);
 
-window.voiceLine = { reading: reading, startCall: startCall, startRtc: startRtc, endCall: endCall, setMute: setMute, setPause: setPause, call: call, dropSocket: function () { if (ws) ws.close(); }, state: function () { return { on: call.on, id: call.id, rejoins: call.rejoins || 0, hidden: !!call.hidden, rtc: !!call.rtc, path: call.pc ? call.pc.connectionState : null, muted: !!call.muted, paused: !!call.paused, banner: bannerEl.textContent, mode: orbMode(), frames: call.frames, playing: call.playing, rows: rowEls.size, status: statusText.textContent, statusShown: statusEl.classList.contains('show'), working: chatState.working, cap: call.cap ? call.cap.stats() : null }; } };
+window.voiceLine = { reading: reading, startCall: startCall, startRtc: startRtc, endCall: endCall, setMute: setMute, setPause: setPause, setTalker: selectTalker, talker: function () { return talkerState; }, call: call, dropSocket: function () { if (ws) ws.close(); }, state: function () { return { on: call.on, id: call.id, rejoins: call.rejoins || 0, hidden: !!call.hidden, rtc: !!call.rtc, path: call.pc ? call.pc.connectionState : null, muted: !!call.muted, paused: !!call.paused, banner: bannerEl.textContent, mode: orbMode(), frames: call.frames, playing: call.playing, rows: rowEls.size, status: statusText.textContent, statusShown: statusEl.classList.contains('show'), working: chatState.working, talker: talkerState ? { provider: talkerState.provider, model: talkerState.model } : null, cap: call.cap ? call.cap.stats() : null }; } };
 fit(); connect();
 if (Q.get('autostart') === '1') setTimeout(function () { (RTC ? startRtc() : startCall()).catch(function (e) { localNote(micError(e)); }); }, 600);
 })();

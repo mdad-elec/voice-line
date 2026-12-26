@@ -159,6 +159,8 @@ def first_reading(pcm, speech_secs):
 FAR_MARGIN_DB = CFG.hearing.far_margin_db  # a turn this much under the caller's own voice level is a distant sound
 FAR_MIN_TURNS = 3                   # the caller's level is known after this many of the caller's turns
 FAR_KEEP = 20                       # the caller's level: the median of the last this many
+OVER_COLD_FLOOR_DB = -32.0          # before caller level is known, drop very faint short bursts over our own playback
+OVER_COLD_MAX_SECS = 0.8            # (quiet headsets speaking a real sentence >= 0.8 s still pass)
 
 
 class CallerLevel:
@@ -806,13 +808,22 @@ class Audio:
         more = more or self.det.open or self.reader_busy or not self.readings.empty()
         over_me = bool(acoustic.reference_windows) and acoustic.over_my_voice(C.YIELD_SECS)
         level, ref = acoustic.voiced_rms_db, CALLER_LEVEL.ref()
-        self.log(f"turn level: voiced {level} dBFS, snr {acoustic.snr_db} dB, voice max {acoustic.vad_max}, "
+        confs = [r.confidence for r in readings if r.confidence is not None and K.normalized(r.text)]
+        conf_s = f", conf {max(confs):.2f}" if confs else ""
+        self.log(f"turn level: voiced {level} dBFS, snr {acoustic.snr_db} dB, voice max {acoustic.vad_max}{conf_s}, "
                  f"the caller's voice {'not known yet' if ref is None else f'{ref:.1f} dBFS'}"
                  f"{', over my voice' if over_me else ''}")
         result.evidence["caller_level_db"] = ref
-        if not over_me and CALLER_LEVEL.too_far(level):
+        if CALLER_LEVEL.too_far(level):
             why = (f"a distant sound: {level} dBFS, {ref - level:.1f} dB under the caller's own voice "
                    f"({ref:.1f} dBFS; the margin is {CALLER_LEVEL.margin_db:g} dB)")
+            self.log(f"hearing not admitted: {why}")
+            self.emit(C.HearingUncertain({**result.evidence, "reason": why, "clarify": False}, more=more))
+            return
+        if (over_me and ref is None and level is not None and level < OVER_COLD_FLOOR_DB
+                and acoustic.detector_speech_secs < OVER_COLD_MAX_SECS):
+            why = (f"faint short sound over my voice before the caller's level is known: "
+                   f"{level} dBFS, {acoustic.detector_speech_secs:.2f} s voiced")
             self.log(f"hearing not admitted: {why}")
             self.emit(C.HearingUncertain({**result.evidence, "reason": why, "clarify": False}, more=more))
             return
@@ -834,16 +845,22 @@ class Audio:
                 self.emit(C.HearingUncertain({**result.evidence, "reason": "the caller's sound, no words made out", "clarify": True},
                                              more=more))
                 return
+            verified = [r for r in texts if r.verdict not in ("nothing", "unsure", "error", "short_candidate")]
+            if not verified:
+                why = f"unverified reading over my voice ({texts[0].reason or texts[0].verdict})"
+                self.log(f"hearing not admitted: {why}")
+                self.emit(C.HearingUncertain({**result.evidence, "reason": why, "clarify": False}, more=more))
+                return
             if not result.accepted:
                 if result.evidence.get("clarify") is False and "noise read as words" in str(result.evidence.get("reason", "")):
                     self.log(f"hearing not admitted: {result.evidence['reason']}")
                     self.emit(C.HearingUncertain(result.evidence, more=more))
                     return
-                other = texts[1].text if len(texts) > 1 else ""
-                differ = bool(other) and K.agreement_tokens(other) != K.agreement_tokens(texts[0].text)
+                other = verified[1].text if len(verified) > 1 else ""
+                differ = bool(other) and K.agreement_tokens(other) != K.agreement_tokens(verified[0].text)
                 if t_end is not None and hasattr(self, "hearing"):
                     self.hearing.gate.caller_back_by = t_end + G.CONTINUATION_S
-                self.emit(C.CallerTurnEnd(texts[0].text, other if differ else "", texts[0].confidence, None,
+                self.emit(C.CallerTurnEnd(verified[0].text, other if differ else "", verified[0].confidence, None,
                                        acoustic.clip_secs, more,
                                        evidence={**result.evidence, "lexical_uncertain": differ, "near_end": True}))
                 return
@@ -1022,10 +1039,16 @@ class Audio:
             except Exception as x:  # noqa: BLE001
                 r = x
             return r, time.monotonic() - t0
+        def run_second(buf, secs):
+            try:
+                return second_candidate(buf, secs)
+            except TypeError:
+                return second_candidate(buf)
+
         if E.ENGINE == "parakeet":
-            jobs = [("parakeet tdt int8", timed(second_candidate, pcm))]
+            jobs = [("parakeet tdt int8", timed(run_second, pcm, speech_secs))]
         else:
-            jobs = [("parakeet tdt int8", timed(second_candidate, pcm)), (EARS.model_name, timed(first_candidate, pcm, speech_secs))]
+            jobs = [("parakeet tdt int8", timed(run_second, pcm, speech_secs)), (EARS.model_name, timed(first_candidate, pcm, speech_secs))]
         timed_outcomes = await asyncio.gather(*(coro for _, coro in jobs))
         readings = []
         for (name, _), (outcome, _) in zip(jobs, timed_outcomes):

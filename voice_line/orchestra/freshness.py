@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from . import transcript as X
 
 WORD = re.compile(r"[a-z0-9][a-z0-9_.#/-]*[a-z0-9]|[a-z0-9]")
+_SPLIT = re.compile(r"[-_./#]")
 STOP = set("""
 a an and are as at be been but by can could did do does done for from had has have he her his how i if in into is it its
 it's just me my no not now of on or our out over shall she should so than that the their them then there these they this
@@ -50,9 +51,10 @@ def terms(text):
             continue
         if w not in STOP:
             out.add(w)
-        for part in re.split(r"[-_./#]", w):
-            if len(part) >= 3 and part not in STOP and part != w:
-                out.add(part)
+        if not w.isalnum():
+            for part in _SPLIT.split(w):
+                if len(part) >= 3 and part not in STOP and part != w:
+                    out.add(part)
     return out
 
 
@@ -113,29 +115,99 @@ class Finding:
 
 
 def _bag(digester):
-    """-> ({key: [(event, its terms)]}, idf) over every followed session's events in the window."""
+    """-> ({key: [(event, its terms)]}, idf) over every followed session's events in the window.
+    Caches tokenized rows per session and the merged corpus IDF on `digester` so repeated checks within a render
+    or background card pass avoid re-tokenizing unchanged transcripts."""
+    cache = getattr(digester, "_fresh_cache", None)
+    if cache is None:
+        cache = {"per_key": {}, "corpus_sig": None, "result": None}
+        try:
+            digester._fresh_cache = cache
+        except AttributeError:
+            pass
+    per_key = cache["per_key"]
+    keys = list(digester.keys())
+    live = set(keys)
+    corpus_sig = []
+    changed = False
+
+    for key in keys:
+        evs = digester.events(key)
+        ids = tuple(map(id, evs))
+        cached = per_key.get(key)
+        if cached is not None and cached[0] == ids:
+            corpus_sig.append((key, cached[4]))
+            continue
+        changed = True
+        if cached is not None and len(ids) > len(cached[0]) and ids[:len(cached[0])] == cached[0]:
+            # Incremental append: only tokenize newly arrived events for this session.
+            rows = list(cached[1])
+            local_df = dict(cached[2])
+            ev_n = cached[3]
+            ver = cached[4] + 1
+            for e in evs[len(cached[0]):]:
+                t = terms(event_text(e))
+                if not t:
+                    continue
+                rows.append((e, t))
+                ev_n += 1
+                for w in t:
+                    local_df[w] = local_df.get(w, 0) + 1
+            per_key[key] = (ids, rows, local_df, ev_n, ver, evs)
+            corpus_sig.append((key, ver))
+        else:
+            rows, local_df, ev_n = [], {}, 0
+            for e in evs:
+                t = terms(event_text(e))
+                if not t:
+                    continue
+                rows.append((e, t))
+                ev_n += 1
+                for w in t:
+                    local_df[w] = local_df.get(w, 0) + 1
+            ver = (cached[4] + 1) if cached is not None else 1
+            per_key[key] = (ids, rows, local_df, ev_n, ver, evs)
+            corpus_sig.append((key, ver))
+
+    stale = [k for k in per_key if k not in live]
+    if stale:
+        changed = True
+        for k in stale:
+            del per_key[k]
+
+    sig_tuple = tuple(corpus_sig)
+    if not changed and cache["corpus_sig"] == sig_tuple and cache["result"] is not None:
+        return cache["result"]
+
     per, df, n = {}, {}, 0
-    for key in digester.keys():
-        rows = []
-        for e in digester.events(key):
-            t = terms(event_text(e))
-            if not t:
-                continue
-            rows.append((e, t))
-            n += 1
-            for w in t:
-                df[w] = df.get(w, 0) + 1
+    for key in keys:
+        _ids, rows, local_df, ev_n, _ver, _evs = per_key[key]
         per[key] = rows
+        n += ev_n
+        for w, c in local_df.items():
+            df[w] = df.get(w, 0) + c
     n = max(n, CORPUS_FLOOR)
     idf = {w: math.log((n + 1) / (c + 0.5)) for w, c in df.items()}
-    return per, idf
+    res = (per, idf)
+    cache["corpus_sig"] = sig_tuple
+    cache["result"] = res
+    return res
 
 
-def check(digester, topic, source=None, at=None):
+def bag(digester):
+    """Build or fetch the cached corpus bag `(per, idf)` under `digester.mu`."""
+    with digester.mu:
+        return _bag(digester)
+
+
+def check(digester, topic, source=None, at=None, bag=None):
     """The other sessions' events on `topic` (words, or the answer itself), best first. `source`: the session whose answer
     it is (left out, and checked for signs it knows each finding); `at`: the answer's time (default now)."""
-    with digester.mu:
-        per, idf = _bag(digester)
+    if bag is not None:
+        per, idf = bag
+    else:
+        with digester.mu:
+            per, idf = _bag(digester)
     at = digester.orch.clock() if at is None else at
     rare = max(idf.values(), default=1.0)
     topic_t = sorted(terms(topic), key=lambda w: -idf.get(w, rare))[:TOPIC_TERMS]
@@ -219,7 +291,7 @@ def note(orch, digester, source, text, at, seen):
             + "; ".join(parts) + f". Check (check_topic) before saying it as current.")
 
 
-def superseded_stall(digester, key, evs, meta=None):
+def superseded_stall(digester, key, evs, meta=None, bag=None):
     """If another session completed newer consequential work (commit/push/merge/pr/deploy/edit/bg) on the same topic
     after this stalled session's last event, return the newest matching Finding; otherwise None."""
     if not evs:
@@ -235,7 +307,7 @@ def superseded_stall(digester, key, evs, meta=None):
     if not topic:
         return None
     try:
-        fs = check(digester, topic, source=key, at=last_at)
+        fs = check(digester, topic, source=key, at=last_at, bag=bag)
     except Exception:  # noqa: BLE001
         return None
     newer = [f for f in fs if f.newer and f.weight >= 3]

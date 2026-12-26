@@ -401,6 +401,40 @@ def clean_summary(text, n=1600):
 _AGY_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
 # Antigravity's tool arguments -> the names _tool() reads (what the call is about)
 _AGY_ARGS = {"CommandLine": "command", "Path": "file_path", "Prompt": "prompt", "Message": "message", "Action": "description"}
+_AGY_EXIT_CODE = re.compile(r"^Command exited with code\s+(\d+)\.?$", re.I)
+_AGY_HEADER_ERR = re.compile(r"^(?:Encountered error in (?:step|tool) execution:|Error invalid tool call:|Script failed\b)", re.I)
+
+
+def _agy_failed(status, text):
+    """True only when Antigravity's step status or structured tool header reports an error — never from
+    arbitrary command stdout, read_file contents, or MCP response bodies that happen to mention 'exit code 1'."""
+    if status not in (None, "DONE", "RUNNING"):
+        return True
+    if status == "RUNNING":
+        return False
+    lines = (text or "")[:1200].splitlines()
+    saw_trunc = False
+    for raw in lines:
+        ln = raw.strip()
+        if not ln:
+            continue
+        if ln.startswith(("Created At:", "Completed At:")):
+            continue
+        if ln.startswith("The tool's output was truncated"):
+            saw_trunc = True
+            continue
+        if saw_trunc:
+            if ln.lower().startswith("here is a preview"):
+                saw_trunc = False
+            continue
+        # First structured status line after metadata (and optional truncation notice):
+        m = _AGY_EXIT_CODE.match(ln)
+        if m:
+            return int(m.group(1)) != 0
+        if _AGY_HEADER_ERR.match(ln):
+            return True
+        return False
+    return False
 
 
 class _Agy:
@@ -440,7 +474,7 @@ class _Agy:
                 # status == "RUNNING" is a backgrounded tool task (not a failure)
                 st = r.get("status")
                 out.append({"k": "result", "at": at, "id": self.pending.pop(0), "text": text,
-                            "error": st not in (None, "DONE", "RUNNING") or (st != "RUNNING" and bool(_FAILED.search(text[:4000])))})
+                            "error": _agy_failed(st, text)})
         return out
 
 

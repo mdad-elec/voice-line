@@ -286,30 +286,43 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
         return t
     claude_tools = claude.ORCHESTRA_TOOLS if getattr(cfg.orchestra, "bash", True) else claude.READ_TOOLS
 
+    agy_ws_root = pathlib.Path(state) / "orchestra" / "agy-talker"
+
     def maker(prov, mdl):
         if prov == "codex":
             from ..providers import codex
 
-            def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag):
+            def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag, on_text=None, on_thinking=None):
                 return codex.CodexForkTalker(None, mdl, text(call), on_sentence, on_end, log=lg, on_tool=on_tool,
                                              on_usage=on_usage, on_tag=on_tag, cwd=str(pathlib.Path.home()),
                                              extra=codex.mcp_config("sessions", argv, env))
             return make
+        if prov == "agy":
+            from ..providers import agy
 
-        def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag):
+            def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag, on_text=None, on_thinking=None):
+                return agy.AgyTalker(mdl, text(call), on_sentence, on_end, mcp_argv=argv, mcp_env=env,
+                                     workspace_root=agy_ws_root, call_id=call, log=lg, on_tool=on_tool,
+                                     on_usage=on_usage, on_text=on_text, on_tag=on_tag, on_thinking=on_thinking,
+                                     on_session_id=lambda sid: orch.ignore_talker_session("agy", sid))
+            return make
+
+        def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag, on_text=None, on_thinking=None):
             return claude.ForkTalker(claude.orchestra_command(mdl, text(call), argv, tools=claude_tools, env=env),
-                                     on_sentence, on_end, log=lg, on_tool=on_tool, on_usage=on_usage, on_tag=on_tag)
+                                     on_sentence, on_end, log=lg, on_tool=on_tool, on_usage=on_usage,
+                                     on_text=on_text, on_tag=on_tag, on_thinking=on_thinking)
         return make
     fallbacks = tuple((f"{p}:{m}", maker(p, m)) for p, m in fallback_talkers(cfg.copy.fallback, log))
-    common.update(fallbacks=fallbacks, fallback_hold_s=cfg.copy.fallback_hold_s)
-    if provider == "codex":
-        return orch, br, claude.TalkerConfig(command=None, make=maker("codex", model), **common)
+    common.update(fallbacks=fallbacks, fallback_hold_s=cfg.copy.fallback_hold_s,
+                  provider=provider, model=model, make_for=maker)
+    if provider in ("codex", "agy"):
+        return orch, br, claude.TalkerConfig(command=None, make=maker(provider, model), **common)
     return orch, br, claude.TalkerConfig(command=lambda call: claude.orchestra_command(model, text(call), argv,
                                                                                        tools=claude_tools, env=env),
                                          **common)
 
 
-TALKER_PROVIDERS = ("claude", "codex")
+TALKER_PROVIDERS = ("claude", "codex", "agy")
 
 
 def fallback_talkers(entries, log=lambda *a: None):

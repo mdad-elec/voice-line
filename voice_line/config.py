@@ -69,8 +69,8 @@ SCHEMA = [
         "heartbeat_s": S(10.0, "float", "s", "A call page that stops answering loses the call within this long."),
     }),
     ("session", "The working session: the coding-agent session the line copies on each call", {
-        "provider": S("", "claude|codex", "", "Which CLI the working session runs in: claude (Claude Code) or codex "
-                      "(Codex CLI). Required.", required=True),
+        "provider": S("", "claude|codex|agy", "", "Which CLI the talker (or working session) runs in: claude (Claude Code), "
+                      "codex (Codex CLI), or agy (Antigravity). Required.", required=True),
         "id": S("", "str", "", "The working session's id: a fixed id. Required unless session.pick finds it (when both are "
                 "set, this fixed id is used).", True, True),
         "pick": S("", "|latest", "", "Claude Code: find the working session instead of naming it, when session.id is "
@@ -86,7 +86,7 @@ SCHEMA = [
     }),
     ("copy", "The copy: the fork of the working session that answers the caller", {
         "model": S("", "str", "", "The model the copy answers on. A fast model suits a phone call. `claude --help` "
-                   "(under --model) and `codex debug models` list the names your CLI accepts. Required.", required=True),
+                   "(under --model), `codex debug models`, and `agy models` list the names your CLI accepts. Required.", required=True),
         "prompt_file": S("", "path", "", "The copy's phone instructions. Empty: the packaged "
                          "voice_line/prompts/phone.md."),
         "silent_turn_s": S(180.0, "float", "s", "A turn of the copy whose process puts out nothing at all for this long has "
@@ -98,8 +98,8 @@ SCHEMA = [
         "update_settle_s": S(1.0, "float", "s", "Entries of the working session's record that arrive within this of "
                              "each other go to the copy as one update."),
         "fallback": S([], "list", "", "Orchestrator mode: talkers to switch to, in order, when the talker's provider says its "
-                      "usage limit is reached, each \"provider:model\" (provider claude or codex), for example "
-                      "[\"codex:gpt-5.5\"]. The switch happens in the call: the next talker takes the call over with "
+                      "usage limit is reached, each \"provider:model\" (provider claude, codex or agy), for example "
+                      "[\"codex:gpt-6.2-sol\", \"agy:gemini-4-neon-medium\"]. The switch happens in the call: the next talker takes the call over with "
                       "what was said so far. Empty: no switch, the limit is said on the call."),
         "fallback_hold_s": S(3600.0, "float", "s", "After a usage limit, calls start on the fallback talker for this long, "
                              "then try the first talker again."),
@@ -599,13 +599,14 @@ def build(values=None, *, env=None, source=None):
         if name.startswith(ENV_PREFIX) and name != ENV_FILE and name not in known:
             raise ConfigError(f"unknown environment variable {name} (the settings and their variables are listed in "
                               "voice-line.example.toml)")
-    out, given = {}, set()
+    out, given, env_given = {}, set(), set()
     for section, keys in SECTIONS.items():
         sec = {}
         for key, setting in keys.items():
             if env_name(section, key) in env:
                 value, at, b = env[env_name(section, key)], env_name(section, key), pathlib.Path.cwd()
                 given.add((section, key))
+                env_given.add((section, key))
             elif key in values.get(section, {}):
                 value, at, b = values[section][key], f"{where}: {section}.{key}", base
                 given.add((section, key))
@@ -618,7 +619,7 @@ def build(values=None, *, env=None, source=None):
             sec[key] = _typed(at, setting, value, b)
         out[section] = types.SimpleNamespace(**sec)
     # given: the (section, key) set in the file or a variable (a sound set fills only the sounds not given)
-    return Config(**out, source=str(source) if source else None, deprecated=notes, lacking=[], given=given)
+    return Config(**out, source=str(source) if source else None, deprecated=notes, lacking=[], given=given, env_given=env_given)
 
 
 def user_file():

@@ -36,6 +36,7 @@ class Writer:
     kind: str               # "terminal" | "background" | "headless" | "app" | "unknown"
     status: str = ""        # the CLI's own word for it when it has one (busy, idle, waiting, ...)
     how: str = ""           # how it was detected
+    permission: str = ""    # process permission mode when known from argv/settings (e.g. bypass, auto)
 
 
 @dc.dataclass
@@ -664,6 +665,16 @@ def _run_text(argv, timeout=30):
 
 
 AGY_HOME = HOME / ".gemini" / "antigravity-cli"
+_AGY_MODE_FLAG = re.compile(r"(?:^|\s)--mode(?:=|\s+)([A-Za-z0-9_-]+)")
+
+
+def _agy_cmd_permission(cmd):
+    """Infer Antigravity's permission mode from its process command line, if passed explicitly."""
+    s = f" {cmd or ''} "
+    if " --dangerously-skip-permissions " in s:
+        return "bypass"
+    m = _AGY_MODE_FLAG.search(s)
+    return m.group(1).strip() if m else ""
 
 
 class AgyStore:
@@ -676,12 +687,60 @@ class AgyStore:
     cli = "agy"
     LIST_TTL_S = 20.0
 
-    def __init__(self, binary="agy", run_text=_run_text, home=None):
+    def __init__(self, binary="agy", run_text=_run_text, home=None, ignore_ids=()):
         self.binary, self.run_text = binary, run_text
         self.home = pathlib.Path(home) if home else AGY_HOME
-        self._list, self._status, self._at = None, {}, 0.0
+        self._list, self._by_id, self._status, self._at = None, {}, {}, 0.0
         self._first_cache = {}      # sid -> (mtime, first_prompt)
+        self._settings_perm = (None, "")   # (mtime, permission)
+        self.ignore_ids = set(ignore_ids or ())
         self.own_log = {}           # id -> [turn dict] of the line's own runs (filled by the orchestrator)
+
+    def _default_permission(self):
+        """Read default permission/agent mode from Antigravity's settings.json (cached by mtime)."""
+        p = self.home / "settings.json"
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            self._settings_perm = (None, "")
+            return ""
+        if self._settings_perm[0] == mt:
+            return self._settings_perm[1]
+        perm = ""
+        try:
+            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            if data.get("dangerouslySkipPermissions") is True:
+                perm = "bypass"
+            else:
+                for k in ("mode", "agentMode", "defaultMode", "permissionMode", "toolPermission"):
+                    v = data.get(k)
+                    if isinstance(v, str) and v.strip():
+                        perm = v.strip()
+                        break
+        self._settings_perm = (mt, perm)
+        return perm
+
+    def add_ignore_id(self, sid):
+        """Exclude a conversation id (e.g. the voice line's own Antigravity talker) from list/paths/writers immediately."""
+        if not sid:
+            return
+        self.ignore_ids.add(sid)
+        self._status.pop(sid, None)
+        self._by_id.pop(sid, None)
+        if self._list is not None:
+            self._list = [s for s in self._list if s.id != sid]
+        self._at = 0.0
+
+    def _is_own_talker(self, sid, folder="", first=None):
+        if sid in self.ignore_ids:
+            return True
+        if "/agy-talker/" in folder or folder.endswith("/agy-talker"):
+            return True
+        head = self._first_prompt(sid) if first is None else first
+        return bool(head and head.startswith(OWN_MARKS))
 
     def step_log(self, sid):
         p = self.home / "brain" / sid / ".system_generated" / "logs" / "transcript_full.jsonl"
@@ -693,6 +752,7 @@ class AgyStore:
     def paths(self):
         """sid -> (path, stat) for every non-subagent Antigravity conversation with a step log (used by search_sessions)."""
         subs = self._subagents()
+        folders = self._workspaces()
         out = {}
         brain = self.home / "brain"
         if not brain.is_dir():
@@ -700,6 +760,9 @@ class AgyStore:
         try:
             for d in os.scandir(brain):
                 if not d.is_dir() or d.name in subs:
+                    continue
+                folder = folders.get(d.name, "")
+                if self._is_own_talker(d.name, folder):
                     continue
                 p = self.step_log(d.name)
                 if not p:
@@ -777,6 +840,7 @@ class AgyStore:
         text = self.run_text([self.binary, "conversations", "list", "--sort", "age", "--limit", "0"]) or ""
         out, status = [], {}
         subs, folders = self._subagents(), self._workspaces()
+        default_perm = self._default_permission()
         for ln in text.splitlines():
             m = _AGY_ROW.match(ln.strip())
             if not m:
@@ -789,6 +853,10 @@ class AgyStore:
             title = "" if title.strip() == "(untitled)" else title.strip()
             if sid in subs:
                 continue                # (a subagent's conversation: part of its parent's work)
+            folder = folders.get(sid, "")
+            first = self._first_prompt(sid)
+            if self._is_own_talker(sid, folder, first):
+                continue                # (the voice line's own Antigravity talker conversation)
             path = self.step_log(sid)
             if path:
                 try:
@@ -796,13 +864,17 @@ class AgyStore:
                 except OSError:
                     pass
             status[sid] = st
-            out.append(Session("agy", sid, title=title, first=self._first_prompt(sid), folder=folders.get(sid, ""),
-                               last=last, ended=(st == "idle"), path=path))
-        self._list, self._status, self._at = sorted(out, key=lambda s: s.last, reverse=True), status, time.monotonic()
+            out.append(Session("agy", sid, title=title, first=first, folder=folder,
+                               last=last, ended=(st == "idle"), permission=default_perm, path=path))
+        ordered = sorted(out, key=lambda s: s.last, reverse=True)
+        self._list = ordered
+        self._by_id = {s.id: s for s in ordered}
+        self._status, self._at = status, time.monotonic()
         return self._list
 
     def find(self, sid):
-        return next((s for s in self.list() if s.id == sid), None)
+        self.list()
+        return self._by_id.get(sid)
 
     def last_model(self, sid):
         """-> (model, effort) its latest model step ran on, from its own step log (each model step records an id such as
@@ -890,8 +962,10 @@ class AgyStore:
         self.list()
         own_set = set(own or ())
         out = {}
-        for sid, st in self._status.items():
-            if st != "active":
+        default_perm = self._default_permission()
+        procs = None
+        for sid, st in list(self._status.items()):
+            if st != "active" or sid in self.ignore_ids:
                 continue
             lock = self.home / "presence" / f"{sid}.lock"
             if lock.exists():
@@ -908,14 +982,21 @@ class AgyStore:
             # (a print-mode process holds it as background work, with no terminal to type into: it was reported as
             # "open in a terminal" the caller could not find, 2026-12-11)
             kind = "terminal"
+            cmd = ""
             if pid is not None:
-                try:
-                    cmd = dict(_processes()).get(pid, "")
-                except Exception:  # noqa: BLE001
-                    cmd = ""
+                if procs is None:
+                    try:
+                        procs = dict(_processes())
+                    except Exception:  # noqa: BLE001
+                        procs = {}
+                cmd = procs.get(pid, "")
                 if " -p " in f" {cmd} " or "--print" in cmd:
                     kind = "background"
-            out[sid] = Writer(pid, kind, "active", "agy list + presence lock")
+                if "--agent voice-talker" in cmd or "--agent=voice-talker" in cmd:
+                    self.add_ignore_id(sid)
+                    continue
+            perm = _agy_cmd_permission(cmd) or default_perm
+            out[sid] = Writer(pid, kind, "active", "agy list + presence lock", permission=perm)
         return out
 
 
