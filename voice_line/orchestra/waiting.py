@@ -124,7 +124,7 @@ def asked_you(evs):
     return X.clip(last[cut + 1:].strip() if cut >= 0 else last, 200)
 
 
-OPTION = re.compile(r"^\s*(?:([❯›>])\s*)?(\d{1,2})[.)]\s+(\S.*?)\s*$")
+OPTION = re.compile(r"^\s*(?:[│┃|]\s*)?(?:([❯›>▸▶→])\s*)?(\d{1,2})[.)]\s+(\S.*?)(?:\s*[│┃|])?\s*$")
 _HRULE = re.compile(r"^[─━═▔\-]{10,}$")
 _MODAL_CHOICE_PREFIX = re.compile(
     r"^[❯›>]\s*(?:\d{1,2}[.)]\s|\[[✔✓xX ]\]|no,\s*(?:exit|i don)|yes,\s*(?:i trust|proceed|run|allow)|"
@@ -204,29 +204,92 @@ def _at_chat_input(screen):
     return False
 
 
-def options(screen):
-    """The numbered options of the last prompt on a terminal screen -> [(number, label)]."""
-    block, out = [], []
+def _option_menu(screen):
+    """Parse the last numbered terminal menu on `screen` -> [(number_str, label, is_selected)].
+
+    Handles wrapped multi-line option labels at ANY indentation (0, 2, 3, 4+ spaces — e.g. Antigravity's
+    long `'Yes, and always allow for commands that start with ...'` options wrapping in tmux/iTerm2),
+    optional box-drawing borders (`│`), and stray numbers inside wrapped command previews without
+    splitting a `1..4` prompt into a truncated tail like `[('4', 'No, cancel')]`."""
+    menus = []
+    cur = []            # list of [num_str, label, is_selected]
+    gap = []            # non-empty lines since last option in `cur` (wrapped continuations or trailing footer)
+    gap_blanks = 0
+
+    def _clean_cont(line):
+        s = re.sub(r"^\s*[│┃|]\s*", "", line)
+        s = re.sub(r"\s*[│┃|]\s*$", "", s)
+        return s.strip()
+
+    def _is_hrule(line):
+        s = line.strip()
+        if _HRULE.match(s):
+            return True
+        if len(s) >= 10 and s[0] in "┌└├╭╰" and s[-1] in "┐┘┤╮╯" and _HRULE.match(s[1:-1].strip()):
+            return True
+        return False
+
     for ln in (screen or "").splitlines():
+        st = ln.strip()
+        if not st:
+            if cur:
+                gap_blanks += 1
+            continue
+        if _is_hrule(st):
+            if cur:
+                menus.append(cur)
+                cur, gap, gap_blanks = [], [], 0
+            continue
         m = OPTION.match(ln)
         if m:
-            block.append((m.group(2), m.group(3)))
-        elif block and ln.strip() and not ln.startswith(" " * 4):
-            out, block = block, []
-    return block or out
+            marked, num_s, label = bool(m.group(1)), m.group(2), m.group(3)
+            num = int(num_s)
+            if cur:
+                prev = int(cur[-1][0])
+                if num == prev + 1 and len(gap) <= 8 and gap_blanks <= 2:
+                    if gap:
+                        extra = " ".join(c for c in (_clean_cont(g) for g in gap) if c)
+                        if extra:
+                            cur[-1][1] = f"{cur[-1][1]} {extra}"
+                    cur.append([num_s, label, marked])
+                    gap, gap_blanks = [], 0
+                    continue
+                if num == 1:
+                    menus.append(cur)
+                    cur = [[num_s, label, marked]]
+                    gap, gap_blanks = [], 0
+                    continue
+                # Stray non-1, non-sequential number inside a wrapped option (e.g. "12. ..." in command preview)
+                if len(gap) < 8:
+                    gap.append(ln)
+                    continue
+                menus.append(cur)
+                cur = [[num_s, label, marked]]
+                gap, gap_blanks = [], 0
+            else:
+                cur = [[num_s, label, marked]]
+                gap, gap_blanks = [], 0
+        elif cur:
+            if len(gap) >= 8:
+                menus.append(cur)
+                cur, gap, gap_blanks = [], [], 0
+            else:
+                gap.append(ln)
+    if cur:
+        menus.append(cur)
+    if not menus:
+        return []
+    return [(n, lbl, marked) for n, lbl, marked in menus[-1]]
+
+
+def options(screen):
+    """The numbered options of the last prompt on a terminal screen -> [(number, label)]."""
+    return [(n, lbl) for n, lbl, _ in _option_menu(screen)]
 
 
 def selected_option(screen):
-    """0-based index of the currently highlighted option (>, ❯, ›) in the last numbered menu on `screen`, else 0."""
-    block, out = [], []
-    for ln in (screen or "").splitlines():
-        m = OPTION.match(ln)
-        if m:
-            block.append(bool(m.group(1)))
-        elif block and ln.strip() and not ln.startswith(" " * 4):
-            out, block = block, []
-    chosen = block or out
-    for idx, marked in enumerate(chosen):
+    """0-based index of the currently highlighted option (>, ❯, ›, ▸) in the last numbered menu on `screen`, else 0."""
+    for idx, (_n, _lbl, marked) in enumerate(_option_menu(screen)):
         if marked:
             return idx
     return 0
@@ -326,10 +389,18 @@ def choose(opts, decision, text=""):
     low = [(n, l.lower()) for n, l in opts]
     if decision == "always":
         hit = [n for n, l in low if l.startswith("yes") and ("don't ask" in l or "always" in l or "allow all" in l)]
+        if not hit:
+            hit = [n for n, l in low if ("always allow" in l or "don't ask" in l or "allow all" in l)
+                   and not l.startswith("no")]
     elif decision == "allow":
         hit = [n for n, l in low if l.startswith("yes") and "don't ask" not in l and "always" not in l]
+        if not hit:
+            hit = [n for n, l in low if any(l.startswith(p) for p in ("allow", "approve", "run", "proceed", "accept"))
+                   and "always" not in l and "don't ask" not in l and "all" not in l]
     elif decision == "deny":
         hit = [n for n, l in low if l.startswith("no")]
+        if not hit:
+            hit = [n for n, l in low if any(l.startswith(p) for p in ("deny", "cancel", "reject", "abort"))]
     else:
         words = (text or "").lower().strip()
         hit = [n for n, l in low if words and (l == words or l.startswith(words) or words in l)]

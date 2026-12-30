@@ -55,8 +55,7 @@ LINES = {
     "back": "I'm back. What you said while I was away has gone in.",
     "didnt_catch": "I didn't catch that.",
 }
-_CONFIRM = {"yes", "yeah", "yep", "yup", "correct", "right", "thats right", "send it", "send", "go ahead", "ok", "okay", "yes send it",
-            "yes please", "yeah send it"}
+_CONFIRM = {"yes", "yeah", "yep", "yup", "correct", "right", "thats right", "ok", "okay", "yes please"}
 
 
 def _norm(text):
@@ -268,6 +267,7 @@ class ToTalker:                 # the caller's words go to the call's copy, neve
 class TalkerCut:                # the caller's voice cut the copy's reply: what the caller heard of it, and what not
     heard: tuple
     unheard: tuple
+    interrupted_mid: bool = False
 
 
 @dc.dataclass
@@ -788,15 +788,17 @@ class Core:
         for p in air:
             if p not in self.pieces:
                 continue                    # (a reply's later sentences in the mouth already went with its rest)
+            was_playing = (p.state == "playing")
             self.pieces.remove(p)
-            self._append("cut", text=p.text, piece=p.pid, kind=p.kind, refs=p.refs, why=why)
+            self._append("cut", text=p.text, piece=p.pid, kind=p.kind, refs=p.refs, why=why,
+                         **({"was_playing": True} if was_playing else {}))
             if p.kind == "talk":            # the copy is told what the caller heard of its reply and what not
                 heard = self._heard_this_call(p.refs)
                 rest = [q for q in self.pieces if q.kind == "talk" and q.refs == p.refs]
                 unheard = (p.text,) + tuple(q.text for q in rest)
                 self._gone(rest, "cut")
                 self.pieces = [q for q in self.pieces if not (q.kind == "talk" and q.refs == p.refs)]
-                self._out.append(TalkerCut(heard, unheard))
+                self._out.append(TalkerCut(heard, unheard, interrupted_mid=was_playing))
         if air:
             self._signal("my_off")
             # Until the caller's words arrive this cut is provisional: if the hearing says the sound was not the caller's (my own echo, a

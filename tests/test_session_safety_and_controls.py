@@ -466,9 +466,102 @@ class SecondApprovalGateTests(unittest.TestCase):
         self.assertIn("confirm", TS.TOOLS["start_session"]["properties"])
         self.assertIn("confirm", TS.TOOLS["fork_session"]["properties"])
         for doc in (v2, v1):
-            self.assertIn("email", doc.lower())
-            self.assertIn("second", doc.lower())
+            norm = " ".join(doc.lower().split())
+            self.assertIn("email", norm)
+            self.assertIn("second", norm)
+            self.assertIn("cuts off", norm)
+            self.assertIn("do not repeat", norm)
         self.assertIn("read back", TK.TURN_RULE.lower())
+        self.assertIn("do not repeat", TK.TURN_RULE.lower())
+
+    def test_retrying_earlier_turn_gate_without_confirm_reuses_token_without_resetting_turn_lock(self):
+        with tempfile.TemporaryDirectory() as td:
+            sent = []
+            st_agy = _Store(sessions=[S.Session("agy", "a-79", title="Outreach", folder=td, ended=True)])
+            o, _ = _make_orch(td, stores={"agy": st_agy})
+            o._send_message = lambda session, text, when="queue": sent.append((session, text, when)) or f"sent to {session}."
+            o.call_start()
+            try:
+                o.on_caller_turn()
+                email_cmd = "Send the staged email to Alex Rivera (alex@example.com)."
+                r1 = o.call("send_message", {"session": "agy:a-79", "text": email_cmd})
+                tok = re.search(r'confirm="([a-z0-9]+)"', r1).group(1)
+
+                # Turn 2: caller confirms ("Send it"), note reminds talker NOT to loop if read-back was cut off
+                note = o.on_caller_turn()
+                self.assertIn(tok, note)
+                self.assertIn("cut off", note.lower())
+
+                # Even if the talker omits confirm= on Turn 2, _check_approval_gate MUST point back to `tok`
+                # WITHOUT bumping staged_turn to Turn 2 (so retrying with confirm=tok succeeds in Turn 2!)
+                r2_forgot = o.call("send_message", {"session": "agy:a-79", "text": email_cmd})
+                self.assertIn(f'confirm="{tok}"', r2_forgot)
+                r2_ok = o.call("send_message", {"session": "agy:a-79", "text": email_cmd, "confirm": tok})
+                self.assertEqual(r2_ok, "sent to agy:a-79.")
+                self.assertEqual(len(sent), 1)
+            finally:
+                o.close()
+
+
+class ReadbackBargeInNoLoopTests(unittest.TestCase):
+    def test_imperative_send_it_cuts_long_readback_while_passive_backchannel_resumes(self):
+        from voice_line import core as CORE
+
+        # Passive listening backchannels stay non-cutting
+        for phrase in ("okay", "ok", "yeah", "right", "yes"):
+            self.assertTrue(CORE.is_confirmation(phrase), phrase)
+        # Explicit imperative go-aheads MUST cut a droning readback instead of letting it run on
+        for cmd in ("Send it.", "Yes, send it.", "Go ahead.", "Send", "Yeah, send it"):
+            self.assertFalse(CORE.is_confirmation(cmd), cmd)
+
+        c = CORE.Core([])
+        c.step(CORE.CallStart("c1"), 1.0)
+        c.step(CORE.Presence(True), 1.0)
+        c.step(CORE.Copy(True), 1.0)
+        out = c.step(CORE.TalkerSays("Quick check: reply to Alex Rivera with your CV attached. Good to send?", 2), 1.1)
+        say = next(e for e in out if isinstance(e, CORE.Say))
+        c.step(CORE.PiecePlaying(say.pid), 1.2)
+        c.step(CORE.NearVoice(), 2.5)
+        effs = c.step(CORE.CallerTurnEnd("Send it.", secs=0.5, evidence={"lexical_uncertain": False}), 3.0)
+        self.assertTrue(any(isinstance(e, CORE.Cut) for e in effs), effs)
+        self.assertFalse(any(isinstance(e, CORE.Resume) for e in effs), effs)
+        cuts = [e for e in effs if isinstance(e, CORE.TalkerCut)]
+        self.assertEqual(len(cuts), 1)
+        self.assertTrue(cuts[0].interrupted_mid)
+
+    def test_answered_recognizes_playing_or_mid_cut_reply_so_no_false_superseded_loop(self):
+        import types
+        from voice_line import core as CORE
+        from voice_line import line as LINE
+
+        c = CORE.Core([])
+        c.step(CORE.CallStart("c1"), 1.0)
+        c.step(CORE.Presence(True), 1.0)
+        c.step(CORE.Copy(True), 1.0)
+        line = types.SimpleNamespace(core=c, notes=[], call_rec=None, fork=None)
+
+        # Held/unsounded reply -> NOT answered yet
+        c.step(CORE.CallerVoiceOn(), 1.1)
+        c.step(CORE.TalkerSays("Held reply.", 3), 1.2)
+        self.assertFalse(LINE.Line._answered(line, 3))
+
+        # Playing reply -> ALREADY sounding, must NOT trigger false "my answer to it never sounded"
+        out = c.step(CORE.CallerVoiceOff(), 1.5)
+        say = next(e for e in out if isinstance(e, CORE.Say))
+        c.step(CORE.PiecePlaying(say.pid), 1.6)
+        self.assertTrue(LINE.Line._answered(line, 3))
+
+        # Cut AFTER starting to play -> caller interrupted a sounding reply, still NOT "never sounded"
+        c.step(CORE.NearVoice(), 2.0)
+        effs = c.step(CORE.CallerTurnEnd("Send it.", secs=0.4, evidence={"lexical_uncertain": False}), 2.5)
+        self.assertTrue(LINE.Line._answered(line, 3))
+
+        # And _fork_cut reports partial hearing instead of "nothing" when interrupted mid-sentence
+        cut_ev = next(e for e in effs if isinstance(e, CORE.TalkerCut))
+        LINE.Line._fork_cut(line, cut_ev)
+        self.assertEqual(len(line.notes), 1)
+        self.assertNotIn("«nothing»", line.notes[0])
+        self.assertIn("part of", line.notes[0])
 
 
 class ReadCardsAndAgyWritersLatencyTests(unittest.TestCase):

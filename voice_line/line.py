@@ -652,11 +652,23 @@ class Line:
             self.log(f"marker posted late: {self.markers_owed.pop(0)[:60]}")
 
     def _answered(self, turn):
-        """The caller's words sent with fork turn `turn` count as answered once ANY sentence of mine sounded after
-        them: of that turn's reply or of any later turn (an update, a pick-up). In one call my reply to the caller's first words
-        was cut unheard, an update then said it, and the caller's next words still carried "my answer never sounded": said again."""
-        return any(x["k"] == "me" and x.get("kind") == "talk" and len(x.get("refs") or []) == 1
-                   and str(x["refs"][0]).startswith("t") and str(x["refs"][0])[1:].isdigit() and int(str(x["refs"][0])[1:]) >= turn
+        """The caller's words sent with fork turn `turn` count as answered once ANY sentence of mine sounded (or began
+        sounding before being cut by the caller) after them: of that turn's reply or of any later turn (an update, a
+        pick-up). Counting actively playing and mid-playback-cut pieces avoids falsely reporting 'my answer never sounded'
+        when the caller barges in mid-sentence (which otherwise trapped confirmations in multi-turn read-back loops)."""
+        def _ref_turn(refs):
+            if len(refs or ()) == 1:
+                r = str(refs[0])
+                if r.startswith("t") and r[1:].isdigit():
+                    return int(r[1:])
+            return None
+
+        if any(p.kind == "talk" and p.state == "playing" and (_ref_turn(p.refs) or 0) >= turn
+               for p in getattr(self.core, "pieces", ())):
+            return True
+        return any(((x["k"] == "me") or (x["k"] == "cut" and x.get("was_playing")))
+                   and x.get("kind") == "talk"
+                   and (_ref_turn(x.get("refs")) or 0) >= turn
                    and x.get("call") == self.core.call      # (the copy's turns count from 1 again at every call)
                    for x in self.core.entries)
 
@@ -914,7 +926,7 @@ class Line:
                 self.fork.interrupt()
             except (RuntimeError, OSError):
                 pass
-        heard = " ".join(e.heard) or "nothing"
+        heard = " ".join(e.heard) or ("part of my reply before cutting in" if getattr(e, "interrupted_mid", False) else "nothing")
         self.notes.append(f"(call note: the caller cut me off. Of my reply the caller heard: «{heard}». The caller did not hear: "
                           f"«{' '.join(e.unheard)}».)")
         if self.call_rec is not None:

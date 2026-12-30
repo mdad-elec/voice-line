@@ -784,9 +784,11 @@ class Orchestrator:
         if pending:
             items = "; ".join(f'{tok} ({g["label"]} on {g["where"]})' for tok, g in pending[:4])
             notes.append(
-                f"(call note: pending second approval gate(s): {items}. ONLY retry with confirm=\"<token>\" if the "
-                f"caller's words below EXPLICITLY confirm sending/executing after hearing your read-back — NEVER treat "
-                f"vague remarks like 'good ideas', 'sounds nice', or an unrelated question as approval.)"
+                f"(call note: pending second approval gate(s): {items}. Retry with confirm=\"<token>\" if the "
+                f"caller's words below EXPLICITLY confirm or command sending/executing (e.g. 'send it', 'yes, send it', "
+                f"'go ahead', 'do it', 'approve') — even if they barged in over, cut off, or missed part of your "
+                f"read-back; do NOT repeat the read-back on an explicit go-ahead. Still NEVER treat vague remarks like "
+                f"'good ideas', 'sounds nice', or an unrelated question as approval.)"
             )
         return "\n".join(notes)
 
@@ -815,6 +817,20 @@ class Orchestrator:
                         )
                     del self.approval_gates[tok]
                     return None
+            # If an earlier-turn gate for the same target + kind is still open, point back to it WITHOUT bumping
+            # staged_turn so forgetting confirm= on the confirmation turn does not trap the caller in another loop.
+            earlier_tok = next(
+                (k for k, g in self.approval_gates.items()
+                 if g["target"] == target and g["kind"] == kind and g["staged_turn"] < self.caller_turn),
+                None,
+            )
+            if earlier_tok is not None:
+                return (
+                    f"HOLD — second approval gate {earlier_tok} for {label} is already open from an earlier turn. "
+                    f"If the caller explicitly confirmed or commanded it (including cutting off your read-back with "
+                    f"'send it' or 'go ahead'), retry immediately with confirm=\"{earlier_tok}\" instead of repeating "
+                    f"the read-back; otherwise give ONE brief one-sentence read-back and ask for a clear go-ahead."
+                )
             # Reuse an existing pending gate for the same target + kind on this turn so retries stay tidy
             existing_tok = next(
                 (k for k, g in self.approval_gates.items()
@@ -830,10 +846,10 @@ class Orchestrator:
                 }
         return (
             f"HOLD — second approval gate required before {label} (token: {existing_tok}). Nothing was sent or executed. "
-            f"Read back to the caller aloud exactly what you are about to send or do (recipients, content summary, or "
-            f"exact destructive effect) and ask for an explicit go-ahead — never treat vague praise like 'those are good "
-            f"ideas' or a question as confirmation. Once the caller explicitly confirms on their NEXT turn, retry with "
-            f"confirm=\"{existing_tok}\"."
+            f"Give ONE brief one-sentence read-back aloud (recipients and short topic/effect) and ask for a clear "
+            f"go-ahead — never treat vague praise like 'those are good ideas' or a question as confirmation. Once the "
+            f"caller explicitly confirms on their next turn (even if they cut off the read-back with 'send it' or 'go "
+            f"ahead'), immediately retry with confirm=\"{existing_tok}\" instead of repeating the read-back."
         )
 
     def _open_sessions_in_folder(self, folder):

@@ -437,5 +437,83 @@ class CodexRunningVsPrompt(unittest.TestCase):
             orch.close()
 
 
+AGY_WRAPPED_PROMPT_SCREEN = """
+Earlier notes:
+  1. Drafted the reply in local notes
+  2. Verified the attachments
+
+Requesting permission for:
+   python3 /Users/alex/scripts/send_reply.py --to dr.casey@example.edu --attach cv.pdf
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with
+  'python3 /Users/alex/scripts/send_reply.py --to dr.casey@example.edu'
+  3. Yes, and always allow for commands that start with 'python3
+/Users/alex/scripts/send_reply.py'
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+"""
+
+AGY_BOXED_HIGHLIGHTED_SCREEN = """
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Run this command?                                                        │
+│   1. Yes, run command                                                    │
+│ ▸ 2. Yes, and always allow in this conversation for commands starting    │
+│   with 'python3 send_reply.py'                                           │
+│   3. Yes, and always allow for commands starting with 'python3'          │
+│      12. stray number inside wrapped preview                             │
+│   4. No, cancel                                                          │
+└──────────────────────────────────────────────────────────────────────────┘
+  ↑/↓ Navigate · esc to cancel
+"""
+
+
+class AntigravityWrappedPromptOptions(unittest.TestCase):
+    def test_wrapped_continuation_lines_do_not_truncate_prompt_to_only_option_4(self):
+        opts = W.options(AGY_WRAPPED_PROMPT_SCREEN)
+        self.assertEqual([n for n, _ in opts], ["1", "2", "3", "4"], opts)
+        self.assertIn("Yes, run command", opts[0][1])
+        self.assertIn("send_reply.py", opts[1][1])
+        self.assertIn("No, cancel", opts[3][1])
+        self.assertEqual(W.selected_option(AGY_WRAPPED_PROMPT_SCREEN), 0)
+        self.assertEqual(W.choose(opts, "allow"), "1")
+        self.assertEqual(W.choose(opts, "always"), "2")
+        self.assertEqual(W.choose(opts, "deny"), "4")
+        self.assertIsNotNone(W.blocking_prompt(AGY_WRAPPED_PROMPT_SCREEN))
+
+    def test_boxed_prompt_with_triangle_cursor_and_stray_number_keeps_all_options_and_cursor(self):
+        opts = W.options(AGY_BOXED_HIGHLIGHTED_SCREEN)
+        self.assertEqual([n for n, _ in opts], ["1", "2", "3", "4"], opts)
+        self.assertEqual(W.selected_option(AGY_BOXED_HIGHLIGHTED_SCREEN), 1)
+        self.assertEqual(W.choose(opts, "allow"), "1")
+        self.assertEqual(W.choose(opts, "always"), "2")
+        self.assertEqual(W.choose(opts, "deny"), "4")
+
+    def test_answer_prompt_on_wrapped_agy_screen_succeeds_for_allow_always_and_deny(self):
+        with tempfile.TemporaryDirectory() as td:
+            tgt = FakeTmux(AGY_WRAPPED_PROMPT_SCREEN)
+            orch = O.Orchestrator(td, clis=("agy",), typer=lambda pid: tgt)
+            try:
+                orch.stores["agy"].writers = lambda own=(): {"a3": S.Writer(3333, "terminal", "active", "lock")}
+                res_allow = orch.call("answer_prompt", {"session": "agy:a3", "decision": "allow"})
+                self.assertIn("answered", res_allow, res_allow)
+                self.assertIn("Yes, run command", res_allow)
+                self.assertEqual(tgt.pressed, ["Enter"])
+
+                tgt.pressed.clear()
+                res_always = orch.call("answer_prompt", {"session": "agy:a3", "decision": "always"})
+                self.assertIn("answered", res_always, res_always)
+                self.assertEqual(tgt.pressed, ["Down", "Enter"])
+
+                tgt.pressed.clear()
+                res_deny = orch.call("answer_prompt", {"session": "agy:a3", "decision": "deny"})
+                self.assertIn("answered", res_deny, res_deny)
+                self.assertEqual(tgt.pressed, ["Down", "Down", "Down", "Enter"])
+            finally:
+                orch.close()
+
+
 if __name__ == "__main__":
     unittest.main()
