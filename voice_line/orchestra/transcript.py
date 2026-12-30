@@ -402,7 +402,11 @@ _AGY_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
 # Antigravity's tool arguments -> the names _tool() reads (what the call is about)
 _AGY_ARGS = {"CommandLine": "command", "Path": "file_path", "Prompt": "prompt", "Message": "message", "Action": "description"}
 _AGY_EXIT_CODE = re.compile(r"^Command exited with code\s+(\d+)\.?$", re.I)
-_AGY_HEADER_ERR = re.compile(r"^(?:Encountered error in (?:step|tool) execution:|Error invalid tool call:|Script failed\b)", re.I)
+_AGY_HEADER_ERR = re.compile(
+    r"^(?:Encountered error in (?:step|tool) execution:|Error invalid tool call:|Script failed\b|"
+    r"Command failed to run:|Failed to run:)",
+    re.I,
+)
 
 
 def _agy_failed(status, text):
@@ -444,7 +448,7 @@ class _Agy:
     that follows is one tool's result, in call order. A response with text and no tool call ends the turn."""
 
     def __init__(self):
-        self.last, self.pending = 0.0, []
+        self.last, self.pending, self._by_step = 0.0, [], {}
 
     def rows(self, rows):
         out = []
@@ -453,27 +457,55 @@ class _Agy:
             at = self.last = at if at is not None else self.last
             kind, src, text = r.get("type"), r.get("source"), (r.get("content") or "").strip()
             if kind == "USER_INPUT":
+                # New user turn invalidates any unreturned tool calls from an earlier crashed/truncated turn.
+                self.pending.clear()
+                self._by_step.clear()
                 m = _AGY_REQUEST.search(text)
                 said = (m.group(1) if m else text).strip()
                 if said:
                     out.append({"k": "user", "at": at, "text": said})
             elif kind == "PLANNER_RESPONSE":
                 calls = r.get("tool_calls") if isinstance(r.get("tool_calls"), list) else []
+                self.pending.clear()
+                self._by_step.clear()
                 if text:
                     out.append({"k": "said", "at": at, "text": text})
+                si = r.get("step_index")
+                has_si = isinstance(si, int) and not isinstance(si, bool)
                 for n, c in enumerate(calls):
                     c = c if isinstance(c, dict) else {}
                     args = c.get("args") if isinstance(c.get("args"), dict) else {}
                     inp = {_AGY_ARGS[k]: v for k, v in args.items() if k in _AGY_ARGS and isinstance(v, str)}
-                    tid = f"{r.get('step_index')}.{n}"
+                    tid = f"{si}.{n}"
                     self.pending.append(tid)
+                    if has_si:
+                        self._by_step[si + 1 + n] = tid
                     out.append(_tool(at, tid, c.get("name"), inp))
                 if text and not calls:
                     out.append({"k": "end", "at": at})
-            elif kind == "GENERIC" and src == "MODEL" and self.pending:
+            elif kind == "GENERIC" and src == "MODEL" and (self.pending or self._by_step):
+                # Prefer exact step_index matching (PLANNER_RESPONSE at si -> tool n result at si + 1 + n) so a
+                # missing/dropped step (e.g. ENOSPC) never shifts all subsequent tool results off by one.
+                gi = r.get("step_index")
+                has_gi = isinstance(gi, int) and not isinstance(gi, bool)
+                tid = None
+                if has_gi and gi in self._by_step:
+                    tid = self._by_step.pop(gi)
+                    if tid in self.pending:
+                        self.pending.remove(tid)
+                elif self.pending and not self._by_step:
+                    tid = self.pending.pop(0)
+                elif self.pending:
+                    # Fallback when step_index doesn't follow si+1+n (e.g. interleaved system step): pop oldest
+                    tid = self.pending.pop(0)
+                    for k_si, v_tid in list(self._by_step.items()):
+                        if v_tid == tid:
+                            del self._by_step[k_si]
+                if tid is None:
+                    continue
                 # status == "RUNNING" is a backgrounded tool task (not a failure)
                 st = r.get("status")
-                out.append({"k": "result", "at": at, "id": self.pending.pop(0), "text": text,
+                out.append({"k": "result", "at": at, "id": tid, "text": text,
                             "error": _agy_failed(st, text)})
         return out
 

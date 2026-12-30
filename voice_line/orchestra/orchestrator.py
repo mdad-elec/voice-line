@@ -434,9 +434,21 @@ class Orchestrator:
             if writer is _UNSET:
                 writer = self._writers(cli).get(sid)
             status = writer.status if writer is not None and writer.how == "registry" else ""
+            if not status and writer is not None and writer.status == "idle":
+                status = "idle"
             perm = (getattr(writer, "permission", "") if writer is not None else "") or (meta.permission if meta else "")
             approval = (getattr(writer, "approval", "") if writer is not None else "") or (getattr(meta, "approval", "") if meta else "")
-            w = W.pending(evs, self.clock(), perm, status, approval=approval)
+            w = W.pending(evs, self.clock(), perm, status, approval=approval, alive=(writer is not None))
+            if w is None and writer is not None:
+                # Even if an unconfirmed heuristic timed out past MAYBE_STALE_S (15 min), a live terminal screen
+                # explicitly showing a blocking permission prompt is still genuinely waiting on the caller.
+                screen = self._screen_for_wait(cli, sid, writer)
+                if screen.strip():
+                    prompt_desc = W.blocking_prompt(screen)
+                    if prompt_desc:
+                        ts = X.turns(evs)
+                        at = ts[-1]["last"] if ts else self.clock()
+                        return [W.Wait("permission", prompt_desc, at, "screen")]
             if w is not None and w.kind == "maybe-permission":
                 screen = self._screen_for_wait(cli, sid, writer)
                 if screen.strip():

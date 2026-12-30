@@ -135,7 +135,9 @@ class Cards:
             q = W.asked_you(evs)
             if q:
                 out.append(f"{_at(last, now)} its last reply asked you: «{X.clip(q, 200)}»")
-        if not run:
+        ts_cur = X.turns(evs)
+        crashed_cur = bool(ts_cur and W.turn_crashed(ts_cur[-1]) is not None)
+        if not run or crashed_cur:
             stalls = DG.unfinished_for(self.orch, key, evs, now)[:2]
             if stalls:
                 from . import freshness as F

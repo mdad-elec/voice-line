@@ -89,18 +89,29 @@ def unfinished(evs, now, stall_s=None):
     stall_s = STALL_S if stall_s is None else stall_s
     out = []
     ts_ = X.turns(evs)
-    if ts_ and (ts_[-1]["user"] or ts_[-1]["said"] or ts_[-1]["tools"]) and not ts_[-1]["ended"] \
-            and now - ts_[-1]["last"] > stall_s:        # (a notice of background work alone is no work of its own)
+    if ts_ and (ts_[-1]["user"] or ts_[-1]["said"] or ts_[-1]["tools"]) and not ts_[-1]["ended"]:
         t = ts_[-1]
+        crashed = W.turn_crashed(t)
+        is_stalled = (now - t["last"] > stall_s) or (crashed is not None and now - t["last"] > 30.0)
         # Claude Code auto-compaction writes a synthetic continuation user row with no tools/reply: not a dropped turn
-        if not (not t["tools"] and not t["said"] and _COMPACT_HANDOFF.match(t["user"] or "")):
+        if is_stalled and not (not t["tools"] and not t["said"] and _COMPACT_HANDOFF.match(t["user"] or "")):
             last = ""
-            if t["tools"]:
-                tl = t["tools"][-1]
-                last = f"; its last step: {tl['name']}" + (f" ({X.clip(tl['what'], 100)})" if tl["what"] else "")
-            elif t["said"]:
-                last = f"; it last wrote «{X.clip(t['said'][-1], 120)}»"
-            out.append(f"stopped mid-work {X.age(now - t['last'])} ago and never finished that turn"
+            if crashed is not None:
+                ctl, cres = crashed
+                what = f"{ctl['name']} ({X.clip(ctl['what'], 80)})" if ctl and ctl.get("what") else (ctl["name"] if ctl else "a tool call")
+                err_lines = [ln.strip() for ln in (cres.get("text") or "").splitlines()
+                             if ln.strip() and not ln.strip().startswith(("Created At:", "Completed At:"))]
+                err_txt = X.clip(" ".join(err_lines) or " ".join((cres.get("text") or "").split()), 160)
+                last = f"; failed: {what} — {err_txt}"
+                verb = "crashed mid-work"
+            else:
+                verb = "stopped mid-work"
+                if t["tools"]:
+                    tl = t["tools"][-1]
+                    last = f"; its last step: {tl['name']}" + (f" ({X.clip(tl['what'], 100)})" if tl["what"] else "")
+                elif t["said"]:
+                    last = f"; it last wrote «{X.clip(t['said'][-1], 120)}»"
+            out.append(f"{verb} {X.age(now - t['last'])} ago and never finished that turn"
                        + (f" (asked «{X.clip(t['user'], 100)}»)" if t["user"] else "") + last)
     tools = {e["id"]: e for e in evs if e["k"] == "tool"}
     started = {}
@@ -291,7 +302,9 @@ class Digester:
             waits = self.orch.waits_of(cli, sid, evs=all_evs, meta=s, writer=wmap.get(sid))
         else:
             waits = self.orch.waits_of(cli, sid, evs=all_evs, meta=s)
-        stalls = [] if run else unfinished_for(self.orch, key, all_evs, now)[:3]
+        ts_all = X.turns(all_evs)
+        crashed_all = bool(ts_all and W.turn_crashed(ts_all[-1]) is not None)
+        stalls = [] if (run and not crashed_all) else unfinished_for(self.orch, key, all_evs, now)[:3]
         if not evs and not run and not waits and not stalls:
             return None
         h = self.orch.handle(cli, sid)

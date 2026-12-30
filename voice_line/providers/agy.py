@@ -28,6 +28,7 @@ from .. import system
 from . import claude
 
 QUIET_S = claude.QUIET_S
+INLINE_CMD_TIMEOUT_S = 15.0     # bare inline run_command guardrail: cut slow shell commands so they go to a session instead
 TURN_END_WAIT_S = config.settings().copy.turn_end_wait_s
 WORKSPACE_TAG = "agy-talker"
 TALKER_MARK = "[voice line · talker]"
@@ -54,6 +55,9 @@ Follow the detailed instructions, persona, phone rules, and session context give
 For every session operation (reading, listing, searching, sending, starting, stopping, forking, controls, vocabulary),
 call the `sessions` MCP server tools directly via `call_mcp_tool` with `ServerName: "sessions"`.
 Never call `read_file` on `~/.gemini/antigravity-cli/mcp/sessions/*.json` or `~/.gemini/antigravity-cli/mcp/chrome_devtools/*.json` — tool signatures are given below.
+CRITICAL — Inline vs. session delegation:
+- Anything that takes more than a few seconds (~3 s) MUST be delegated to a coding session via `send_message` (or suggest resuming a relevant idle session / `start_session`), NEVER run inline on the call.
+- Inline `run_command` is strictly limited to instant (<3 s) read-only spot checks (`df -h`, `ls`, `git status`, `ps`). NEVER run disk-space scans (`du`), recursive `find`, duplicate-file searches, test suites (`pytest`), build/check scripts (`./tools/...`), installs, cleanups, or code edits inline — they block the live voice call.
 Speak in concise, natural plain prose meant for text-to-speech. Never output markdown bullets, tables, code blocks,
 or raw URLs in spoken replies. Anything inside [square brackets] is a call note and never spoken.
 """
@@ -206,7 +210,8 @@ class AgyTalker:
                  mcp_argv=None, mcp_env=None, workspace_root=None, call_id="call",
                  log=lambda *a: None, on_tool=None, on_usage=None, on_text=None,
                  on_tag=None, on_thinking=None, on_session_id=None, binary=None,
-                 cleanup_conversation=True, enable_browser=False, browser_mcp=None):
+                 cleanup_conversation=True, enable_browser=False, browser_mcp=None,
+                 inline_cmd_timeout_s=None):
         self.model = model
         self.prompt_text = prompt_text or ""
         self.on_sentence = on_sentence
@@ -226,6 +231,7 @@ class AgyTalker:
         self.on_session_id = on_session_id or (lambda sid: None)
         self.binary = binary or system.HERE.which("agy")
         self.cleanup_conversation = cleanup_conversation
+        self.inline_cmd_timeout_s = float(INLINE_CMD_TIMEOUT_S if inline_cmd_timeout_s is None else inline_cmd_timeout_s)
 
         self._ws = None
         self.p = None
@@ -234,6 +240,10 @@ class AgyTalker:
         self.ready_at = None
         self.running = False
         self._cut = False
+        self._inline_cmd_at = None
+        self._inline_cmd_step = None
+        self._inline_cmd_desc = ""
+        self._inline_timed_out = False
         self._seeded = False
         self._gen = 0
         self._write_lock = threading.Lock()
@@ -349,6 +359,10 @@ class AgyTalker:
                 payload = f"{TALKER_MARK}\n\n{text}"
             self._seeded = True
         self._cut = False
+        self._inline_cmd_at = None
+        self._inline_cmd_step = None
+        self._inline_cmd_desc = ""
+        self._inline_timed_out = False
         self._text_seen = False
         self._first_sentence = ""
         self._prev_sentence = ""
@@ -386,10 +400,22 @@ class AgyTalker:
                 p.stdin.flush()
 
     def _watch(self, p, gen):
+        tick = min(0.5, QUIET_S / 4, max(0.05, self.inline_cmd_timeout_s / 3))
         while p.poll() is None and gen == self._gen:
-            time.sleep(min(1.0, QUIET_S / 4))
-            if (p.poll() is None and gen == self._gen and self.in_turn
-                    and time.monotonic() - self._last_out > QUIET_S):
+            time.sleep(tick)
+            if p.poll() is not None or gen != self._gen or not self.in_turn:
+                continue
+            now = time.monotonic()
+            if (self.inline_cmd_timeout_s > 0 and self._inline_cmd_at is not None
+                    and now - self._inline_cmd_at > self.inline_cmd_timeout_s):
+                self.log(f"copy turn: inline run_command exceeded {self.inline_cmd_timeout_s:.1f} s "
+                         f"({self._inline_cmd_desc}); cutting turn so it goes to a session instead")
+                self._inline_timed_out = True
+                self._inline_cmd_at = None
+                self._inline_cmd_step = None
+                self._kill(p)
+                return
+            if now - self._last_out > QUIET_S:
                 self.log(f"copy turn: no output for {QUIET_S:.0f} s; ending it as died")
                 self._kill(p)
                 return
@@ -502,6 +528,18 @@ class AgyTalker:
             self.on_turn_end("interrupted")
             self._idle.set()
             return
+        if self._inline_timed_out:
+            self._inline_timed_out = False
+            if self.session_id is None:
+                self._seeded = False
+            self.speech.end(final=False)
+            if not self._text_seen:
+                self._text_seen = True
+                self.on_text()
+            self._sentence("That's taking too long to run inline — I stopped it. Want me to hand it to a session instead?")
+            self.on_turn_end("success")
+            self._idle.set()
+            return
         if claude.is_limit(err_text):
             self.log(f"copy turn: usage limit: {err_text[:160]}")
             self.speech.end(final=False)
@@ -547,6 +585,8 @@ class AgyTalker:
                 stype = su.get("step_type")
                 state = su.get("state")
                 if stype == "agent_response" and self.in_turn and not self._cut:
+                    self._inline_cmd_at = None
+                    self._inline_cmd_step = None
                     delta = su.get("text_delta") or ""
                     if delta:
                         if not self._text_seen:
@@ -557,13 +597,27 @@ class AgyTalker:
                         self.speech.flush()
                 elif stype == "tool" and self.in_turn:
                     sidx = su.get("step_index")
+                    name, inp = unwrap_tool(su.get("tool_name"), su.get("tool_info"))
+                    if name == "run_command":
+                        if str(state or "").upper() in ("DONE", "ERROR", "CANCELED", "FAILED"):
+                            if self._inline_cmd_step == sidx:
+                                self._inline_cmd_at = None
+                                self._inline_cmd_step = None
+                        elif sidx not in self._seen_tools:
+                            self._inline_cmd_at = time.monotonic()
+                            self._inline_cmd_step = sidx
+                            self._inline_cmd_desc = str(inp.get("CommandLine") or inp.get("command") or "")[:140]
+                    else:
+                        self._inline_cmd_at = None
+                        self._inline_cmd_step = None
                     if sidx not in self._seen_tools:
                         self._seen_tools.add(sidx)
-                        name, inp = unwrap_tool(su.get("tool_name"), su.get("tool_info"))
                         self._saw_tool = True
                         self.trace.append((round(time.monotonic() - self.started_at, 2), "tool", name))
                         self.on_tool(name, inp)
             elif kind == "result" and self.in_turn:
+                self._inline_cmd_at = None
+                self._inline_cmd_step = None
                 r = ev.get("result") or {}
                 cid = r.get("conversation_id")
                 if cid and self.session_id is None:

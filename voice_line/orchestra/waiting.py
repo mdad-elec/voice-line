@@ -22,10 +22,34 @@ from dataclasses import dataclass
 from . import transcript as X
 
 WAIT_S = 20.0               # an open tool call with no result for this long, in a session that asks: likely a prompt
-STALE_S = 6 * 3600          # older than this, an open call is a dead process, not a prompt
-INSTANT = {"Edit", "MultiEdit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "apply_patch"}
+MAYBE_STALE_S = 900.0       # matches STALL_S / RUNNING_FRESH_S: past 15 min an unconfirmed open call is a stalled/crashed turn, not a prompt
+STALE_S = 6 * 3600          # older than this, even explicit question/plan calls are dead processes, not prompts
+INSTANT = {"Edit", "MultiEdit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "apply_patch",
+           "read_file", "edit_file", "write_file"}
 SKIPS = {"bypassPermissions", "bypass", "danger-full-access", "disabled", "yolo", "dontAsk"}
 SKIP_APPROVALS = {"never"}
+_CRASH_ERROR = re.compile(
+    r"no space left on device|\benospc\b|command failed to run:|failed to build host shell|"
+    r"out of memory|\benomem\b|\bsigkill\b|server restart|transport closed|connection reset|"
+    r"\beconnrefused\b|tool execution was cancel(?:led|ed)",
+    re.I,
+)
+
+
+def turn_crashed(t):
+    """If an unended turn `t` contains a fatal/crash tool error (e.g. ENOSPC, Command failed to run, server restart),
+    return `(tool_dict_or_None, result_dict)` for the latest crashing result; otherwise None."""
+    if not t or t.get("ended"):
+        return None
+    tools_by_id = {e["id"]: e for e in t.get("tools") or []}
+    for e in reversed(t.get("tools") or []):
+        r = (t.get("results") or {}).get(e["id"])
+        if r and r.get("error") and _CRASH_ERROR.search(r.get("text") or ""):
+            return e, r
+    for tid, r in reversed(list((t.get("results") or {}).items())):
+        if r and r.get("error") and _CRASH_ERROR.search(r.get("text") or ""):
+            return tools_by_id.get(tid), r
+    return None
 
 
 @dataclass
@@ -53,9 +77,10 @@ def _describe(tool):
     return f"{tool['name']}" + (f" ({tool['what']})" if tool.get("what") else "")
 
 
-def pending(evs, now, permission="", status="", approval=""):
+def pending(evs, now, permission="", status="", approval="", alive=None):
     """`status`: the CLI's own word for a terminal session when it has one (Claude Code's registry: busy, idle, waiting).
-    "waiting" is the CLI saying it shows a prompt; busy or idle say it does not; without one, the transcript decides."""
+    "waiting" is the CLI saying it shows a prompt; busy or idle say it does not; without one, the transcript decides.
+    `alive`: False when no live process holds the session (cannot show a live permission prompt; crashed/unfinished)."""
     ts = X.turns(evs)
     t = ts[-1] if ts and not ts[-1]["ended"] else None
     open_ = [e for e in t["tools"] if e["id"] not in t["results"]] if t else []
@@ -71,8 +96,17 @@ def pending(evs, now, permission="", status="", approval=""):
         return Wait("permission", "a prompt showing in its terminal", t["last"] if t else now, "status")
     if status or tool is None:
         return None
+    # A dead process (no live writer) or a turn that already hit a fatal crash error (e.g. ENOSPC) is crashed/unfinished,
+    # NEVER waiting on a live permission prompt.
+    if alive is False or turn_crashed(t) is not None:
+        return None
+    # If an earlier read-only tool's step was dropped while later tools in the same batch already completed, ignore it.
+    if t and tool["name"] in ("read_file", "Read", "Glob", "Grep"):
+        idx = next((i for i, e in enumerate(t["tools"]) if e["id"] == tool["id"]), -1)
+        if idx >= 0 and any(e["id"] in t["results"] for e in t["tools"][idx + 1:]):
+            return None
     quiet = now - max(t["last"], tool["at"])
-    if (permission or "") in SKIPS or (approval or "") in SKIP_APPROVALS or quiet < WAIT_S:
+    if (permission or "") in SKIPS or (approval or "") in SKIP_APPROVALS or quiet < WAIT_S or quiet >= MAYBE_STALE_S:
         return None
     if tool["name"] in INSTANT:
         return Wait("permission", _describe(tool), tool["at"], tool["id"])
