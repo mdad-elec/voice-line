@@ -27,7 +27,10 @@ PROMPT = pathlib.Path(__file__).resolve().parent.parent / "prompts" / "orchestra
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
 # the texts below ride on the caller's messages, on updates and on the pick-up, as in the fork mode (line.py)
-TURN_RULE = ("(phone rule: sharp, candid, unscripted spoken prose for TTS — banter back, take a real stance, zero "
+TURN_RULE = ("(phone rule: sharp, candid, unscripted spoken English prose for TTS — stay strictly in English aloud "
+             "because the TTS engine only speaks English cleanly and non-English scripts like Arabic come out as "
+             "garbled noise, so translate or summarize non-English text into English instead of reading it verbatim; "
+             "banter back, take a real stance, zero "
              "corporate flattery, hedging, or canned phrases; 1 to 2 crisp sentences for ordinary answers, or one "
              "headline naming everything then ONLY one item at a time for multi-part results — never brain-dump multiple "
              "reports in one turn. Before any slow or multi-tool lookup (read_session, search_sessions, session_screen, "

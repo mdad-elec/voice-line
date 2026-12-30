@@ -55,6 +55,21 @@ class InlineDelegationTests(unittest.TestCase):
                 )
                 self.assertIn("session", doc)
 
+    def test_all_talker_prompts_enforce_english_only_tts(self):
+        docs = (
+            ("orchestra-v2.md", (ROOT / "voice_line" / "prompts" / "orchestra-v2.md").read_text(encoding="utf-8").lower()),
+            ("orchestra.md", (ROOT / "voice_line" / "prompts" / "orchestra.md").read_text(encoding="utf-8").lower()),
+            ("phone.md", (ROOT / "voice_line" / "prompts" / "phone.md").read_text(encoding="utf-8").lower()),
+            ("TURN_RULE", TK.TURN_RULE.lower()),
+            ("AGENT_MD", agy.AGENT_MD.lower()),
+        )
+        for label, doc in docs:
+            with self.subTest(doc=label):
+                self.assertIn("english", doc)
+                self.assertIn("arabic", doc)
+                self.assertIn("garbled", doc)
+                self.assertIn("translate", doc)
+
     def test_agy_talker_cuts_hung_inline_run_command_and_stays_alive(self):
         """A bare built-in `run_command` that blocks past `inline_cmd_timeout_s` must be stopped cleanly without
         waiting 180 s or leaving `talker.alive == False` ('not at my desk')."""

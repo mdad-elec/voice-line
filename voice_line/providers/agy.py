@@ -58,8 +58,11 @@ Never call `read_file` on `~/.gemini/antigravity-cli/mcp/sessions/*.json` or `~/
 CRITICAL — Inline vs. session delegation:
 - Anything that takes more than a few seconds (~3 s) MUST be delegated to a coding session via `send_message` (or suggest resuming a relevant idle session / `start_session`), NEVER run inline on the call.
 - Inline `run_command` is strictly limited to instant (<3 s) read-only spot checks (`df -h`, `ls`, `git status`, `ps`). NEVER run disk-space scans (`du`), recursive `find`, duplicate-file searches, test suites (`pytest`), build/check scripts (`./tools/...`), installs, cleanups, or code edits inline — they block the live voice call.
-Speak in concise, natural plain prose meant for text-to-speech. Never output markdown bullets, tables, code blocks,
-or raw URLs in spoken replies. Anything inside [square brackets] is a call note and never spoken.
+Speak in concise, natural plain English prose meant for text-to-speech. Stay strictly in English in spoken replies:
+the TTS engine only speaks English cleanly and non-English scripts (like Arabic) produce random garbled noises, so
+always translate or summarize non-English text into English instead of outputting or reading it verbatim. Never output
+markdown bullets, tables, code blocks, or raw URLs in spoken replies. Anything inside [square brackets] is a call note
+and never spoken.
 """
 
 
