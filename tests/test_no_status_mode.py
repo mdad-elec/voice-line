@@ -26,10 +26,16 @@ class No_status_sentences(unittest.TestCase):
     def test_no_removed_sentence_is_anywhere_in_the_tree(self):
         hits = []
         for dirpath, dirnames, files in os.walk(ROOT):
-            dirnames[:] = [d for d in dirnames if d not in SKIP and not d.startswith(".venv")]
+            rel_parts = pathlib.Path(dirpath).relative_to(ROOT).parts
+            in_bench = bool(rel_parts and rel_parts[0] == "benchmarks")
+            dirnames[:] = [
+                d for d in dirnames
+                if d not in SKIP and not d.startswith(".venv")
+                and not (in_bench and d in ("raw", "home"))
+            ]
             for name in files:
                 path = pathlib.Path(dirpath) / name
-                if path.suffix not in TEXT or path == pathlib.Path(__file__).resolve():
+                if path.is_symlink() or path.suffix not in TEXT or path == pathlib.Path(__file__).resolve():
                     continue
                 text = path.read_text(encoding="utf-8", errors="replace")
                 hits += [f"{path.relative_to(ROOT)}: {s!r}" for s in REMOVED if s in text]

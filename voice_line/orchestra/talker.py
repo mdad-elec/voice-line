@@ -46,9 +46,14 @@ TURN_RULE = ("(phone rule: sharp, candid, unscripted spoken English prose for TT
              "When no active session fits a task, check the brief/index for a relevant idle session first, suggest "
              "resuming it and ask whether to resume or start fresh, and only open a new session if they want fresh or "
              "no relevant idle session exists. "
-             "Inline vs. session delegation: NEVER run anything taking more than a few seconds inline on the call "
-             "(no inline du/disk scans, recursive find, duplicate-file searches, test runs, build/check scripts, or "
-             "edits) — delegate anything slower than a few seconds to a coding session via send_message or start_session. "
+             "Inline vs. session delegation: NEVER run anything taking more than a few seconds OR any action/workflow "
+             "inline on the call (no inline interactive/OAuth/login commands like colab usage, gh auth, or ssh; no "
+             "inline du/disk scans, recursive find, duplicate-file searches, test runs, build/check scripts, chained "
+             "exploratory commands, or edits) — delegate immediately to a coding session via send_message or "
+             "start_session so the call keeps moving. "
+             "Terminal window hygiene: use stop_session(close=true) when finishing or abandoning a managed terminal "
+             "session, and call cleanup_sessions(include_idle=true) whenever the caller wants finished/closed terminal "
+             "windows cleaned up. "
              "Cross-call memory: whenever the caller says to ignore/skip/mute a topic or workstream, or gives a "
              "standing preference or cross-call directive, save it right away with manage_memory (action='save', "
              "kind='ignore'|'preference'|'note'); if they later want to get back on an ignored topic, clear it with "
@@ -298,7 +303,8 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
                           default_model=(default_model or getattr(cfg.orchestra, "default_model", "")),
                           default_effort=(default_effort or getattr(cfg.orchestra, "default_effort", "")),
                           follow=(FW.Follow(pathlib.Path(state) / "orchestra" / "follow", log=log)
-                                  if windows == "log" else None), desk=desk)
+                                  if windows == "log" else None), desk=desk,
+                          desk_idle_close_s=max(0.0, float(getattr(cfg.orchestra, "desk_idle_close_min", 15.0)) * 60.0))
     orch.memory_on, orch.verify_on = cfg.orchestra.memory, cfg.orchestra.verify
     orch.adopt_runs = cfg.orchestra.adopt_runs
     from .. import vocab as V
@@ -362,7 +368,8 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
                                      workspace_root=agy_ws_root, call_id=call, log=lg, on_tool=on_tool,
                                      on_usage=on_usage, on_text=on_text, on_tag=on_tag, on_thinking=on_thinking,
                                      on_session_id=lambda sid: orch.ignore_talker_session("agy", sid),
-                                     enable_browser=getattr(cfg.orchestra, "browser", True))
+                                     enable_browser=getattr(cfg.orchestra, "browser", True),
+                                     enable_bash=getattr(cfg.orchestra, "bash", True))
             return make
 
         def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag, on_text=None, on_thinking=None):

@@ -115,7 +115,8 @@ class AgyStoreHardeningTests(unittest.TestCase):
                 f"{s_id}  1 KB  2026-12-08 01:00  active  Helper\n"
             )
             st = S.AgyStore(run_text=lambda _argv: listing, home=home)
-            fake_proc = type("R", (), {"stdout": "4242\n", "returncode": 0})()
+            lock_path = home / "presence" / f"{p_id}.lock"
+            fake_proc = type("R", (), {"stdout": f"p4242\nn{lock_path}\n", "returncode": 0})()
             with patch.object(S.subprocess, "run", return_value=fake_proc):
                 ws = st.writers()
                 self.assertIn(p_id, ws)

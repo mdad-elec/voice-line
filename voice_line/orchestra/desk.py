@@ -41,8 +41,87 @@ _OPEN_MAC = """on run argv
         try
             set custom title of t to ttl
         end try
+        set wid to ""
+        repeat with w in windows
+            try
+                if (tabs of w) contains t then
+                    set wid to (id of w) as text
+                    exit repeat
+                end if
+            end try
+        end repeat
         activate
+        return wid
     end tell
+end run"""
+
+_CLOSE_WIN_MAC = """on run argv
+    set targetId to item 1 of argv
+    set targetTitle to item 2 of argv
+    set closedCount to 0
+    tell application "Terminal"
+        if not running then return "0"
+        set winList to every window
+        repeat with w in winList
+            try
+                set wid to (id of w) as text
+                set matched to false
+                if targetId is not "" and wid is targetId then
+                    set matched to true
+                else if targetTitle is not "" then
+                    repeat with t in (tabs of w)
+                        try
+                            if (custom title of t) is targetTitle then
+                                set matched to true
+                                exit repeat
+                            end if
+                        end try
+                    end repeat
+                end if
+                if matched then
+                    close w saving no
+                    set closedCount to closedCount + 1
+                end if
+            end try
+        end repeat
+    end tell
+    return closedCount as text
+end run"""
+
+_REAP_DEAD_MAC = """on run argv
+    set closedCount to 0
+    tell application "Terminal"
+        if not running then return "0"
+        set winList to every window
+        repeat with w in winList
+            try
+                if (count of tabs of w) is 1 then
+                    set t to tab 1 of w
+                    if (count of (processes of t)) is 0 then
+                        set ttl to ""
+                        try
+                            set ttl to (custom title of t) as text
+                        end try
+                        set hist to ""
+                        try
+                            set hist to (history of t) as text
+                        end try
+                        set isOurs to false
+                        if hist contains "tmux attach -t '=vl-" or hist contains "tmux attach -t =vl-" then
+                            set isOurs to true
+                        else if ttl contains " · " then
+                            set isOurs to true
+                        end if
+                        if isOurs then
+                            close w saving no
+                            set closedCount to closedCount + 1
+                        end if
+                    end if
+                end if
+            end try
+        end repeat
+    end tell
+    return closedCount as text
 end run"""
 
 
@@ -57,6 +136,7 @@ class Desk:
         self.platform = platform or sys.platform
         self._run = run
         self.opener = opener or self._open_window
+        self._windows = {}          # session_name -> (mac_window_id, title)
         self.mu = threading.Lock()
 
     def ready(self):
@@ -99,7 +179,57 @@ class Desk:
         new_name = self.name(cli, sid)
         if old_name == new_name:
             return True
-        return self._tm("rename-session", "-t", "=" + old_name, new_name)[0]
+        ok = self._tm("rename-session", "-t", "=" + old_name, new_name)[0]
+        if ok:
+            with self.mu:
+                if old_name in self._windows:
+                    self._windows[new_name] = self._windows.pop(old_name)
+        return ok
+
+    def list_sessions(self):
+        """All live voice-line managed `vl-*` tmux sessions -> [(session_name, attached_bool, last_activity_epoch)]."""
+        if not self.tmux:
+            return []
+        ok, out = self._tm("list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{session_activity}")
+        if not ok or not out.strip():
+            return []
+        rows = []
+        for ln in out.splitlines():
+            parts = ln.split("\t")
+            if len(parts) < 3 or not parts[0].startswith("vl-"):
+                continue
+            try:
+                att = int(parts[1]) > 0
+            except ValueError:
+                att = False
+            try:
+                act = float(parts[2])
+            except ValueError:
+                act = 0.0
+            rows.append((parts[0], att, act))
+        return rows
+
+    def session_activity(self, cli, sid):
+        """Latest tmux activity timestamp (window/session/client activity) for this managed session, or None."""
+        if not self.tmux:
+            return None
+        n = self.name(cli, sid)
+        vals = []
+        ok, out = self._tm("display-message", "-p", "-t", "=" + n, "#{session_activity}\t#{window_activity}")
+        if ok and out.strip():
+            for tok in out.strip().split("\t"):
+                try:
+                    vals.append(float(tok))
+                except ValueError:
+                    pass
+        ok_c, out_c = self._tm("list-clients", "-t", "=" + n, "-F", "#{client_activity}")
+        if ok_c and out_c.strip():
+            for ln in out_c.splitlines():
+                try:
+                    vals.append(float(ln.strip()))
+                except ValueError:
+                    pass
+        return max(vals) if vals else None
 
     def open_named(self, session_name, argv, folder, title):
         """Start `argv` inside tmux session `session_name` (if not already running) and attach a Terminal window to it."""
@@ -124,7 +254,8 @@ class Desk:
                 started = True
             if self.attached_name(n):
                 return "its window is already open" if not started else "started it in its window"
-            self.opener(f"exec {shlex.quote(self.tmux)} attach -t {_quote_target(n)}", title)
+            wid = self.opener(f"exec {shlex.quote(self.tmux)} attach -t {_quote_target(n)}", title)
+            self._windows[n] = (str(wid or "").strip(), str(title or ""))
         return "opened it in a Terminal window" if started else "brought its window back"
 
     def open(self, cli, sid, argv, folder, title):
@@ -133,9 +264,51 @@ class Desk:
         LookupError when it cannot."""
         return self.open_named(self.name(cli, sid), argv, folder, title)
 
+    def _close_mac_window(self, win_id, title):
+        if self.platform != "darwin":
+            return False
+        if not win_id and not title:
+            return False
+        try:
+            r = self._run([self.osascript, "-", str(win_id or ""), str(title or "")],
+                          input=_CLOSE_WIN_MAC, capture_output=True, text=True, timeout=10)
+            return r.returncode == 0 and int((r.stdout or "0").strip() or 0) > 0
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return False
+
+    def close_window_name(self, session_name):
+        """Close the macOS Terminal.app window attached to `session_name` (if tracked), without leaving [Process completed]."""
+        with self.mu:
+            info = self._windows.pop(session_name, None)
+        if not info:
+            return False
+        return self._close_mac_window(info[0], info[1])
+
+    def close_window(self, cli, sid):
+        return self.close_window_name(self.name(cli, sid))
+
+    def close_name(self, session_name):
+        """End tmux session `session_name` AND close its macOS Terminal.app window cleanly."""
+        ok = self._tm("kill-session", "-t", "=" + session_name)[0]
+        if ok and self.platform == "darwin":
+            time.sleep(0.15)
+        self.close_window_name(session_name)
+        return ok
+
     def close(self, cli, sid):
-        """End the session's tmux session (the CLI in it quits with it)."""
-        return self._tm("kill-session", "-t", "=" + self.name(cli, sid))[0]
+        """End the session's tmux session (the CLI in it quits with it) and close its Terminal window."""
+        return self.close_name(self.name(cli, sid))
+
+    def reap_dead_windows(self):
+        """Sweep dead `[Process completed]` macOS Terminal.app windows opened by voice-line (0 running processes).
+        Never touches any window that still has a live shell or process running."""
+        if self.platform != "darwin":
+            return 0
+        try:
+            r = self._run([self.osascript, "-"], input=_REAP_DEAD_MAC, capture_output=True, text=True, timeout=10)
+            return int((r.stdout or "0").strip() or 0) if r.returncode == 0 else 0
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return 0
 
     def relaunch(self, cli, sid, argv, folder):
         """Replace the running process inside the session's existing tmux pane with `argv` (keeping the tmux session
@@ -162,12 +335,12 @@ class Desk:
             r = self._run([self.osascript, "-", cmd, title], input=_OPEN_MAC, capture_output=True, text=True, timeout=20)
             if r.returncode != 0:
                 raise LookupError(f"Terminal did not open a window: {(r.stderr.strip().splitlines() or ['failed'])[-1][:160]}")
-            return
+            return (r.stdout or "").strip()
         for term in ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm"):
             exe = shutil.which(term)
             if exe:
                 args = [exe, "--", "sh", "-c", cmd] if term == "gnome-terminal" else [exe, "-e", "sh", "-c", cmd]
                 subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  start_new_session=True)
-                return
+                return ""
         raise LookupError(f"no terminal program to open a window in (the session runs in tmux; to see it: {cmd[5:]})")

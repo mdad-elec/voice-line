@@ -162,10 +162,19 @@ TOOLS = {
         "description": "Interrupt a session's running turn (and drop queued messages and kept goal loops). Works on runs "
                        "here, OpenCode servers, background Claude Code sessions, and interactive terminal sessions in "
                        "managed windows, tmux panes, or iTerm2 (sends Escape). Set close=true to also close/exit the "
-                       "terminal session cleanly (e.g. when abandoning or transferring work to another CLI).",
+                       "terminal session cleanly AND close its macOS Terminal window (e.g. when finished, abandoning, "
+                       "or transferring work to another CLI).",
         "properties": {"session": {"type": "string"},
-                       "close": {"type": "boolean", "description": "Also close/exit the terminal session cleanly (closes managed desk windows or sends /exit)"}},
+                       "close": {"type": "boolean", "description": "Also close/exit the terminal session and its macOS Terminal window cleanly"}},
         "required": ["session"]},
+    "cleanup_sessions": {
+        "description": "Clean up closed, exited, or finished idle terminal session windows on the caller's Mac so they "
+                       "do not pile up open. Always sweeps dead [Process completed] voice-line Terminal windows and "
+                       "managed windows that have been finished/idle past the idle threshold; set include_idle=true "
+                       "to immediately close ALL finished idle managed terminal windows right now (never closes "
+                       "running turns, active goal loops, or sessions waiting on a prompt; transcripts stay saved on disk).",
+        "properties": {"include_idle": {"type": "boolean",
+                                        "description": "When true, immediately close all currently finished/idle managed session windows (not just those past the idle timeout)"}}},
     "dismiss_stall": {
         "description": "Dismiss an abandoned or stopped-unfinished session so it stops resurfacing in future pick-up news "
                        "(persisted across calls and restarts; automatically re-arms if the session gets new work later). "

@@ -153,6 +153,10 @@ model = ""
 # A session's real window must hold the session within this long, else it runs without one. Unit: s. Variable:
 # VOICE_LINE_ORCHESTRA_WINDOW_WAIT_S.
 #window_wait_s = 20.0
+# Automatically close finished idle managed session Terminal windows after this many minutes without activity (0: keep
+# open until closed manually; dead [Process completed] windows are always reaped automatically). Unit: min. Variable:
+# VOICE_LINE_ORCHESTRA_DESK_IDLE_CLOSE_MIN.
+#desk_idle_close_min = 15.0
 # Headless runs survive a restart of the line: their output goes to a file (not a pipe), a registry lists them, and
 # the restarted line picks each one back up (follows it to its end, tells the call, queues messages for its next
 # turn). Off: a restart stops them. Variable: VOICE_LINE_ORCHESTRA_ADOPT_RUNS.

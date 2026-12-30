@@ -35,6 +35,7 @@ _BRACKET = re.compile(r"[\[\]]")
 # on Codex exec (smallest model, 2026-11-30): thinking gaps up to 4.4 s; nothing at all is put out while a shell command
 # runs (a 30 s command gave a 15.5 s silence). So the bound is the longest tool run allowed, set far above both.
 QUIET_S = config.settings().copy.silent_turn_s
+INLINE_CMD_TIMEOUT_S = 8.0      # bare inline Bash guardrail: interrupt stuck shell commands so they go to a session instead
 READ_TOOLS = "Read,Grep,Glob,WebSearch,WebFetch"   # the talker reads and looks up; passing work on is the flag tag, not a tool
 ORCHESTRA_TOOLS = READ_TOOLS + ",Bash"            # orchestrator talker can also run quick local shell checks (--help, git status, tmux ls)
 _SOURCES_TAIL = re.compile(r"(?i)\b(?:sources|references)\s*:\s*(?:[\s,;()\-]*https?://\S+[\s,;()\-]*)+$")
@@ -207,12 +208,15 @@ class ForkTalker:
     queues_mid_turn = True              # one stream for the call: the caller's next words can be written while a turn runs
 
     def __init__(self, argv, on_sentence, on_turn_end, env=None, log=lambda *a: None, on_tool=None, on_usage=None, on_text=None,
-                 on_tag=None, on_thinking=None):
+                 on_tag=None, on_thinking=None, inline_cmd_timeout_s=None):
         self.argv, self.on_sentence, self.on_turn_end, self.env, self.log = argv, on_sentence, on_turn_end, env, log
         self.on_tool = on_tool or (lambda name, inp: None)       # the talker's own tool calls (for the call transcript)
         self.on_usage = on_usage or (lambda usage, cost: None)   # each turn's token usage (seat cost)
         self.on_text = on_text or (lambda: None)                 # the first text of each turn (the call's numbers: first token)
         self.on_thinking = on_thinking or (lambda text: None)    # the talker's thinking as it streams (shown under the orb, never spoken)
+        self.inline_cmd_timeout_s = float(INLINE_CMD_TIMEOUT_S if inline_cmd_timeout_s is None else inline_cmd_timeout_s)
+        self._bash_at = None
+        self._bash_desc = ""
         self.text_seen = False
         self.p = None
         self._first_sentence = ""
@@ -238,10 +242,24 @@ class ForkTalker:
 
     def _watch(self):
         """A turn with no output of any kind from the process for QUIET_S has hung: the process is killed (its reader then
-        ends the turn as a died one; the line keeps the caller's words if nothing of it was said)."""
+        ends the turn as a died one; the line keeps the caller's words if nothing of it was said). A bare inline Bash
+        command exceeding inline_cmd_timeout_s is interrupted cleanly so it cannot freeze the live phone call."""
+        tick = min(0.5, QUIET_S / 4, max(0.05, self.inline_cmd_timeout_s / 3))
         while self.alive:
-            time.sleep(min(1.0, QUIET_S / 4))
-            if self.alive and self.in_turn and time.monotonic() - self.last_out > QUIET_S:
+            time.sleep(tick)
+            if not (self.alive and self.in_turn):
+                continue
+            now = time.monotonic()
+            if (self.inline_cmd_timeout_s > 0 and self._bash_at is not None
+                    and now - self._bash_at > self.inline_cmd_timeout_s):
+                self.log(f"copy turn: inline Bash exceeded {self.inline_cmd_timeout_s:.1f} s ({self._bash_desc}); interrupting")
+                self._bash_at = None
+                try:
+                    self.interrupt()
+                except (RuntimeError, OSError):
+                    pass
+                continue
+            if now - self.last_out > QUIET_S:
                 self.log(f"copy turn: no output for {QUIET_S:.0f} s; ending it as died")
                 self.p.kill()
                 return
@@ -267,6 +285,8 @@ class ForkTalker:
         self.in_turn, self.turn_started, self.text_seen = True, False, False
         self._first_sentence = self._prev_sentence = ""
         self._saw_tool = False
+        self._bash_at = None
+        self._bash_desc = ""
         self._write({"type": "user", "message": {"role": "user", "content": text}})
 
     def interrupt(self):
@@ -319,8 +339,16 @@ class ForkTalker:
                     for b in blocks:
                         if b.get("type") == "tool_use":
                             self._saw_tool = True
-                            self.on_tool(b.get("name", ""), b.get("input") or {})
+                            tname = b.get("name", "")
+                            tinp = b.get("input") or {}
+                            if tname == "Bash":
+                                self._bash_at = time.monotonic()
+                                self._bash_desc = str(tinp.get("command") or "")[:140]
+                            self.on_tool(tname, tinp)
+                elif t == "user":
+                    self._bash_at = None
                 elif t == "result":
+                    self._bash_at = None
                     detail = f'{ev.get("subtype")} turns={ev.get("num_turns")}'
                 self.trace.append((round(time.monotonic() - self.started_at, 2), t, detail))
             if t == "system" and ev.get("subtype") == "init" and self.ready_at is None:

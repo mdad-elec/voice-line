@@ -151,6 +151,9 @@ SCHEMA = [
                      "without it, log is used."),
         "window_wait_s": S(20.0, "float", "s", "A session's real window must hold the session within this long, else it "
                            "runs without one."),
+        "desk_idle_close_min": S(15.0, "float", "min", "Automatically close finished idle managed session Terminal "
+                                 "windows after this many minutes without activity (0: keep open until closed manually; "
+                                 "dead [Process completed] windows are always reaped automatically)."),
         "adopt_runs": S(True, "bool", "", "Headless runs survive a restart of the line: their output goes to a file "
                         "(not a pipe), a registry lists them, and the restarted line picks each one back up (follows it to "
                         "its end, tells the call, queues messages for its next turn). Off: a restart stops them."),

@@ -87,8 +87,10 @@ class AgyTalkerBrowserAndToolsTests(unittest.TestCase):
             )
             agent_md = (ws / ".agents" / "agents" / "voice-talker" / "agent.md").read_text(encoding="utf-8")
             for required in ("mainAgent: true", "- run_command", "- invoke_subagent", "- define_subagent",
-                             "- edit_file", "- write_file", "chrome_devtools", "list_pages", "take_snapshot"):
+                             "chrome_devtools", "list_pages", "take_snapshot"):
                 self.assertIn(required, agent_md)
+            for forbidden in ("- edit_file", "- write_file", "- schedule"):
+                self.assertNotIn(forbidden, agent_md)
 
             mcp_cfg = json.loads((ws / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
             self.assertIn("sessions", mcp_cfg["mcpServers"])

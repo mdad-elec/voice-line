@@ -93,7 +93,7 @@ class Orchestrator:
     def __init__(self, state_dir, *, clis=C.CLIS, on_update=None, on_busy=None, stores=None, adapters=None,
                  read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None,
                  typer=None, oc_find=None, held_of=None, attest=True, on_event=None, follow=None, desk=None,
-                 caller_name="", default_cli="", default_model="", default_effort=""):
+                 caller_name="", default_cli="", default_model="", default_effort="", desk_idle_close_s=900.0):
         self.state = pathlib.Path(state_dir)
         self.caller_name = _caller.clean(caller_name)
         self.locks = self.state / "locks"
@@ -121,6 +121,8 @@ class Orchestrator:
         self.on_tool = lambda name, inp: None     # (set by the line: a driven session's tool call, for the call page)
         self.follow = follow                        # follow.Follow: a log window per session I run (the old way; or None)
         self.desk = desk                            # desk.Desk: the sessions' real interactive screens, in windows (or None)
+        self.desk_idle_close_s = max(0.0, float(desk_idle_close_s or 0.0))
+        self._last_desk_reap = 0.0
         self.desked = {}                            # (cli, id) -> when its window was opened here
         self.desk_after = set()                     # (cli, id): open its window when the run here (or elsewhere) ends
         self.desk_failed = set()                    # (cli, id) whose window did not take it: not tried again by itself
@@ -746,12 +748,16 @@ class Orchestrator:
 
     # ------------------------------------------------------------------------- the call's working memory, the cards
     def call_start(self):
-        """A call starts: its working memory and pending approval gates start empty."""
+        """A call starts: its working memory and pending approval gates start empty; sweep any dead Terminal windows."""
         with self.mu:
             self.wm_notes, self.wm_read, self.wm_told = [], {}, {}
             self.approval_gates = {}
             self.caller_turn = 0
             self._default_worker_told = (self.default_cli, self.default_model, self.default_effort)
+        if self.desk is not None and self.desk.ready():
+            self._watch_desk()
+            if hasattr(self.desk, "reap_dead_windows"):
+                threading.Thread(target=self.desk.reap_dead_windows, daemon=True).start()
 
     def on_caller_turn(self):
         """Called before every real caller utterance (TalkerConfig.pre_turn): advances the turn counter used by
@@ -1244,15 +1250,153 @@ class Orchestrator:
             while not self._stop.wait(DESK_POLL_S):
                 with self.mu:
                     keys = (set(self.desked) | set(self.goals) | set(self.desk_after)) - set(self.runs)
-                if not keys and not self.desked:
+                has_desk_ready = bool(self.desk is not None and self.desk.ready())
+                if not keys and not self.desked and not has_desk_ready:
                     return
                 for key in keys:
                     try:
                         self._desk_tick(*key)
                     except Exception as x:  # noqa: BLE001
                         self.on_update(f"{self.handle(*key)}: watching its window failed once: {type(x).__name__}")
+                if has_desk_ready and (self.clock() - self._last_desk_reap) >= 60.0:
+                    try:
+                        self._reap_desk(include_idle=False)
+                    except Exception:  # noqa: BLE001
+                        pass
         self._dw = threading.Thread(target=loop, daemon=True)
         self._dw.start()
+
+    def _reap_desk(self, include_idle=False):
+        """Clean up dead `[Process completed]` macOS Terminal windows and finished idle managed tmux windows.
+        Never closes sessions with a running turn, active goal loop, queued/urgent work, or a pending prompt.
+        -> (dead_windows_closed, idle_sessions_closed, active_remaining)."""
+        if self.desk is None or not self.desk.ready():
+            return 0, 0, 0
+        now = self.clock()
+        self._last_desk_reap = now
+        dead_closed = 0
+        if hasattr(self.desk, "reap_dead_windows"):
+            try:
+                dead_closed = int(self.desk.reap_dead_windows() or 0)
+            except Exception:  # noqa: BLE001
+                dead_closed = 0
+        with self.mu:
+            desked_items = list(self.desked.items())
+            runs = set(self.runs)
+            goals = set(self.goals)
+            queued = {k for k, v in self.queue.items() if v} | {k for k, v in self.urgent.items() if v}
+
+        idle_closed = 0
+        active_remaining = 0
+        seen_names = set()
+
+        def _should_close_idle(last_act):
+            if include_idle:
+                return True
+            return self.desk_idle_close_s > 0 and (now - last_act) >= self.desk_idle_close_s
+
+        for key, opened_at in desked_items:
+            cli, sid = key
+            sname = self.desk.name(cli, sid) if hasattr(self.desk, "name") else ""
+            if sname:
+                seen_names.add(sname)
+            if not self.desk.has(cli, sid):
+                if hasattr(self.desk, "close_window"):
+                    self.desk.close_window(cli, sid)
+                with self.mu:
+                    self.desked.pop(key, None)
+                continue
+            if key in runs or key in goals or key in queued:
+                active_remaining += 1
+                continue
+            try:
+                if self.turn_open(cli, sid) or self.waits_of(cli, sid):
+                    active_remaining += 1
+                    continue
+            except Exception:  # noqa: BLE001
+                active_remaining += 1
+                continue
+            last_act = float(opened_at or 0.0)
+            try:
+                meta = self.stores[cli].find(sid) if cli in self.stores else None
+                if meta is not None and meta.last:
+                    last_act = max(last_act, float(meta.last))
+            except Exception:  # noqa: BLE001
+                pass
+            if hasattr(self.desk, "session_activity"):
+                try:
+                    tact = self.desk.session_activity(cli, sid)
+                    if tact:
+                        last_act = max(last_act, float(tact))
+                except Exception:  # noqa: BLE001
+                    pass
+            if _should_close_idle(last_act):
+                if self.desk.close(cli, sid):
+                    idle_closed += 1
+                with self.mu:
+                    self.desked.pop(key, None)
+                    self.desk_after.discard(key)
+            else:
+                active_remaining += 1
+
+        # Also check orphaned `vl-<cli>-<id8>` tmux sessions left over from before a daemon restart
+        if hasattr(self.desk, "list_sessions"):
+            try:
+                live_tmux = list(self.desk.list_sessions() or ())
+            except Exception:  # noqa: BLE001
+                live_tmux = []
+            for sname, _att, tact in live_tmux:
+                if sname in seen_names or not sname.startswith("vl-"):
+                    continue
+                parts = sname.split("-", 2)
+                if len(parts) != 3 or parts[1] not in self.stores:
+                    continue
+                cli, prefix = parts[1], parts[2]
+                matched = None
+                try:
+                    hits = [s for s in self.stores[cli].list(400) if s.id.replace("-", "").startswith(prefix.replace("_", "")) or s.id.startswith(prefix)]
+                    if len(hits) == 1:
+                        matched = hits[0]
+                except Exception:  # noqa: BLE001
+                    matched = None
+                if matched is not None:
+                    key = (cli, matched.id)
+                    if key in runs or key in goals or key in queued:
+                        active_remaining += 1
+                        continue
+                    try:
+                        if self.turn_open(cli, matched.id, matched) or self.waits_of(cli, matched.id, meta=matched):
+                            active_remaining += 1
+                            continue
+                    except Exception:  # noqa: BLE001
+                        active_remaining += 1
+                        continue
+                    last_act = max(float(tact or 0.0), float(matched.last or 0.0))
+                else:
+                    last_act = float(tact or 0.0)
+                if _should_close_idle(last_act):
+                    close_fn = getattr(self.desk, "close_name", None)
+                    if close_fn is not None and close_fn(sname):
+                        idle_closed += 1
+                else:
+                    active_remaining += 1
+
+        return dead_closed, idle_closed, active_remaining
+
+    def t_cleanup_sessions(self, include_idle=False):
+        """Close dead `[Process completed]` Terminal windows and finished idle managed session windows."""
+        if self.desk is None or not self.desk.ready():
+            return "managed session windows are not enabled on this machine."
+        dead_n, idle_n, active_n = self._reap_desk(include_idle=bool(include_idle))
+        parts = []
+        if dead_n:
+            parts.append(f"closed {dead_n} dead completed Terminal window{'s' if dead_n != 1 else ''}")
+        if idle_n:
+            parts.append(f"closed {idle_n} finished idle terminal session{'s' if idle_n != 1 else ''}")
+        if not parts:
+            return (f"no closed or finished idle terminal windows needed cleanup "
+                    f"({active_n} active session window{'s' if active_n != 1 else ''} still open).")
+        return f"{'; '.join(parts)} ({active_n} active session window{'s' if active_n != 1 else ''} kept open)."
 
     def _desk_tick(self, cli, sid):
         """One look at a session not run here: a window waiting to open opens once nothing holds the session; a window
@@ -1268,9 +1412,11 @@ class Orchestrator:
                     self.on_update(f"{h}: its window did not open ({x}).")
             return
         if key in self.desked and not self.desk.has(cli, sid):
+            if hasattr(self.desk, "close_window"):
+                self.desk.close_window(cli, sid)
             with self.mu:
                 self.desked.pop(key, None)
-            self.on_update(f"{h}: its window's session was quit.")
+            self.on_update(f"{h}: its window's session was quit and its window closed.")
         if key not in self.desked and key not in self.goals:
             return
         if key not in self.desked and self._writers(cli).get(sid) is None:
