@@ -85,6 +85,25 @@ class Tmux:
             return False, f"tmux: {type(x).__name__}"
         return (r.returncode == 0), ("" if r.returncode == 0 else f"tmux: {r.stderr.strip()[:160]}")
 
+    def pane_pid(self):
+        """PID of the root process running inside this tmux pane, or None."""
+        try:
+            r = subprocess.run([self.binary, "display-message", "-p", "-t", self.pane, "#{pane_pid}"],
+                               capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        raw = r.stdout.strip() if r.returncode == 0 else ""
+        return int(raw) if raw.isdigit() else None
+
+    def relaunch(self, argv, folder):
+        """Replace the root command in this tmux pane in-place (`respawn-pane -k`). -> (ok, why)."""
+        try:
+            r = subprocess.run([self.binary, "respawn-pane", "-k", "-t", self.pane, "-c", str(folder), "--",
+                                *[str(a) for a in argv]], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as x:
+            return False, f"tmux: {type(x).__name__}"
+        return (r.returncode == 0), ("" if r.returncode == 0 else f"tmux: {r.stderr.strip()[:160]}")
+
 
 def _tmux_for(chain, binary="tmux"):
     if shutil.which(binary) is None:
@@ -160,6 +179,20 @@ _ITERM = """on run argv
 end run"""
 
 
+_ITERM_KEYS = {
+    "Enter": "\r",
+    "Escape": "\x1b",
+    "Tab": "\t",
+    "BTab": "\x1b[Z",
+    "Up": "\x1b[A",
+    "Down": "\x1b[B",
+    "Right": "\x1b[C",
+    "Left": "\x1b[D",
+    "C-c": "\x03",
+    "C-u": "\x15",
+}
+
+
 class MacTerminal:
     """A Terminal.app tab or an iTerm2 session, found by its tty. The text goes in as typed with Enter (its line breaks
     as spaces: a line break would send each line on its own)."""
@@ -208,7 +241,7 @@ class MacTerminal:
             ok, why = self._run("press", word)
             return ok, ("" if ok else why)
         for k in keys:
-            ok, why = self._run("keys", "\r" if k == "Enter" else ("\x1b" if k == "Escape" else k))
+            ok, why = self._run("keys", _ITERM_KEYS.get(k, k))
             if not ok:
                 return ok, why
         return True, ""

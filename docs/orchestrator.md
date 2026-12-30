@@ -29,11 +29,12 @@ floor rules every update follows (design.md, section 4).
 |---|---|---|
 | `list_sessions` | `cli`, `query`, `folder`, `limit`, `older` | Sessions from the CLIs' own stores, newest first; `older` reaches past the index. |
 | `read_session` | `session`, `turns`, `since`, `before`, `full`, `at` | A page of its full transcript (section 5), its state, model, effort, permission mode, folder, running turn. |
-| `start_session` | `cli`, `folder`, `prompt`, `model`, `effort`, `permission`, `title` | A new session, headless; its first turn runs. |
-| `send_message` | `session`, `text`, `when` = `queue` (default) or `steer` (older names: `after_turn`, `now`) | Goes in at once, never held by the line: idle, resumed headless with the message; running, `queue` through the CLI's own queue and `steer` through its own steer (see the table and docs/cli-commands.md). Open in a terminal: see section 4. |
+| `start_session` | `cli`, `folder`, `prompt`, `model`, `effort`, `permission`, `title`, `allow_duplicate`, `confirm` | A new session (refuses duplicates if another session is already open in `folder` unless `allow_duplicate=true`; critical prompts require the second approval gate). |
+| `send_message` | `session`, `text`, `when` = `queue` (default) or `steer` (older names: `after_turn`, `now`), `confirm` | Goes in at once, never held by the line (critical/irreversible actions require a turn-bound second approval gate with `confirm=<token>` after read-back). Open in a terminal: see section 4. |
 | `run_command` | `session`, `command`, `args` | One of the session's CLI slash commands (`guide.COMMANDS`), the way that CLI takes it: headless for an idle session, after the running turn for a Claude Code run here, through OpenCode's server, typed into a terminal. Ones that need the CLI's screen are refused with that reason. |
-| `stop_session` | `session` | Interrupts the running turn (and drops what was kept for its next turn). |
-| `set_model`, `set_effort`, `set_permission` | `session`, value | Applied at once where the CLI allows it on a running turn (Claude Code: model, permission mode), else from the session's next turn. |
+| `stop_session` | `session`, `close` | Interrupts the running turn (and drops what was kept for its next turn and any kept goal loop); works on managed desk windows, tmux, and iTerm2 via `Escape`, and `close=true` closes/exits the terminal session cleanly. |
+| `set_model`, `set_effort`, `set_permission` | `session`, value | Applied at once where the CLI allows it on a running turn (Claude Code: model, permission mode) or live in open terminal windows (Shift+Tab / `/permissions` picker, or clean in-place resume in the same window for modes like Antigravity `bypass`), else from the session's next turn. |
+| `manage_memory` | `action`, `kind`, `topic`, `text`, `keywords`, `sessions` | Persist, update, list, or remove cross-call caller directives (`ignore` topics, standing `preference`s, cross-call `note`s) in `<state>/orchestra/memory.json`. |
 | `fork_session` | `session`, `prompt` | A new session from an existing one, with the CLI's own fork. |
 | `list_models` | `cli` | The models the CLI accepts. |
 
@@ -60,7 +61,7 @@ line's life), or by `cli:id`.
 | Title | `-n` | none | `--title` | none |
 | Writer detection | `~/.claude/sessions/<pid>.json` naming the id, pid alive with the same start time (the door's rule) | a live process holding the rollout file open, or naming the id on its command line | a live process naming the id on its command line, or an `opencode` process in the session's folder while its last reply is unfinished | the list's `STATUS active` |
 | Message into a terminal session | typed (tmux), else its inbox socket (the door's post; steer: `priority: "now"`) | `codex queue --thread <id> --message …` (steer: typed, Enter steers in its TUI) | its server, else typed | typed (tmux) |
-| Stop a terminal session | `claude stop <id>` for a background session; refused for an interactive one | refused | refused | refused |
+| Stop a terminal session | `claude stop <id>` for a background session; `Escape` in managed desk windows / tmux / iTerm2 (`close=true` closes/exits); refused only for uncontrollable terminals | `Escape` in managed desk windows / tmux / iTerm2 (`close=true` closes/exits); refused for desktop app / uncontrollable terminals | OpenCode server abort, or `Escape` in tmux / iTerm2 | `Escape` in managed desk windows / tmux / iTerm2 (`close=true` closes/exits) |
 
 Slash commands: `run_command`, those that run without a screen (docs/cli-commands.md); pickers and dialogs are marked
 as needing the CLI's screen. Not exposed: anything that needs a person at the terminal (sign-in, permission prompts).
@@ -250,7 +251,7 @@ have it checked again, and on the caller's word send the newer fact to the sessi
 - **Verify before speaking** (`orchestra.verify`): the line remembers, per call, when the talker last read each session
   (`read_session`, `read_cards`). Before each of the caller's messages it checks those sessions' last write; any that
   wrote since are named in a `(call note: fresh check: …)` ahead of the caller's words (`TalkerConfig.pre_turn`).
-- **Working memory** (`orchestra.memory`): `remember` / `recall`, kept for the call only.
+- **Working & cross-call memory** (`orchestra.memory`): `remember` / `recall` keep call-scoped notes and read timestamps, while `manage_memory` (backed by `<state>/orchestra/memory.json` + conservative fallback sync from completed calls) persists ignored/deferred topics, standing caller preferences, and cross-call notes across calls and restarts. Pick-up carries a compact continuity recap of the last call instead of dumping raw transcripts, and `digest.py` collapses ignored-topic activity into a brief ask-before-briefing heads-up.
 - **Restart adoption** (`orchestra.adopt_runs`): a run's output goes to spool files (`<state>/orchestra/spool/`, 0600)
   and the run is listed in `<state>/orchestra/runs.json`. A run is its own process session, so a restart of the line
   (launchd included) leaves it running; its input closes with the old line, so it finishes the turn it is on. The next

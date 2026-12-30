@@ -54,6 +54,21 @@ class Mouth:
     def whole(self, text, voice):
         return np.concatenate(list(self.generate(text, voice)))
 
+    def touch(self, voice, nonblocking=False):
+        """Synthesize a single ~80 ms chunk to keep loaded TTS weights paged into RAM; returns True if run."""
+        if self.model is None or voice not in self.states:
+            return False
+        if not self.lock.acquire(blocking=not nonblocking):
+            return False
+        try:
+            stop = threading.Event()
+            for _ in self.model.generate_audio_stream(self.states[voice], "Ok.", stop=stop):
+                stop.set()
+                break
+            return True
+        finally:
+            self.lock.release()
+
 
 MOUTH = Mouth()
 

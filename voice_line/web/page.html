@@ -129,22 +129,43 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid color-mix(in s
 .ct-composer { border-radius: 16px; background: var(--ct-composer-surface); box-shadow: var(--ct-shadow-composer), inset 0 0 0 1px var(--ct-composer-outline); }
 .ct-editor { display: block; width: 100%; min-height: 46px; max-height: 160px; resize: none; border: 0; outline: 0; background: none; font: 16px/1.5 var(--ct-font-sans); padding: 12px 16px 4px; color: var(--ct-foreground); }
 .ct-editor::placeholder { color: var(--ct-muted-foreground); }
-.ct-controls { display: flex; align-items: center; gap: 6px; padding: 4px 8px 8px; min-width: 0; }
+.ct-controls { position: relative; display: flex; align-items: center; gap: 6px; padding: 4px 8px 8px; min-width: 0; }
 .ct-controls .right { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
+.ct-pickers { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
 .ct-ctl { position: relative; height: 32px; min-width: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 8px; border-radius: var(--ct-control-radius); font-size: 14px; font-weight: 500; color: color-mix(in srgb, var(--ct-foreground) 80%, transparent); white-space: nowrap; }
 .ct-picker { position: relative; min-width: 0; flex: 0 1 auto; display: inline-flex; }
-.ct-ctl.model { max-width: 15.5rem; min-width: 0; gap: 5px; padding: 0 9px; border-radius: 999px; font-size: 13px; font-weight: 500; color: var(--ct-foreground); background: var(--ct-accent); border: 1px solid var(--ct-border); transition: background 140ms, border-color 140ms; }
+.ct-ctl.model { max-width: 17.5rem; min-width: 0; gap: 5px; padding: 0 9px; border-radius: 999px; font-size: 13px; font-weight: 500; color: var(--ct-foreground); background: var(--ct-accent); border: 1px solid var(--ct-border); transition: background 140ms, border-color 140ms; }
+.ct-picker-worker .ct-ctl.model { max-width: 17.5rem; background: var(--ct-composer-surface); }
 .ct-ctl.model:hover:not(:disabled), .ct-picker.open .ct-ctl.model { border-color: var(--ct-input); background: color-mix(in srgb, var(--ct-foreground) 7%, transparent); }
 .ct-ctl.model:disabled { opacity: 0.7; cursor: default; }
 .ct-ctl.model:disabled .chev { display: none; }
+.ct-ctl.model .pk-role { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 11px; font-weight: 600; letter-spacing: 0.01em; color: var(--ct-muted-foreground); }
+.ct-ctl.model .pk-ic { width: 12px; height: 12px; flex: none; }
+.ct-picker-voice .ct-ctl.model .pk-ic { color: var(--ct-primary); }
+.ct-ctl.model .pk-sep { width: 1px; height: 12px; background: var(--ct-border); flex: none; margin: 0 1px; }
 .ct-ctl.model .ci { width: 14px; height: 14px; flex: none; display: grid; place-items: center; color: var(--ct-secondary-label); }
 .ct-ctl.model .ci svg { width: 13px; height: 13px; }
 .ct-ctl.model .ml { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ct-ctl.model .ef-tag { display: none; flex: none; font-size: 10px; font-weight: 600; line-height: 1; letter-spacing: 0.03em; text-transform: uppercase; padding: 3px 5px; border-radius: 999px; background: color-mix(in srgb, var(--ct-primary) 13%, transparent); color: var(--ct-primary); }
+.ct-ctl.model .ef-tag.on { display: inline-flex; align-items: center; }
 .ct-ctl.model .chev { flex: none; color: var(--ct-muted-foreground); transition: transform 160ms ease; }
 .ct-picker.open .ct-ctl.model .chev { transform: rotate(180deg); }
 .ct-menu { display: none; position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 30; width: min(340px, calc(100vw - 24px)); background: var(--ct-card); border: 1px solid var(--ct-border); border-radius: 14px; box-shadow: 0 14px 36px -10px rgb(0 0 0 / 32%); overflow: hidden; }
+.ct-menu.ct-menu-worker { width: min(340px, calc(100vw - 24px)); }
 .ct-picker.open .ct-menu { display: flex; flex-direction: column; }
+.ct-menu-hd { padding: 9px 12px 8px; border-bottom: 1px solid var(--ct-border); display: flex; flex-direction: column; gap: 1px; background: var(--ct-card); }
+.ct-menu-t { font-size: 12px; font-weight: 600; line-height: 1.3; color: var(--ct-foreground); }
+.ct-menu-s { font-size: 11px; line-height: 1.3; color: var(--ct-muted-foreground); }
 .ct-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 6px; border-bottom: 1px solid var(--ct-border); background: var(--ct-muted); }
+.ct-tabs.ct-wtabs { display: flex; flex-wrap: wrap; }
+.ct-tabs.ct-wtabs .ct-tab { flex: 1 1 30%; }
+.ct-efforts { display: none; align-items: center; gap: 6px; padding: 7px 10px; border-bottom: 1px solid var(--ct-border); background: var(--ct-card); flex-wrap: wrap; }
+.ct-efforts.on { display: flex; }
+.ct-efforts .ef-lbl { font-size: 11px; font-weight: 600; color: var(--ct-muted-foreground); flex: none; margin-right: 2px; }
+.ct-efforts .ef-pills { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.ct-ef { height: 24px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--ct-muted-foreground); border: 1px solid var(--ct-border); background: var(--ct-muted); transition: background 110ms, color 110ms, border-color 110ms; }
+.ct-ef:hover { color: var(--ct-foreground); border-color: var(--ct-input); background: var(--ct-accent); }
+.ct-ef.active { background: color-mix(in srgb, var(--ct-primary) 15%, transparent); color: var(--ct-primary); border-color: color-mix(in srgb, var(--ct-primary) 38%, transparent); font-weight: 600; }
 .ct-tab { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; padding: 0 6px; border-radius: 9px; font-size: 12px; font-weight: 500; color: var(--ct-muted-foreground); border: 1px solid transparent; transition: background 120ms, color 120ms, border-color 120ms; min-width: 0; }
 .ct-tab .ci { width: 13px; height: 13px; flex: none; display: grid; place-items: center; }
 .ct-tab .ci svg { width: 12px; height: 12px; }
@@ -155,8 +176,12 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid color-mix(in s
 .ct-tab:disabled { opacity: 0.4; cursor: not-allowed; }
 .ct-models { max-height: min(260px, 44vh); overflow-y: auto; padding: 4px; display: flex; flex-direction: column; gap: 2px; -webkit-overflow-scrolling: touch; }
 .ct-mopt { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; min-height: 36px; padding: 6px 10px; border-radius: 8px; color: var(--ct-foreground); transition: background 100ms; }
-.ct-mopt:hover { background: var(--ct-accent); }
+.ct-mopt:hover:not(:disabled) { background: var(--ct-accent); }
+.ct-mopt:disabled { opacity: 0.42; cursor: not-allowed; }
 .ct-mopt.active { background: color-mix(in srgb, var(--ct-primary) 13%, transparent); }
+.ct-mopt .cli-badge { width: 24px; height: 24px; border-radius: 7px; flex: none; display: grid; place-items: center; background: var(--ct-accent); border: 1px solid var(--ct-border); color: var(--ct-secondary-label); }
+.ct-mopt.active .cli-badge { background: color-mix(in srgb, var(--ct-primary) 14%, transparent); border-color: color-mix(in srgb, var(--ct-primary) 30%, transparent); color: var(--ct-primary); }
+.ct-mopt .cli-badge svg { width: 13px; height: 13px; }
 .ct-mopt .mn { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ct-mopt .m1 { font-size: 13px; font-weight: 500; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-mopt .m2 { font: 11px/1.3 var(--ct-font-mono); color: var(--ct-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -231,8 +256,16 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid color-mix(in s
 @media (max-width: 760px) {
 	.ct-topbar, .ct-column, .ct-dock { --ct-gutter: 0.75rem; }
 	.ct-bubble { max-width: 88%; }
-	.ct-ctl.model { max-width: 11rem; font-size: 12.5px; padding: 0 7px; }
+	.ct-ctl.model { max-width: 12.5rem; font-size: 12.5px; padding: 0 8px; }
+	.ct-picker-worker .ct-ctl.model { max-width: 10.5rem; }
 	.vo-work .tl .ses { max-width: 9.5em; }
+}
+@media (max-width: 560px) {
+	.ct-controls { flex-wrap: wrap; row-gap: 6px; }
+	.ct-pickers { gap: 5px; }
+	.ct-picker { position: static; }
+	.ct-menu, .ct-menu.ct-menu-worker { left: 8px; right: 8px; width: auto; max-width: 340px; }
+	.ct-ctl.model, .ct-picker-worker .ct-ctl.model { max-width: calc(50vw - 24px); padding: 0 7px; }
 }
 @media (prefers-reduced-motion: reduce) {
 	*, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
@@ -256,15 +289,42 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid color-mix(in s
 	<div class="ct-dock"><div class="ct-shell"><div class="ct-banner" id="banner" role="status" aria-live="assertive"></div><div class="ct-composer">
 		<textarea class="ct-editor" id="editor" rows="1" placeholder="Type to the orchestrator" autocomplete="off"></textarea>
 		<div class="ct-controls">
-			<div class="ct-picker" id="talkerPicker">
-				<button class="ct-ctl model" id="modelBtn" type="button" aria-haspopup="dialog" aria-expanded="false" title="Switch talker CLI and model">
-					<span class="ci" id="modelCliIcon" aria-hidden="true"></span>
-					<span class="ml" id="model"></span>
-					<svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-				</button>
-				<div class="ct-menu" id="talkerMenu" role="dialog" aria-label="Select talker CLI and model">
-					<div class="ct-tabs" id="providerTabs" role="tablist"></div>
-					<div class="ct-models" id="modelList" role="listbox"></div>
+			<div class="ct-pickers">
+				<div class="ct-picker ct-picker-voice" id="talkerPicker">
+					<button class="ct-ctl model" id="modelBtn" type="button" aria-haspopup="dialog" aria-expanded="false" title="Switch voice line CLI and model">
+						<span class="pk-role"><svg class="pk-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg><span class="pk-k">Voice</span></span>
+						<span class="pk-sep" aria-hidden="true"></span>
+						<span class="ci" id="modelCliIcon" aria-hidden="true"></span>
+						<span class="ml" id="model"></span>
+						<svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+					</button>
+					<div class="ct-menu" id="talkerMenu" role="dialog" aria-label="Select voice line CLI and model">
+						<div class="ct-menu-hd">
+							<span class="ct-menu-t">Voice line</span>
+							<span class="ct-menu-s">Speaks on the call &amp; orchestrates</span>
+						</div>
+						<div class="ct-tabs" id="providerTabs" role="tablist"></div>
+						<div class="ct-models" id="modelList" role="listbox"></div>
+					</div>
+				</div>
+				<div class="ct-picker ct-picker-worker" id="workerPicker">
+					<button class="ct-ctl model worker" id="workerBtn" type="button" aria-haspopup="dialog" aria-expanded="false" title="Switch default CLI, model, and effort for new tasks">
+						<span class="pk-role"><svg class="pk-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span class="pk-k">Tasks</span></span>
+						<span class="pk-sep" aria-hidden="true"></span>
+						<span class="ci" id="workerCliIcon" aria-hidden="true"></span>
+						<span class="ml" id="workerCli"></span>
+						<span class="ef-tag" id="workerEffortTag"></span>
+						<svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+					</button>
+					<div class="ct-menu ct-menu-worker" id="workerMenu" role="dialog" aria-label="Select default CLI, model, and effort for new sessions only">
+						<div class="ct-menu-hd">
+							<span class="ct-menu-t">New sessions only</span>
+							<span class="ct-menu-s">Default CLI, model &amp; effort for newly started tasks. Existing sessions keep their current CLI &amp; model.</span>
+						</div>
+						<div class="ct-tabs ct-wtabs" id="workerTabs" role="tablist"></div>
+						<div class="ct-efforts" id="workerEfforts" role="group" aria-label="Default reasoning effort"></div>
+						<div class="ct-models" id="workerList" role="listbox"></div>
+					</div>
 				</div>
 			</div>
 			<div class="right">
@@ -710,7 +770,9 @@ function onMessage(j) {
 		toolRows = [];
 		if (j.tools) onTools(j.tools.rows);
 		if (j.talker) drawTalker(j.talker);
+		if (j.worker) drawWorker(j.worker);
 	} else if (j.type === 'talker') { drawTalker(j);
+	} else if (j.type === 'worker') { drawWorker(j);
 	} else if (j.type === 'ready') { srvReady = j; drawReady();
 	} else if (j.type === 'tools') { onTools(j.rows);
 	} else if (j.type === 'view') { drawView(j);
@@ -740,10 +802,14 @@ function onMessage(j) {
 	else if (j.type === 'capture') { call.captureProblems = j.problems || []; dbg(); }
 }
 
-/* ---------- talker CLI & model dropdown (Claude Code / Codex / Antigravity) ---------- */
+/* ---------- voice line & default task CLI dropdowns ---------- */
 var talkerPicker = $('talkerPicker'), modelBtn = $('modelBtn'), modelCliIcon = $('modelCliIcon'), modelLabelEl = $('model');
 var providerTabsEl = $('providerTabs'), modelListEl = $('modelList');
 var talkerState = null, talkerTab = null, talkerRefreshedAt = 0;
+var workerPicker = $('workerPicker'), workerBtn = $('workerBtn'), workerCliIcon = $('workerCliIcon'), workerCliEl = $('workerCli'), workerEffortTag = $('workerEffortTag');
+var workerTabsEl = $('workerTabs'), workerEffortsEl = $('workerEfforts'), workerListEl = $('workerList');
+var workerState = null, workerTab = null, workerRefreshedAt = 0;
+var EFFORT_SHORT = { '': 'Auto', minimal: 'Min', low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh', max: 'Max' };
 function cliSvg(cli) {
 	var body = CLI_ICON[cli];
 	return body ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>' : '';
@@ -751,6 +817,10 @@ function cliSvg(cli) {
 function closeTalkerMenu() {
 	talkerPicker.classList.remove('open');
 	modelBtn.setAttribute('aria-expanded', 'false');
+}
+function closeWorkerMenu() {
+	workerPicker.classList.remove('open');
+	workerBtn.setAttribute('aria-expanded', 'false');
 }
 function renderTalkerMenu() {
 	if (!talkerState) return;
@@ -787,6 +857,73 @@ function renderTalkerMenu() {
 		modelListEl.append(b);
 	});
 }
+function renderWorkerMenu() {
+	if (!workerState) return;
+	var clis = workerState.clis || [];
+	if (!workerTab || !clis.some(function (c) { return c.id === workerTab; })) {
+		workerTab = workerState.cli || (clis[0] && clis[0].id) || 'claude';
+	}
+	workerTabsEl.replaceChildren();
+	clis.forEach(function (c) {
+		var b = el('button', 'ct-tab' + (c.id === workerTab ? ' view' : '') + (c.id === workerState.cli ? ' live' : ''));
+		b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(c.id === workerTab));
+		b.dataset.cli = c.id;
+		b.disabled = !c.installed;
+		b.title = c.installed ? c.label : (c.label + ' (not installed)');
+		var ic = el('span', 'ci'); ic.innerHTML = cliSvg(c.id);
+		b.append(ic, el('span', 'tl', c.label), el('span', 'dot'));
+		b.addEventListener('click', function () { workerTab = c.id; renderWorkerMenu(); });
+		workerTabsEl.append(b);
+	});
+	var cur = clis.find(function (c) { return c.id === workerTab; }) || clis[0];
+	workerEffortsEl.replaceChildren();
+	workerListEl.replaceChildren();
+	if (!cur) { workerEffortsEl.classList.remove('on'); return; }
+	var curEffort = cur.id === workerState.cli ? (workerState.effort || '') : '';
+	var curModel = cur.id === workerState.cli ? (workerState.model || '') : '';
+	var effs = cur.efforts || [];
+	if (effs.length) {
+		workerEffortsEl.classList.add('on');
+		workerEffortsEl.append(el('span', 'ef-lbl', 'Effort'));
+		var pills = el('div', 'ef-pills');
+		[''].concat(effs).forEach(function (ef) {
+			var active = cur.id === workerState.cli && (workerState.effort || '') === ef;
+			var b = el('button', 'ct-ef' + (active ? ' active' : ''), EFFORT_SHORT[ef] || ef);
+			b.type = 'button'; b.setAttribute('aria-pressed', String(active));
+			b.dataset.effort = ef;
+			b.title = ef ? ('Set default effort to ' + ef) : ("Use " + cur.label + "'s default effort");
+			b.addEventListener('click', function () { selectWorker(cur.id, curModel, ef, true); });
+			pills.append(b);
+		});
+		workerEffortsEl.append(pills);
+	} else {
+		workerEffortsEl.classList.remove('on');
+	}
+	// First option: CLI default model (always lets caller switch CLI or revert to CLI's own default model)
+	var defActive = cur.id === workerState.cli && !workerState.model;
+	var defBtn = el('button', 'ct-mopt' + (defActive ? ' active' : ''));
+	defBtn.type = 'button'; defBtn.setAttribute('role', 'option'); defBtn.setAttribute('aria-selected', String(defActive));
+	defBtn.dataset.cli = cur.id; defBtn.dataset.model = '';
+	var defMn = el('span', 'mn');
+	defMn.append(el('span', 'm1', 'CLI default'), el('span', 'm2', 'Use ' + cur.label + '’s own default model'));
+	defBtn.append(defMn);
+	if (defActive) defBtn.append(el('span', 'chk', '✓'));
+	defBtn.addEventListener('click', function () { selectWorker(cur.id, '', curEffort, false); });
+	workerListEl.append(defBtn);
+	(cur.models || []).forEach(function (m) {
+		var active = cur.id === workerState.cli && m.id === workerState.model;
+		var b = el('button', 'ct-mopt' + (active ? ' active' : ''));
+		b.type = 'button'; b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(active));
+		b.dataset.cli = cur.id; b.dataset.model = m.id;
+		var mn = el('span', 'mn');
+		mn.append(el('span', 'm1', m.label || m.id));
+		if (m.label && m.label.toLowerCase() !== m.id.toLowerCase()) mn.append(el('span', 'm2', m.id));
+		b.append(mn);
+		if (active) b.append(el('span', 'chk', '✓'));
+		b.addEventListener('click', function () { selectWorker(cur.id, m.id, curEffort, false); });
+		workerListEl.append(b);
+	});
+}
 function isProviderTitle(s) {
 	return !s || Object.keys(CLI_LABEL).some(function (k) { return CLI_LABEL[k] === s; });
 }
@@ -797,10 +934,28 @@ function drawTalker(t) {
 	modelCliIcon.innerHTML = cliSvg(t.provider);
 	modelLabelEl.textContent = t.model_label || t.model || t.provider_label || '';
 	modelBtn.disabled = !t.selectable;
-	modelBtn.title = (t.provider_label || t.provider || '') + (t.model_label ? ' · ' + t.model_label : '');
+	modelBtn.title = 'Voice line · ' + (t.provider_label || t.provider || '') + (t.model_label ? ' · ' + t.model_label : '');
 	talkerPicker.style.display = (t.provider || t.model) ? '' : 'none';
 	if (t.selectable && t.provider_label && isProviderTitle($('title').textContent)) showName(null, t.provider_label);
 	renderTalkerMenu();
+}
+function drawWorker(w) {
+	if (!w) return;
+	workerState = w;
+	if (!workerPicker.classList.contains('open')) workerTab = w.cli;
+	workerCliIcon.innerHTML = cliSvg(w.cli);
+	var cliName = w.cli_label || CLI_LABEL[w.cli] || w.cli || '';
+	workerCliEl.textContent = w.model_label || w.model || cliName;
+	var eff = w.effort || '';
+	workerEffortTag.textContent = eff ? (EFFORT_SHORT[eff] || eff) : '';
+	workerEffortTag.classList.toggle('on', !!eff);
+	workerBtn.disabled = !w.selectable;
+	var tipParts = ['New sessions only', cliName];
+	if (w.model_label || w.model) tipParts.push(w.model_label || w.model);
+	if (eff) tipParts.push('effort: ' + eff);
+	workerBtn.title = tipParts.filter(Boolean).join(' · ') + ' (existing sessions keep their current model)';
+	workerPicker.style.display = (w.selectable && w.cli) ? '' : 'none';
+	renderWorkerMenu();
 }
 function selectTalker(provider, model) {
 	closeTalkerMenu();
@@ -818,11 +973,37 @@ function selectTalker(provider, model) {
 	fetch(base + 'api/talker?k=' + encodeURIComponent(KEY), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: provider, model: model || '' }) })
 		.then(function (r) { return r.json(); })
 		.then(function (j) { if (j && j.provider) drawTalker(j); if (j && j.error) localNote(j.error, 'local-talker'); })
-		.catch(function () { localNote('Could not switch model right now.', 'local-talker'); });
+		.catch(function () { localNote('Could not switch voice line model right now.', 'local-talker'); });
+}
+function selectWorker(cli, model, effort, keepOpen) {
+	if (!keepOpen) closeWorkerMenu();
+	if (!cli) return;
+	var mdl = model || '', eff = effort || '';
+	if (workerState) {
+		var c = (workerState.clis || []).find(function (x) { return x.id === cli; });
+		var m = c && mdl && (c.models || []).find(function (x) { return x.id === mdl; });
+		workerState = Object.assign({}, workerState, {
+			cli: cli,
+			cli_label: (c && c.label) || CLI_LABEL[cli] || cli,
+			model: mdl,
+			model_label: (m && m.label) || mdl,
+			effort: eff,
+		});
+		workerTab = cli;
+		drawWorker(workerState);
+	}
+	var payload = { type: 'set_worker', cli: cli, model: mdl, effort: eff };
+	if (ws && ws.readyState === 1) { ws.send(JSON.stringify(payload)); return; }
+	if (call.rtc && dcSend(payload)) return;
+	fetch(base + 'api/worker?k=' + encodeURIComponent(KEY), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cli: cli, model: mdl, effort: eff }) })
+		.then(function (r) { return r.json(); })
+		.then(function (j) { if (j && j.cli) drawWorker(j); if (j && j.error) localNote(j.error, 'local-worker'); })
+		.catch(function () { localNote('Could not switch default task CLI right now.', 'local-worker'); });
 }
 modelBtn.addEventListener('click', function (e) {
 	e.stopPropagation();
 	if (!talkerState || !talkerState.selectable) return;
+	closeWorkerMenu();
 	var open = !talkerPicker.classList.contains('open');
 	if (open) {
 		talkerTab = talkerState.provider;
@@ -837,9 +1018,36 @@ modelBtn.addEventListener('click', function (e) {
 		closeTalkerMenu();
 	}
 });
-document.addEventListener('click', function (e) { if (talkerPicker.classList.contains('open') && !talkerPicker.contains(e.target)) closeTalkerMenu(); });
-document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && talkerPicker.classList.contains('open')) closeTalkerMenu(); });
+workerBtn.addEventListener('click', function (e) {
+	e.stopPropagation();
+	if (!workerState || !workerState.selectable) return;
+	closeTalkerMenu();
+	var open = !workerPicker.classList.contains('open');
+	if (open) {
+		workerTab = workerState.cli;
+		renderWorkerMenu();
+		workerPicker.classList.add('open');
+		workerBtn.setAttribute('aria-expanded', 'true');
+		if (performance.now() - workerRefreshedAt > 60000 && ws && ws.readyState === 1) {
+			workerRefreshedAt = performance.now();
+			ws.send(JSON.stringify({ type: 'refresh_worker' }));
+		}
+	} else {
+		closeWorkerMenu();
+	}
+});
+document.addEventListener('click', function (e) {
+	if (talkerPicker.classList.contains('open') && !talkerPicker.contains(e.target)) closeTalkerMenu();
+	if (workerPicker.classList.contains('open') && !workerPicker.contains(e.target)) closeWorkerMenu();
+});
+document.addEventListener('keydown', function (e) {
+	if (e.key === 'Escape') {
+		if (talkerPicker.classList.contains('open')) closeTalkerMenu();
+		if (workerPicker.classList.contains('open')) closeWorkerMenu();
+	}
+});
 talkerPicker.style.display = 'none';
+workerPicker.style.display = 'none';
 
 /* ---------- typing: the composer never goes away ---------- */
 var editor = $('editor'), sendBtn = $('send');
@@ -888,6 +1096,7 @@ async function startCall(rejoinId) {
 	call.bcGain = ctx.createGain(); call.bcGain.gain.value = 0.7; call.bcGain.connect(call.outNode);
 	call.startMsg = { type: 'call_start', ua: navigator.userAgent, ctx_rate: ctx.sampleRate, out: outMode, mode: WANT_MODE, bc: Q.get('bc') || undefined, cue: Q.get('cue') || undefined,
 		talker: (talkerState && talkerState.selectable && talkerState.provider && talkerState.model) ? (talkerState.provider + ':' + talkerState.model) : (Q.get('talker') || undefined),
+		worker: (workerState && workerState.selectable && workerState.cli) ? { cli: workerState.cli, model: workerState.model || '', effort: workerState.effort || '' } : (Q.get('worker') || undefined),
 		track: { label: track.label, sampleRate: st.sampleRate, channelCount: st.channelCount, echoCancellation: st.echoCancellation, noiseSuppression: st.noiseSuppression, autoGainControl: st.autoGainControl } };
 	if (rejoinId) { call.id = rejoinId; send(Object.assign({}, call.startMsg, { type: 'call_resume', call: rejoinId })); } else { call.id = null; send(call.startMsg); }
 	ctx.onstatechange = function () {
@@ -1258,7 +1467,8 @@ async function startRtc() {
 	pc.oniceconnectionstatechange = function () { life('ice ' + pc.iceConnectionState); };
 	var res, ot = performance.now();
 	var rtcTalker = (talkerState && talkerState.selectable && talkerState.provider && talkerState.model) ? (talkerState.provider + ':' + talkerState.model) : (Q.get('talker') || undefined);
-	try { res = await fetch(RTC_LEG + '/offer' + kq, fetchOptsWithTimeout({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, ua: navigator.userAgent, talker: rtcTalker,
+	var rtcWorker = (workerState && workerState.selectable && workerState.cli) ? { cli: workerState.cli, model: workerState.model || '', effort: workerState.effort || '' } : (Q.get('worker') || undefined);
+	try { res = await fetch(RTC_LEG + '/offer' + kq, fetchOptsWithTimeout({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sdp: pc.localDescription.sdp, type: pc.localDescription.type, ua: navigator.userAgent, talker: rtcTalker, worker: rtcWorker,
 		diag: ('wait ' + dgWait + ' gathering ' + pc.iceGatheringState + ' events ' + (dgOffer.join(',') || 'none') + ' sdp ' + dgSdp + ' relay-list ' + fst + ' ' + rtcDiagEnv()).slice(0, 900) }) }, 20000)); }
 	catch (e) { dg('offer-post', 'failed ' + Math.round(performance.now() - ot) + 'ms ' + (e && e.name) + ': ' + String(e && e.message).slice(0, 80) + ' online ' + navigator.onLine + ' page ' + document.visibilityState); throw e; }
 	dg('offer-post', 'status ' + res.status + ' ' + Math.round(performance.now() - ot) + 'ms');
@@ -1658,7 +1868,7 @@ function dbg() {
 }
 setInterval(dbg, 1000);
 
-window.voiceLine = { reading: reading, startCall: startCall, startRtc: startRtc, endCall: endCall, setMute: setMute, setPause: setPause, setTalker: selectTalker, talker: function () { return talkerState; }, call: call, dropSocket: function () { if (ws) ws.close(); }, state: function () { return { on: call.on, id: call.id, rejoins: call.rejoins || 0, hidden: !!call.hidden, rtc: !!call.rtc, path: call.pc ? call.pc.connectionState : null, muted: !!call.muted, paused: !!call.paused, banner: bannerEl.textContent, mode: orbMode(), frames: call.frames, playing: call.playing, rows: rowEls.size, status: statusText.textContent, statusShown: statusEl.classList.contains('show'), working: chatState.working, talker: talkerState ? { provider: talkerState.provider, model: talkerState.model } : null, cap: call.cap ? call.cap.stats() : null }; } };
+window.voiceLine = { reading: reading, startCall: startCall, startRtc: startRtc, endCall: endCall, setMute: setMute, setPause: setPause, setTalker: selectTalker, talker: function () { return talkerState; }, setWorker: selectWorker, worker: function () { return workerState; }, call: call, dropSocket: function () { if (ws) ws.close(); }, state: function () { return { on: call.on, id: call.id, rejoins: call.rejoins || 0, hidden: !!call.hidden, rtc: !!call.rtc, path: call.pc ? call.pc.connectionState : null, muted: !!call.muted, paused: !!call.paused, banner: bannerEl.textContent, mode: orbMode(), frames: call.frames, playing: call.playing, rows: rowEls.size, status: statusText.textContent, statusShown: statusEl.classList.contains('show'), working: chatState.working, talker: talkerState ? { provider: talkerState.provider, model: talkerState.model } : null, worker: workerState ? { cli: workerState.cli, model: workerState.model || '', effort: workerState.effort || '' } : null, cap: call.cap ? call.cap.stats() : null }; } };
 fit(); connect();
 if (Q.get('autostart') === '1') setTimeout(function () { (RTC ? startRtc() : startCall()).catch(function (e) { localNote(micError(e)); }); }, 600);
 })();

@@ -97,6 +97,16 @@ model = ""
 #on = false
 # The CLIs whose sessions the talker sees and runs. Variable: VOICE_LINE_ORCHESTRA_CLIS.
 #clis = ["claude", "codex", "opencode", "agy", "gemini"]
+# Default coding CLI when spinning up new worker sessions (start_session) if the caller does not name one. Empty: uses
+# the last UI selection or the first installed CLI in orchestra.clis. Variable: VOICE_LINE_ORCHESTRA_DEFAULT_CLI.
+#default_cli = ""
+# Default model for new worker sessions (start_session) when the caller does not name one. Empty: use the worker CLI's
+# own default model. Variable: VOICE_LINE_ORCHESTRA_DEFAULT_MODEL.
+#default_model = ""
+# Default reasoning effort for new worker sessions (start_session) when the caller does not name one (e.g. low,
+# medium, high, xhigh, max). Empty: use the worker CLI's own default effort. Variable:
+# VOICE_LINE_ORCHESTRA_DEFAULT_EFFORT.
+#default_effort = ""
 # The session index's budget in the talker's seed (counted as characters / 4). Unit: tokens. Variable:
 # VOICE_LINE_ORCHESTRA_INDEX_TOKENS.
 #index_tokens = 2500
@@ -174,6 +184,9 @@ model = ""
 # Let the talker run quick local shell commands itself (--help, git status, tmux ls) instead of refusing with Bash
 # disabled. Variable: VOICE_LINE_ORCHESTRA_BASH.
 #bash = true
+# Give the Antigravity talker live desktop Chrome access via Chrome DevTools MCP (chrome-devtools-mcp --autoConnect;
+# requires Chrome 144+ with remote debugging enabled). Variable: VOICE_LINE_ORCHESTRA_BROWSER.
+#browser = true
 
 # ---- Sizes and times the talker's tools and the seed work with (none of them is fixed in the code)
 [limits]

@@ -201,5 +201,241 @@ class WhereItRuns(WithOrchestra):
         self.assertEqual(opener, "")
 
 
+CODEX_PROMPT_SCREEN = """
+Would you like to run the following command?
+
+  $ rm -rf ../drafts-old
+
+› 1. Yes, proceed
+  2. Yes, and don't ask again for commands that start with `rm -rf`
+  3. No, and tell Codex what to do differently
+
+Press enter to confirm or esc to cancel
+"""
+
+CODEX_RUNNING_SCREEN = """
+• Ran pytest tests/test_slug.py
+• Working (28s • esc to interrupt)
+  ◦ Running python3 tools/long_check.sh
+"""
+
+CODEX_IDLE_SCREEN = """
+Done: 7 passed.
+
+›
+  ? for shortcuts                                         84% context left
+"""
+
+
+class CodexRunningVsPrompt(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = pathlib.Path(self.tmp.name)
+        self.home = self.dir / "home"
+        self.bins = fake_bin(self.dir / "bin")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _codex_orch(self, sid, rows, typer=None):
+        p = self.home / f".codex/sessions/2026/12/27/rollout-2026-12-27T15-21-00-{sid}.jsonl"
+        write_jsonl(p, rows)
+        os.utime(p, (NOW - 25, NOW - 25))
+        orch = O.Orchestrator(
+            self.dir / "state", clis=("codex",), stores={"codex": S.CodexStore(self.home)},
+            adapters={"codex": C.adapter("codex", self.bins["codex"])},
+            clock=lambda: NOW, typer=typer or (lambda pid: None),
+        )
+        dig = DG.Digester(orch, hours=24)
+        orch.digester = dig
+        dig.refresh()
+        return orch, dig, p
+
+    def test_approval_never_and_disabled_sandbox_suppress_permission_guess_but_not_questions(self):
+        evs = evs_of([caller(NOW - 100, "run"), tool(NOW - 60, "t1", "exec", {})], self.tmp.name)
+        self.assertIsNone(W.pending(evs, NOW, "workspace-write", "", approval="never"))
+        self.assertIsNone(W.pending(evs, NOW, "disabled", ""))
+        self.assertEqual(W.pending(evs, NOW, "workspace-write", "", approval="on-request").kind, "maybe-permission")
+        q = evs_of([caller(NOW - 5, "pick"), tool(NOW - 4, "q1", "AskUserQuestion", {"questions": [
+            {"question": "Which port?", "options": [{"label": "7412"}]}]})], self.tmp.name)
+        self.assertEqual(W.pending(q, NOW, "danger-full-access", "", approval="never").kind, "question")
+
+    def test_codex_screen_classifiers_separate_prompt_running_and_idle(self):
+        self.assertEqual(W.blocking_prompt(CODEX_PROMPT_SCREEN), "Would you like to run the following command?")
+        opts = W.options(CODEX_PROMPT_SCREEN)
+        self.assertEqual([n for n, _l in opts], ["1", "2", "3"])
+        self.assertEqual([W.choose(opts, d) for d in ("allow", "always", "deny")], ["1", "2", "3"])
+        self.assertIsNone(W.blocking_prompt(CODEX_RUNNING_SCREEN))
+        self.assertTrue(W.screen_running(CODEX_RUNNING_SCREEN))
+        self.assertIsNone(W.blocking_prompt(CODEX_IDLE_SCREEN))
+        self.assertTrue(W._at_chat_input(CODEX_IDLE_SCREEN))
+        self.assertFalse(W.screen_running(CODEX_IDLE_SCREEN))
+
+    def test_long_codex_desktop_session_with_never_approval_never_cries_wolf(self):
+        sid = "01a2b3b5-b196-7190-92b0-751e73a2a35e"
+        rows = [
+            {"timestamp": X.iso(NOW - 2000), "type": "session_meta",
+             "payload": {"id": sid, "cwd": "/w/trading", "originator": "Codex Desktop"}},
+            {"timestamp": X.iso(NOW - 1900), "type": "response_item",
+             "payload": {"type": "message", "role": "user",
+                         "content": [{"type": "input_text", "text": "Keep both canaries live"}]}},
+            {"timestamp": X.iso(NOW - 1899), "type": "event_msg", "payload": {"type": "task_started"}},
+            {"timestamp": X.iso(NOW - 1800), "type": "turn_context", "payload": {
+                "model": "gpt-6.3-astra", "effort": "ultra", "cwd": "/w/trading",
+                "approval_policy": "never", "approvals_reviewer": "user",
+                "sandbox_policy": {"type": "danger-full-access"},
+                "permission_profile": {"type": "disabled"},
+                "active_permission_profile": {"id": ":danger-full-access"},
+            }},
+        ]
+        # > 600 KB of tool outputs between turn_context and the currently running 25s exec call
+        pad = "z" * 20000
+        for i in range(32):
+            rows.append({"timestamp": X.iso(NOW - 1000 + i), "type": "response_item",
+                         "payload": {"type": "custom_tool_call_output", "call_id": f"old{i}", "output": pad}})
+        rows.append({"timestamp": X.iso(NOW - 25), "type": "response_item",
+                     "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "call_live",
+                                 "input": 'await eval(load("p"))(52068,26500,205)\n'}})
+        orch, dig, _ = self._codex_orch(sid, rows)
+        try:
+            w = S.Writer(47023, "app", "", "open file")
+            self.assertEqual(orch.waits_of("codex", sid, writer=w), [])
+            self.assertEqual(dig.waits_news(writers={"codex": {sid: w}}), [])
+        finally:
+            orch.close()
+
+    def test_codex_on_request_terminal_suppresses_running_screen_and_upgrades_real_prompt(self):
+        sid = "55555555-aaaa-2222-3333-444444444444"
+        rows = [
+            {"timestamp": X.iso(NOW - 120), "type": "session_meta", "payload": {"id": sid, "cwd": "/w/textkit"}},
+            {"timestamp": X.iso(NOW - 100), "type": "response_item",
+             "payload": {"type": "message", "role": "user",
+                         "content": [{"type": "input_text", "text": "Delete old drafts"}]}},
+            {"timestamp": X.iso(NOW - 99), "type": "event_msg", "payload": {"type": "task_started"}},
+            {"timestamp": X.iso(NOW - 98), "type": "turn_context", "payload": {
+                "model": "gpt-6.3-astra", "cwd": "/w/textkit",
+                "approval_policy": "on-request", "sandbox_policy": {"type": "workspace-write"}}},
+            {"timestamp": X.iso(NOW - 35), "type": "response_item",
+             "payload": {"type": "function_call", "name": "shell", "call_id": "sh1",
+                         "arguments": json.dumps({"command": "rm -rf ../drafts-old"})}},
+        ]
+        target = FakeTmux(CODEX_RUNNING_SCREEN)
+        orch, _, _ = self._codex_orch(sid, rows, typer=lambda pid: target if pid == 9100 else None)
+        try:
+            w = S.Writer(9100, "terminal", "", "open file")
+            # Actively running on terminal screen -> NO false maybe-permission
+            self.assertEqual(orch.waits_of("codex", sid, writer=w), [])
+
+            # Real Codex permission prompt on screen -> upgraded to definite 'permission' and answerable!
+            orch._wait_screen_cache.clear()
+            target.shown = CODEX_PROMPT_SCREEN
+            orch._writers = lambda cli: {sid: w} if cli == "codex" else {}
+            waits = orch.waits_of("codex", sid, writer=w)
+            self.assertEqual(len(waits), 1)
+            self.assertEqual(waits[0].kind, "permission")
+            self.assertNotIn("or still running", waits[0].what)
+            ans = orch.call("answer_prompt", {"session": f"codex:{sid}", "decision": "allow"})
+            self.assertIn("answered", ans)
+            self.assertEqual(target.pressed, ["1"])
+        finally:
+            orch.close()
+
+    def test_codex_app_on_request_uses_matching_child_process_to_tell_running_vs_prompt(self):
+        sid = "66666666-aaaa-2222-3333-444444444444"
+        rows = [
+            {"timestamp": X.iso(NOW - 120), "type": "session_meta", "payload": {"id": sid, "cwd": "/w/trading"}},
+            {"timestamp": X.iso(NOW - 100), "type": "response_item",
+             "payload": {"type": "message", "role": "user",
+                         "content": [{"type": "input_text", "text": "Run the slow suite"}]}},
+            {"timestamp": X.iso(NOW - 99), "type": "event_msg", "payload": {"type": "task_started"}},
+            {"timestamp": X.iso(NOW - 98), "type": "turn_context", "payload": {
+                "model": "gpt-6.3-astra", "cwd": "/w/trading",
+                "approval_policy": "on-request", "sandbox_policy": {"type": "workspace-write"}}},
+            {"timestamp": X.iso(NOW - 35), "type": "response_item",
+             "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "ex1",
+                         "input": 'exec_command({cmd: "pytest tests/test_slow_canary.py"})'}},
+        ]
+        orch, _, _ = self._codex_orch(sid, rows)
+        real_procs, real_parents = S._processes, S.system.HERE.parents
+        try:
+            w = S.Writer(47023, "app", "", "open file")
+            # 1. Only idle persistent helpers (node_repl, codex-code-mode-host) -> prompt still surfaces
+            S.system.HERE.parents = lambda: {47023: 47005, 47319: 47023, 71209: 47023}
+            S._processes = lambda: [
+                (47023, "/Applications/ChatGPT.app/.../codex app-server"),
+                (47319, "/Applications/ChatGPT.app/.../node_repl"),
+                (71209, "/Applications/ChatGPT.app/.../codex-code-mode-host --listen grpc+stdio://"),
+            ]
+            waits = orch.waits_of("codex", sid, writer=w)
+            self.assertEqual(len(waits), 1)
+            self.assertEqual(waits[0].kind, "maybe-permission")
+
+            # 2. Unrelated thread's child command under shared app-server -> must NOT suppress this thread!
+            orch._wait_proc_cache.clear() if hasattr(orch, "_wait_proc_cache") else None
+            S.system.HERE.parents = lambda: {47023: 47005, 90576: 47023}
+            S._processes = lambda: [
+                (47023, "/Applications/ChatGPT.app/.../codex app-server"),
+                (90576, "ssh ubuntu@other-host tail -f /var/log/unrelated.log"),
+            ]
+            waits2 = orch.waits_of("codex", sid, writer=w)
+            self.assertEqual(len(waits2), 1)
+            self.assertEqual(waits2[0].kind, "maybe-permission")
+
+            # 3. Live child running THIS session's command -> actually running, NOT waiting for permission!
+            orch._wait_proc_cache.clear() if hasattr(orch, "_wait_proc_cache") else None
+            S.system.HERE.parents = lambda: {47023: 47005, 71209: 47023, 91234: 71209}
+            S._processes = lambda: [
+                (47023, "/Applications/ChatGPT.app/.../codex app-server"),
+                (71209, "/Applications/ChatGPT.app/.../codex-code-mode-host --listen grpc+stdio://"),
+                (91234, "/w/trading/.venv/bin/python -m pytest tests/test_slow_canary.py"),
+            ]
+            self.assertEqual(orch.waits_of("codex", sid, writer=w), [])
+
+            # 4. Desktop app writer reports honestly in where() and session_screen()
+            orch._writers = lambda cli: {sid: w} if cli == "codex" else {}
+            how, opener = orch.where("codex", sid)
+            self.assertIn("Codex desktop app", how)
+            self.assertEqual(opener, "")
+            self.assertIn("Codex desktop app", orch.t_session_screen(f"codex:{sid}"))
+        finally:
+            S._processes = real_procs
+            S.system.HERE.parents = real_parents
+            orch.close()
+
+    def test_unreadable_terminal_uses_live_child_process_to_tell_running_vs_prompt(self):
+        sid = "77777777-aaaa-2222-3333-444444444444"
+        rows = [
+            {"timestamp": X.iso(NOW - 120), "type": "session_meta", "payload": {"id": sid, "cwd": "/w/app"}},
+            {"timestamp": X.iso(NOW - 100), "type": "response_item",
+             "payload": {"type": "message", "role": "user",
+                         "content": [{"type": "input_text", "text": "Run the check"}]}},
+            {"timestamp": X.iso(NOW - 99), "type": "event_msg", "payload": {"type": "task_started"}},
+            {"timestamp": X.iso(NOW - 98), "type": "turn_context", "payload": {
+                "model": "gpt-6.3-astra", "cwd": "/w/app",
+                "approval_policy": "on-request", "sandbox_policy": {"type": "workspace-write"}}},
+            {"timestamp": X.iso(NOW - 35), "type": "response_item",
+             "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "ex2",
+                         "input": 'await eval(load("p"))(52068,26500,205)\n'}},
+        ]
+        orch, _, _ = self._codex_orch(sid, rows)
+        real_procs, real_parents = S._processes, S.system.HERE.parents
+        try:
+            w = S.Writer(8100, "terminal", "", "open file")
+            # No active child process -> waiting on prompt still surfaces
+            S.system.HERE.parents = lambda: {8100: 8000}
+            S._processes = lambda: [(8100, "codex")]
+            self.assertEqual(orch.waits_of("codex", sid, writer=w)[0].kind, "maybe-permission")
+
+            # Live non-helper child executing under this single-session terminal CLI -> running, not waiting
+            orch._wait_proc_cache.clear()
+            S.system.HERE.parents = lambda: {8100: 8000, 8155: 8100}
+            S._processes = lambda: [(8100, "codex"), (8155, "/bin/zsh -lc python3 tools/long_check.sh")]
+            self.assertEqual(orch.waits_of("codex", sid, writer=w), [])
+        finally:
+            S._processes = real_procs
+            S.system.HERE.parents = real_parents
+            orch.close()
+
+
 if __name__ == "__main__":
     unittest.main()

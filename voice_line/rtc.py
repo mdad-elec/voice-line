@@ -326,6 +326,7 @@ class Leg:
         self.call_identity = None
         self.ua = "webrtc-leg"
         self.talker = None
+        self.worker = None
         self.connected_once = False
 
     def to_page(self, text):
@@ -385,6 +386,8 @@ class Leg:
                      "media": "pending"}
         if self.talker:
             start_msg["talker"] = self.talker
+        if self.worker:
+            start_msg["worker"] = self.worker
         await self.ws.send(json.dumps(start_msg))
         self.tasks.extend([asyncio.create_task(self._ws_pump()), asyncio.create_task(self._from_line()),
                            asyncio.create_task(self._keep_mic()), asyncio.create_task(self._net())])
@@ -757,6 +760,8 @@ async def offer(request):
     leg.ua = str(body.get("ua") or "webrtc-leg")
     if isinstance(body.get("talker"), (str, dict)):
         leg.talker = body.get("talker")
+    if isinstance(body.get("worker"), (str, dict)):
+        leg.worker = body.get("worker")
 
     @pc.on("datachannel")
     def on_dc(ch):
@@ -791,6 +796,18 @@ async def offer(request):
                 if isinstance(prov, str) and prov.strip():
                     leg.send({"type": "set_talker", "provider": prov.strip()[:40],
                               "model": mdl.strip()[:120] if isinstance(mdl, str) else ""})
+                return
+            if j.get("type") == "set_worker":
+                cli = j.get("cli")
+                mdl = j.get("model")
+                eff = j.get("effort")
+                if isinstance(cli, str) and cli.strip():
+                    leg.send({
+                        "type": "set_worker",
+                        "cli": cli.strip()[:40],
+                        "model": mdl.strip()[:120] if isinstance(mdl, str) else "",
+                        "effort": eff.strip()[:40] if isinstance(eff, str) else "",
+                    })
                 return
             if j.get("type") in ("mute", "pause", "call_end", "stage_close"):
                 leg.send(j)

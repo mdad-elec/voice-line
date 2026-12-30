@@ -35,15 +35,78 @@ TALKER_MARK = "[voice line · talker]"
 AGENT_MD = """---
 name: voice-talker
 description: Voice line call orchestrator talker
+mainAgent: true
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - run_command
+  - manage_task
+  - search_web
+  - define_subagent
+  - invoke_subagent
+  - manage_subagents
+  - send_message
+  - schedule
 ---
 You are the voice line talker speaking live with the caller on a phone call.
 Follow the detailed instructions, persona, phone rules, and session context given in the first message strictly.
 For every session operation (reading, listing, searching, sending, starting, stopping, forking, controls, vocabulary),
 call the `sessions` MCP server tools directly via `call_mcp_tool` with `ServerName: "sessions"`.
-Never call `read_file` on `~/.gemini/antigravity-cli/mcp/sessions/*.json` — all `sessions` tool signatures are given below.
+Never call `read_file` on `~/.gemini/antigravity-cli/mcp/sessions/*.json` or `~/.gemini/antigravity-cli/mcp/chrome_devtools/*.json` — tool signatures are given below.
 Speak in concise, natural plain prose meant for text-to-speech. Never output markdown bullets, tables, code blocks,
 or raw URLs in spoken replies. Anything inside [square brackets] is a call note and never spoken.
 """
+
+
+def browser_mcp_server():
+    """Return a `chrome_devtools` MCP server config dict driving the caller's running local Chrome via
+    `chrome-devtools-mcp --autoConnect` (lazy connection on first tool call), or None if unavailable."""
+    flags = ["--autoConnect", "--idleTimeout", "5m", "--categoryPerformance=false", "--categoryMemory=false"]
+    node = shutil.which("node")
+    if node:
+        npm_npx = pathlib.Path.home() / ".npm" / "_npx"
+        candidates = []
+        if npm_npx.is_dir():
+            for rel in ("out/Default/gen/src/bin/chrome-devtools-mcp.js", "build/src/bin/chrome-devtools-mcp.js"):
+                for hit in npm_npx.glob(f"*/node_modules/chrome-devtools-mcp/{rel}"):
+                    try:
+                        candidates.append((hit.stat().st_mtime, hit))
+                    except OSError:
+                        pass
+        if candidates:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            return {"command": node, "args": [str(candidates[0][1])] + flags}
+    direct = shutil.which("chrome-devtools-mcp")
+    if direct:
+        return {"command": direct, "args": flags}
+    npx = shutil.which("npx")
+    if npx:
+        return {"command": npx, "args": ["-y", "chrome-devtools-mcp@latest"] + flags}
+    return None
+
+
+def browser_tool_guide():
+    """Compact guide for the `chrome_devtools` MCP server so the talker can inspect and drive the caller's
+    live desktop Chrome browser directly without wasting turns reading MCP schema files."""
+    return (
+        "## Desktop Chrome browser (`chrome_devtools` MCP)\n"
+        "You HAVE live access to the caller's open desktop Google Chrome browser (tabs, signed-in sessions, and pages) "
+        "via `call_mcp_tool` with `ServerName: \"chrome_devtools\"`:\n"
+        "- `list_pages()` — list all open browser tabs with their `pageId`, title, and URL\n"
+        "- `select_page(pageId*)` — focus a tab by ID before reading or interacting with it\n"
+        "- `new_page(url*)` / `close_page(pageId*)` — open or close a tab\n"
+        "- `navigate_page(type*: url|reload|back|forward, url?)` — navigate the active tab\n"
+        "- `take_snapshot()` — read the active page's structured text and element `uid`s (fast, preferred over screenshots)\n"
+        "- `take_screenshot()` — capture a screenshot when visual layout matters\n"
+        "- `click(uid*)` / `fill(uid*, value*)` / `type_text(text*)` / `press_key(key*)` / `evaluate_script(function*)`\n"
+        "Workflow: for quick browser checks (e.g., inspecting an open tab or reading line items), call `list_pages`, "
+        "`select_page`, and `take_snapshot` directly. For heavy multi-page browsing or scraping, delegate to a subagent "
+        "via `define_subagent(EnableMCPTools=True)` + `invoke_subagent` so large snapshots stay out of call context. "
+        "Always apply the second approval gate before clicking checkout, pay, submit, send, or delete buttons. "
+        "If `chrome_devtools` reports a connection error, tell the caller plainly to enable remote debugging in Chrome "
+        "at chrome://inspect/#remote-debugging (or click Allow on Chrome's prompt).\n"
+    )
 
 
 def sessions_tool_guide():
@@ -102,7 +165,7 @@ def _safe_name(call_id):
     return cleaned[:48] or "call"
 
 
-def _prepare_workspace(call_id, mcp_argv, mcp_env=None, root=None):
+def _prepare_workspace(call_id, mcp_argv, mcp_env=None, root=None, browser_mcp=None):
     """Create a private per-call workspace dir containing `.agents/mcp_config.json` and the `voice-talker` agent."""
     if root:
         base = pathlib.Path(root)
@@ -115,19 +178,21 @@ def _prepare_workspace(call_id, mcp_argv, mcp_env=None, root=None):
     agents_dir.mkdir(parents=True, exist_ok=True)
     agent_text = AGENT_MD
     if mcp_argv:
-        agent_text = AGENT_MD + "\n" + sessions_tool_guide()
+        agent_text += "\n" + sessions_tool_guide()
+    if browser_mcp:
+        agent_text += "\n" + browser_tool_guide()
     (agents_dir / "agent.md").write_text(agent_text, encoding="utf-8")
+    servers = {}
     if mcp_argv:
-        cfg = {
-            "mcpServers": {
-                "sessions": {
-                    "command": str(mcp_argv[0]),
-                    "args": [str(a) for a in mcp_argv[1:]],
-                    **({"env": dict(mcp_env)} if mcp_env else {}),
-                }
-            }
+        servers["sessions"] = {
+            "command": str(mcp_argv[0]),
+            "args": [str(a) for a in mcp_argv[1:]],
+            **({"env": dict(mcp_env)} if mcp_env else {}),
         }
-        (ws / ".agents" / "mcp_config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    if browser_mcp:
+        servers["chrome_devtools"] = dict(browser_mcp)
+    if servers:
+        (ws / ".agents" / "mcp_config.json").write_text(json.dumps({"mcpServers": servers}, indent=2), encoding="utf-8")
     return ws
 
 
@@ -141,13 +206,15 @@ class AgyTalker:
                  mcp_argv=None, mcp_env=None, workspace_root=None, call_id="call",
                  log=lambda *a: None, on_tool=None, on_usage=None, on_text=None,
                  on_tag=None, on_thinking=None, on_session_id=None, binary=None,
-                 cleanup_conversation=True):
+                 cleanup_conversation=True, enable_browser=False, browser_mcp=None):
         self.model = model
         self.prompt_text = prompt_text or ""
         self.on_sentence = on_sentence
         self.on_turn_end = on_turn_end
         self.mcp_argv = list(mcp_argv) if mcp_argv else None
         self.mcp_env = dict(mcp_env) if mcp_env else None
+        self.enable_browser = bool(enable_browser)
+        self.browser_mcp = dict(browser_mcp) if browser_mcp is not None else (browser_mcp_server() if enable_browser else None)
         self.workspace_root = workspace_root
         self.call_id = call_id
         self.log = log
@@ -188,7 +255,9 @@ class AgyTalker:
 
     def start(self):
         self.started_at = time.monotonic()
-        self._ws = _prepare_workspace(self.call_id, self.mcp_argv, self.mcp_env, root=self.workspace_root)
+        self._ws = _prepare_workspace(
+            self.call_id, self.mcp_argv, self.mcp_env, root=self.workspace_root, browser_mcp=self.browser_mcp,
+        )
         self.running = True
         self._spawn()
 
@@ -209,7 +278,6 @@ class AgyTalker:
             "--model", self.model,
             "--agent", "voice-talker",
             "--dangerously-skip-permissions",
-            "--disable-slash-commands",
             "--settings", settings,
         ]
         if self.session_id:

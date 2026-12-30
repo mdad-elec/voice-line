@@ -37,6 +37,7 @@ class Writer:
     status: str = ""        # the CLI's own word for it when it has one (busy, idle, waiting, ...)
     how: str = ""           # how it was detected
     permission: str = ""    # process permission mode when known from argv/settings (e.g. bypass, auto)
+    approval: str = ""      # approval policy when known (e.g. Codex: never, on-request, auto_review)
 
 
 @dc.dataclass
@@ -53,6 +54,7 @@ class Session:
     permission: str = ""
     path: str = ""
     sub: bool = False       # a subagent's session (part of another session's work): never listed
+    approval: str = ""      # approval policy when distinct from sandbox/permission (Codex approval_policy)
 
     def name(self):
         return self.title or self.first or "(untitled)"
@@ -122,6 +124,48 @@ def tail_rows(path, size=TAIL):
         return []
     start = max(0, n - size)
     return _lines(path, start, n - start + 1)
+
+
+def _scan_backwards_rows(path, needles, end_offset, chunk=1 << 20):
+    """Yield parsed JSON dict rows from `path` scanning backwards from `end_offset` down to 0, skipping chunks that
+    contain none of the byte substrings in `needles` (fast path across multi-MB tool-output spans)."""
+    if end_offset <= 0 or not needles:
+        return
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return
+    pos = min(size, end_offset)
+    carry = b""
+    try:
+        with open(path, "rb") as f:
+            while pos > 0:
+                start = max(0, pos - chunk)
+                f.seek(start)
+                data = f.read(pos - start)
+                pos = start
+                block = data + carry
+                if pos > 0:
+                    nl = block.find(b"\n")
+                    if nl < 0:
+                        carry = block
+                        continue
+                    carry, block = block[:nl], block[nl + 1:]
+                else:
+                    carry = b""
+                if not any(n in block for n in needles):
+                    continue
+                for raw in reversed(block.split(b"\n")):
+                    if not raw.strip() or not any(n in raw for n in needles):
+                        continue
+                    try:
+                        row = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict):
+                        yield row
+    except OSError:
+        return
 
 
 _CLAUDE_HOLD = re.compile(r"(?:^|/|\s)claude(?:\s.*?)?\s(?:--resume[= ]|-r\s+|--session-id[= ])"
@@ -262,6 +306,16 @@ class ClaudeStore:
                 s.ended = False
             if not s.folder and row.get("cwd"):
                 s.folder = row["cwd"]
+        if not s.permission:
+            try:
+                fsize = st.st_size if st is not None else os.path.getsize(path)
+            except OSError:
+                fsize = 0
+            if fsize > (512 << 10):
+                for row in _scan_backwards_rows(path, (b'"permission-mode"',), fsize - (512 << 10) + 65536):
+                    if row.get("type") == "permission-mode" and row.get("permissionMode"):
+                        s.permission = row["permissionMode"]
+                        break
         s.title = titles.get("custom") or titles.get("ai") or titles.get("summary") or ""
         return s
 
@@ -360,6 +414,79 @@ class ClaudeStore:
 
 # --------------------------------------------------------------------------------------------------- Codex
 _ROLLOUT = re.compile(r"rollout-.*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$")
+_CODEX_PROFILE_MAP = {
+    ":danger-full-access": "danger-full-access",
+    ":workspace": "workspace-write",
+    ":read-only": "read-only",
+}
+_CODEX_TOML_KV = re.compile(r'^\s*(approval_policy|sandbox_mode)\s*=\s*"([^"]+)"')
+_CODEX_EXEC_CMD = re.compile(r"(?:^|/|\s)codex(?:\s+[^|;&]*?)?\s+exec(?:\s|$)")
+_CODEX_SANDBOX_FLAG = re.compile(
+    r"(?:^|\s)(?:-s|--sandbox)(?:=|\s+)([A-Za-z0-9_-]+)|-c\s+['\"]?sandbox_mode\s*=\s*['\"]?([A-Za-z0-9_-]+)"
+)
+_CODEX_APPROVAL_FLAG = re.compile(
+    r"(?:^|\s)(?:-a|--ask-for-approval)(?:=|\s+)([A-Za-z0-9_-]+)|-c\s+['\"]?approval_policy\s*=\s*['\"]?([A-Za-z0-9_-]+)"
+)
+_CODEX_META_NEEDLES = (
+    b'"turn_context"',
+    b'"thread_settings_applied"',
+    b'"configuration_update"',
+    b'"task_started"',
+    b'"task_complete"',
+    b'"turn_aborted"',
+)
+
+
+def _codex_policy_from_dict(p):
+    """Extract (permission, approval) from a Codex turn_context payload or thread_settings dict."""
+    if not isinstance(p, dict):
+        return "", ""
+    perm = ""
+    sb = p.get("sandbox_policy")
+    if isinstance(sb, dict) and isinstance(sb.get("type"), str) and sb["type"].strip():
+        perm = sb["type"].strip()
+    if not perm or perm == "disabled":
+        prof_id = (p.get("active_permission_profile") or {}).get("id")
+        if isinstance(prof_id, str) and prof_id in _CODEX_PROFILE_MAP:
+            perm = _CODEX_PROFILE_MAP[prof_id]
+        elif (p.get("permission_profile") or {}).get("type") == "disabled" or perm == "disabled":
+            perm = "danger-full-access"
+    approval = ""
+    ap = p.get("approval_policy")
+    if isinstance(ap, str) and ap.strip():
+        approval = ap.strip()
+    rev = p.get("approvals_reviewer")
+    if approval != "never" and isinstance(rev, str) and rev.strip() in ("auto_review", "guardian_subagent"):
+        approval = "auto_review"
+    return perm, approval
+
+
+def _codex_writer_kind(cmd):
+    s = f" {cmd or ''} "
+    if " app-server" in s or " exec-server" in s or "/ChatGPT.app/" in s or "/Codex.app/" in s or "/CodexCLI.app/" in s:
+        return "app"
+    if _CODEX_EXEC_CMD.search(cmd or ""):
+        return "background"
+    return "terminal"
+
+
+def _codex_cmd_policy(cmd, kind=""):
+    s = f" {cmd or ''} "
+    perm, approval = "", ""
+    if " --dangerously-bypass-approvals-and-sandbox " in s or " --yolo " in s:
+        perm, approval = "danger-full-access", "never"
+    else:
+        ms = _CODEX_SANDBOX_FLAG.search(s)
+        if ms:
+            perm = (ms.group(1) or ms.group(2) or "").strip()
+        ma = _CODEX_APPROVAL_FLAG.search(s)
+        if ma:
+            approval = (ma.group(1) or ma.group(2) or "").strip()
+        if not approval and " --approve-for-me " in s:
+            approval = "auto_review"
+    if kind == "background" and not approval:
+        approval = "never"
+    return perm, approval
 
 
 def _codex_text(content):
@@ -379,12 +506,43 @@ class CodexStore:
 
     def __init__(self, home=HOME):
         base = system.HERE.codex_home() if home is HOME else pathlib.Path(home) / ".codex"     # (system.py: CODEX_HOME on Windows)
+        self.base = base
         self.root = base / "sessions"
         self.index = base / "session_index.jsonl"
         self.cache = _Cache()
         self._names, self._index_seen = {}, {}
         self._path_by_id, self._head_cache = {}, {}
+        self._config_policy = (None, "", "")   # (mtime, sandbox_mode, approval_policy)
         self._mu = threading.Lock()
+
+    def _default_policy(self):
+        """Read top-level sandbox_mode and approval_policy from ~/.codex/config.toml (cached by mtime)."""
+        p = self.base / "config.toml"
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            self._config_policy = (None, "", "")
+            return "", ""
+        if self._config_policy[0] == mt:
+            return self._config_policy[1], self._config_policy[2]
+        perm, approval = "", ""
+        try:
+            for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                st = ln.strip()
+                if not st or st.startswith("#"):
+                    continue
+                if st.startswith("["):
+                    break
+                m = _CODEX_TOML_KV.match(st)
+                if m:
+                    if m.group(1) == "sandbox_mode":
+                        perm = m.group(2).strip()
+                    elif m.group(1) == "approval_policy":
+                        approval = m.group(2).strip()
+        except OSError:
+            pass
+        self._config_policy = (mt, perm, approval)
+        return perm, approval
 
     def available(self):
         return self.root.is_dir()
@@ -453,19 +611,78 @@ class CodexStore:
     def _meta(self, sid, path, st=None):
         s = Session("codex", sid, path=path)
         s.folder, s.first, s.sub = self._head_info(path, st)
-        for row in tail_rows(path, 512 << 10):
+        saw_ctx = False
+        tail_size = 512 << 10
+        for row in tail_rows(path, tail_size):
             p = row.get("payload") or {}
             t = row.get("type")
             if t == "turn_context":
+                saw_ctx = True
                 s.model = p.get("model") or s.model
                 eff = p.get("effort") or ((p.get("collaboration_mode") or {}).get("settings") or {}).get("reasoning_effort")
                 s.effort = eff or s.effort
-                s.permission = (p.get("sandbox_policy") or {}).get("type") or s.permission
+                perm, appr = _codex_policy_from_dict(p)
+                s.permission = perm or s.permission
+                s.approval = appr or s.approval
                 s.folder = s.folder or p.get("cwd") or ""
+            elif t == "event_msg" and p.get("type") == "thread_settings_applied":
+                ts = p.get("thread_settings") or {}
+                if isinstance(ts, dict):
+                    s.model = ts.get("model") or s.model
+                    perm, appr = _codex_policy_from_dict(ts)
+                    s.permission = perm or s.permission
+                    s.approval = appr or s.approval
+                    s.folder = s.folder or ts.get("cwd") or ""
+            elif t == "response_item" and p.get("type") == "configuration_update":
+                eff = (p.get("reasoning") or {}).get("effort")
+                if isinstance(eff, str) and eff:
+                    s.effort = eff
             elif t == "event_msg" and p.get("type") in ("task_complete", "turn_aborted"):
                 s.ended = True
             elif t == "event_msg" and p.get("type") == "task_started":
                 s.ended = False
+        # Long active turns can emit several MB of tool outputs after turn_context / task_started; scan backwards
+        # past the 512 KB tail when settings or open-turn state were pushed out of the tail window.
+        if not saw_ctx or s.ended is None:
+            try:
+                fsize = st.st_size if st is not None else os.path.getsize(path)
+            except OSError:
+                fsize = 0
+            if fsize > tail_size:
+                for row in _scan_backwards_rows(path, _CODEX_META_NEEDLES, fsize - tail_size + 65536):
+                    p = row.get("payload") or {}
+                    t = row.get("type")
+                    if t == "turn_context" and not saw_ctx:
+                        saw_ctx = True
+                        s.model = s.model or (p.get("model") or "")
+                        eff = p.get("effort") or ((p.get("collaboration_mode") or {}).get("settings") or {}).get("reasoning_effort")
+                        s.effort = s.effort or (eff or "")
+                        perm, appr = _codex_policy_from_dict(p)
+                        s.permission = s.permission or perm
+                        s.approval = s.approval or appr
+                        s.folder = s.folder or p.get("cwd") or ""
+                    elif t == "event_msg" and p.get("type") == "thread_settings_applied" and not saw_ctx:
+                        ts = p.get("thread_settings") or {}
+                        if isinstance(ts, dict):
+                            s.model = s.model or (ts.get("model") or "")
+                            perm, appr = _codex_policy_from_dict(ts)
+                            s.permission = s.permission or perm
+                            s.approval = s.approval or appr
+                            s.folder = s.folder or ts.get("cwd") or ""
+                    elif t == "response_item" and p.get("type") == "configuration_update" and not s.effort:
+                        eff = (p.get("reasoning") or {}).get("effort")
+                        if isinstance(eff, str) and eff:
+                            s.effort = eff
+                    elif s.ended is None and t == "event_msg" and p.get("type") in ("task_complete", "turn_aborted"):
+                        s.ended = True
+                    elif s.ended is None and t == "event_msg" and p.get("type") == "task_started":
+                        s.ended = False
+                    if saw_ctx and s.ended is not None:
+                        break
+        if not s.permission or not s.approval:
+            def_perm, def_appr = self._default_policy()
+            s.permission = s.permission or def_perm
+            s.approval = s.approval or def_appr
         return s
 
     def list(self, limit=None):
@@ -535,12 +752,14 @@ class CodexStore:
                 continue
             if "codex" not in cmd:
                 continue
+            kind = _codex_writer_kind(cmd)
+            perm, appr = _codex_cmd_policy(cmd, kind)
             for sid in paths:
                 if sid in cmd:
-                    out[sid] = Writer(pid, "terminal", "", "command line")
+                    out[sid] = Writer(pid, kind, "", "command line", permission=perm, approval=appr)
             for target in system.HERE.open_files(pid):
                 if target in by_path:
-                    out[by_path[target]] = Writer(pid, "terminal", "", "open file")
+                    out[by_path[target]] = Writer(pid, kind, "", "open file", permission=perm, approval=appr)
         return out
 
 
@@ -958,27 +1177,63 @@ class AgyStore:
         pids = [int(x) for x in r.stdout.split() if x.isdigit() and int(x) not in own]
         return pids[0] if pids else None
 
+    def _lock_pids(self, sids):
+        """Batch-query `lsof` once across all existing presence lock files for `sids` -> {sid: [pid, ...]}."""
+        lock_to_sid = {}
+        paths = []
+        pres = self.home / "presence"
+        for sid in sids:
+            lock = pres / f"{sid}.lock"
+            if lock.exists():
+                p_str = str(lock)
+                paths.append(p_str)
+                lock_to_sid[p_str] = sid
+                try:
+                    lock_to_sid[os.path.realpath(p_str)] = sid
+                except OSError:
+                    pass
+                lock_to_sid[lock.name] = sid
+        out = {}
+        if not paths:
+            return out
+        try:
+            r = subprocess.run(["lsof", "-F", "pn", "--", *paths], capture_output=True, text=True, timeout=5)
+            text = r.stdout or ""
+        except (OSError, subprocess.TimeoutExpired):
+            return out
+        cur_pid = None
+        for ln in text.splitlines():
+            if not ln:
+                continue
+            tag, val = ln[0], ln[1:].strip()
+            if tag == "p" and val.isdigit():
+                cur_pid = int(val)
+            elif tag == "n" and cur_pid is not None and val:
+                sid = lock_to_sid.get(val) or lock_to_sid.get(os.path.basename(val))
+                if not sid:
+                    try:
+                        sid = lock_to_sid.get(os.path.realpath(val))
+                    except OSError:
+                        sid = None
+                if sid:
+                    pids = out.setdefault(sid, [])
+                    if cur_pid not in pids:
+                        pids.append(cur_pid)
+        return out
+
     def writers(self, own=()):
         self.list()
         own_set = set(own or ())
         out = {}
         default_perm = self._default_permission()
         procs = None
-        for sid, st in list(self._status.items()):
-            if st != "active" or sid in self.ignore_ids:
-                continue
-            lock = self.home / "presence" / f"{sid}.lock"
-            if lock.exists():
-                try:
-                    r = subprocess.run(["lsof", "-t", str(lock)], capture_output=True, text=True, timeout=5)
-                    raw_pids = [int(x) for x in r.stdout.split() if x.isdigit()]
-                except (OSError, subprocess.TimeoutExpired):
-                    raw_pids = []
-                if raw_pids and all(p in own_set for p in raw_pids):
-                    continue            # (only our own run holds this lock: not an external writer)
-                pid = next((p for p in raw_pids if p not in own_set), None)
-            else:
-                pid = None
+        active_sids = [sid for sid, st in list(self._status.items()) if st == "active" and sid not in self.ignore_ids]
+        pids_by_sid = self._lock_pids(active_sids)
+        for sid in active_sids:
+            raw_pids = pids_by_sid.get(sid, [])
+            if raw_pids and all(p in own_set for p in raw_pids):
+                continue                # (only our own run holds this lock: not an external writer)
+            pid = next((p for p in raw_pids if p not in own_set), None)
             # (a print-mode process holds it as background work, with no terminal to type into: it was reported as
             # "open in a terminal" the caller could not find, 2026-12-11)
             kind = "terminal"

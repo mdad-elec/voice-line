@@ -50,12 +50,35 @@ TOOLS = {
                        "session's state, and again when a fresh-check note says it wrote since.",
         "properties": {"session": {"type": "string", "description": "handle (c3) or cli:id"}, "since": {"type": "string"}}},
     "remember": {
-        "description": "Keep one line in this call's working memory: a decision, a promise to the caller, something to "
-                       "check before the call ends. Kept for this call only.",
-        "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        "description": "Keep one line in this call's working memory (a decision, promise, or something to check before "
+                       "the call ends). Pass persist=true (or kind='ignore'|'preference'|'note') to persist it across "
+                       "calls in caller memory (equivalent to manage_memory action='save').",
+        "properties": {"text": {"type": "string"},
+                       "persist": {"type": "boolean", "description": "If true, save persistently across calls in caller memory"},
+                       "kind": {"type": "string", "enum": ["ignore", "preference", "note"],
+                                "description": "Optional persistent memory kind (implies persist=true)"},
+                       "topic": {"type": "string", "description": "Optional short topic label (required for kind='ignore')"},
+                       "keywords": {"type": "string", "description": "Optional comma-separated extra matching keywords/aliases"}},
+        "required": ["text"]},
+    "manage_memory": {
+        "description": "Persist, update, list, or clear durable cross-call caller memory (saved across calls and restarts "
+                       "in memory.json instead of injecting raw previous call transcripts). Use action='save' with: "
+                       "kind='ignore' when the caller asks to ignore, mute, or skip updates on a topic/workstream "
+                       "(e.g. topic='fleet work', optional keywords='dublin', optional sessions='a42') so future calls "
+                       "collapse its updates into a brief heads-up asking whether to get back on it or keep ignoring it; "
+                       "kind='preference' for standing caller preferences; kind='note' for cross-call open threads or "
+                       "decisions. Use action='remove' with topic (or entry id like 'm1') when the caller wants to get "
+                       "back on an ignored topic or clear a directive. Use action='list' to inspect all saved directives.",
+        "properties": {"action": {"type": "string", "enum": ["save", "remove", "list"]},
+                       "kind": {"type": "string", "enum": ["ignore", "preference", "note"]},
+                       "topic": {"type": "string", "description": "Short topic label or entry id (e.g. 'fleet work', 'trading work', 'm1')"},
+                       "text": {"type": "string", "description": "Concise directive, preference, or cross-call note"},
+                       "keywords": {"type": "string", "description": "Optional comma-separated extra matching keywords/aliases for ignore directives"},
+                       "sessions": {"type": "string", "description": "Optional comma-separated session handles or cli:id refs tied to an ignore directive"}},
+        "required": ["action"]},
     "recall": {
-        "description": "This call's working memory: the lines kept, and each session read on this call, when, and whether "
-                       "it wrote since (then read it again before speaking about it).",
+        "description": "This call's working memory (plus persistent cross-call caller memory when present), and each "
+                       "session read on this call, when, and whether it wrote since.",
         "properties": {}},
     "session_screen": {
         "description": "What a session's terminal shows right now (its window, a tmux pane, a Terminal or iTerm tab).",
@@ -84,16 +107,28 @@ TOOLS = {
         "properties": {"topic": {"type": "string"}, "session": {"type": "string"}, "at": {"type": "string"}},
         "required": ["topic"]},
     "start_session": {
-        "description": "Start a new session in a folder. When session windows are on, opens directly in a real interactive "
-                       "Terminal window right away (no waiting for a first turn); omit prompt to open a fresh empty window. "
-                       "When windows are off, runs headless with prompt and replies come back as updates. Write prompt "
-                       "strictly in first person as the user typing directly (\"I want...\", \"I think...\"), with NO "
-                       "\"From ...\" or \"(voice)\" prefix and NO caller name (enforced by the tool).",
-        "properties": {"cli": {"type": "string", "enum": list(CLIS)}, "folder": {"type": "string"},
+        "description": "Start a new worker session in a folder. When no active session fits a task, check the brief/index for a "
+                       "relevant idle session first, suggest resuming it (via send_message), and ask whether to resume it "
+                       "before calling start_session — only start fresh if the caller prefers a new session or no relevant "
+                       "idle session exists. Omit cli/model/effort (or pass the defaults shown in your seed / call notes) unless the "
+                       "caller explicitly asks for another CLI/model/effort. Refuses by default when another "
+                       "session is already open or running in that folder (reuse it via send_message, close it first via "
+                       "stop_session(close=true), or set allow_duplicate=true only when the caller explicitly wants a "
+                       "parallel session). When session windows are on, opens directly in a real interactive Terminal window "
+                       "right away; omit prompt to open a fresh empty window. Write prompt strictly in first person as the "
+                       "user typing directly (\"I want...\", \"I think...\"), with NO \"From ...\" or \"(voice)\" prefix "
+                       "and NO caller name (enforced by the tool). Critical/irreversible prompts require the second approval "
+                       "gate (confirm=<token> on a new turn after read-back).",
+        "properties": {"cli": {"type": "string", "enum": list(CLIS),
+                               "description": "Optional coding CLI; omit to use the caller's selected default CLI for new tasks"},
+                       "folder": {"type": "string"},
                        "prompt": {"type": "string", "description": "First-person prompt as the user typing directly; no 'From ...' prefix, no '(voice)' tag, and no caller name"},
-                       "model": {"type": "string"}, "effort": {"type": "string"},
-                       "permission": {"type": "string"}, "title": {"type": "string"}},
-        "required": ["cli", "folder"]},
+                       "model": {"type": "string", "description": "Optional model override; omit to use the caller's selected default model for new tasks"},
+                       "effort": {"type": "string", "description": "Optional reasoning effort override; omit to use the caller's selected default effort for new tasks"},
+                       "permission": {"type": "string"}, "title": {"type": "string"},
+                       "allow_duplicate": {"type": "boolean", "description": "Set true ONLY when the caller explicitly wants a second parallel session in a folder that already has one open"},
+                       "confirm": {"type": "string", "description": "One-time second-approval gate token returned on the previous turn after reading back a critical/irreversible action to the caller"}},
+        "required": ["folder"]},
     "send_message": {
         "description": "Send a message to a session; it goes in at once, never held. Write text strictly in first person "
                        "as the user typing directly (\"I want...\", \"I think...\", \"Fix...\"), NEVER in third person, "
@@ -101,14 +136,15 @@ TOOLS = {
                        "NEVER use send_message to fake session controls like a goal loop, slash commands (/goal, /compact, "
                        "/plan, /review, /rename, /rewind, /clear), or model/effort/permission changes — use run_command, "
                        "set_model, set_effort, or set_permission instead (the tool rejects faked goal-loop prose and "
-                       "leading slash commands). when=queue (default): through the CLI's own queue (a running Claude "
-                       "Code turn takes it at its next step; Codex as its next turn). when=steer: urgent, the CLI's own "
-                       "steer (Claude Code: cuts the running step short and takes it now; where a CLI has none, its turn is "
-                       "interrupted and resumed with it). An idle session starts on it. (now = steer and after_turn = queue, "
-                       "the older names.) Its replies come back as updates.",
+                       "leading slash commands). Critical or irreversible actions (sending emails/DMs/external outreach or "
+                       "submissions, live money/trades, destructive deletes/force-push, production deploys) are structurally "
+                       "held at a second approval gate: read back exact recipients, content summary, or destructive effect "
+                       "to the caller first, wait for explicit confirmation on a NEW turn (never vague praise like 'good ideas'), "
+                       "then retry with confirm=<token>. when=queue (default): through the CLI's own queue; when=steer: urgent.",
         "properties": {"session": {"type": "string"},
                        "text": {"type": "string", "description": "First-person message as the user typing directly; no 'From ...' prefix, no '(voice)' tag, no caller name, and no faked /commands or goal-loop prose"},
-                       "when": {"type": "string", "enum": ["queue", "steer", "now", "after_turn"]}},
+                       "when": {"type": "string", "enum": ["queue", "steer", "now", "after_turn"]},
+                       "confirm": {"type": "string", "description": "One-time second-approval gate token returned on the previous turn after reading back a critical/irreversible action to the caller"}},
         "required": ["session", "text"]},
     "run_command": {
         "description": "Run a session's real slash command or control (NEVER fake it in send_message text). Use command='goal' "
@@ -123,8 +159,13 @@ TOOLS = {
                        "args": {"type": "string", "description": "Command arguments (for goal: the first-person objective with completion criteria, or 'off' to clear a kept loop)"}},
         "required": ["session", "command"]},
     "stop_session": {
-        "description": "Interrupt the session's running turn (and drop what was queued for it).",
-        "properties": {"session": {"type": "string"}}, "required": ["session"]},
+        "description": "Interrupt a session's running turn (and drop queued messages and kept goal loops). Works on runs "
+                       "here, OpenCode servers, background Claude Code sessions, and interactive terminal sessions in "
+                       "managed windows, tmux panes, or iTerm2 (sends Escape). Set close=true to also close/exit the "
+                       "terminal session cleanly (e.g. when abandoning or transferring work to another CLI).",
+        "properties": {"session": {"type": "string"},
+                       "close": {"type": "boolean", "description": "Also close/exit the terminal session cleanly (closes managed desk windows or sends /exit)"}},
+        "required": ["session"]},
     "dismiss_stall": {
         "description": "Dismiss an abandoned or stopped-unfinished session so it stops resurfacing in future pick-up news "
                        "(persisted across calls and restarts; automatically re-arms if the session gets new work later). "
@@ -154,14 +195,21 @@ TOOLS = {
         "properties": {"session": {"type": "string"}, "effort": {"type": "string"}}, "required": ["session", "effort"]},
     "set_permission": {
         "description": "Change a session's permission mode via its real control (never fake it in send_message): live on a "
-                       "running Claude Code headless turn, restarts other headless runs, applies on the next turn when idle, "
-                       "and reports plainly when an already-open terminal window cannot change permissions remotely.",
+                       "running Claude Code headless turn; live in-place in open terminal windows (Shift+Tab cycle on "
+                       "Claude Code and Antigravity, /permissions picker on Codex) or by cleanly restarting the exact "
+                       "same session inside its Terminal/tmux/iTerm window with the new permission flag when in-place "
+                       "switching cannot reach that mode (e.g. Antigravity bypass / --dangerously-skip-permissions, "
+                       "Claude launched without --allow-dangerously-skip-permissions, or Terminal.app); restarts other "
+                       "headless runs; applies on the next turn when idle; and reports plainly for desktop apps or "
+                       "uncontrollable terminals.",
         "properties": {"session": {"type": "string"}, "permission": {"type": "string"}}, "required": ["session", "permission"]},
     "fork_session": {
         "description": "Start a new session from an existing one (the CLI's own fork) with a first-person prompt (no 'From ...' "
-                       "prefix, no '(voice)' tag, no caller name); the original is untouched.",
+                       "prefix, no '(voice)' tag, no caller name); the original is untouched. Critical/irreversible prompts "
+                       "require the second approval gate (confirm=<token> on a new turn after read-back).",
         "properties": {"session": {"type": "string"},
-                       "prompt": {"type": "string", "description": "First-person prompt as the user typing directly; no prefix or caller name"}},
+                       "prompt": {"type": "string", "description": "First-person prompt as the user typing directly; no prefix or caller name"},
+                       "confirm": {"type": "string", "description": "One-time second-approval gate token returned on the previous turn after reading back a critical/irreversible action to the caller"}},
         "required": ["session", "prompt"]},
     "list_models": {
         "description": "The models a CLI accepts.",

@@ -239,6 +239,8 @@ class Codex(Adapter):
             cmd += ["-c", f'model_reasoning_effort="{settings.effort}"']
         if settings.permission:
             cmd += ["-c", f'sandbox_mode="{settings.permission}"']
+            if settings.permission == "danger-full-access":
+                cmd += ["-c", 'approval_policy="never"']
         return cmd
 
     def start_argv(self, folder, prompt, settings, title=None, new_id=None):
@@ -258,6 +260,10 @@ class Codex(Adapter):
             cmd += ["-c", f'model_reasoning_effort="{settings.effort}"']
         if settings.permission:
             cmd += ["-c", f'sandbox_mode="{settings.permission}"']
+            if settings.permission == "danger-full-access":
+                cmd += ["-c", 'approval_policy="never"']
+            elif settings.permission in ("read-only", "workspace-write"):
+                cmd += ["-c", 'approval_policy="on-request"']
         return cmd + ([session] if session else []) + ([prompt] if prompt else [])
 
     def parse(self, line):

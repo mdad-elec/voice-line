@@ -24,7 +24,8 @@ from . import transcript as X
 WAIT_S = 20.0               # an open tool call with no result for this long, in a session that asks: likely a prompt
 STALE_S = 6 * 3600          # older than this, an open call is a dead process, not a prompt
 INSTANT = {"Edit", "MultiEdit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "apply_patch"}
-SKIPS = {"bypassPermissions", "bypass", "danger-full-access", "yolo", "dontAsk"}
+SKIPS = {"bypassPermissions", "bypass", "danger-full-access", "disabled", "yolo", "dontAsk"}
+SKIP_APPROVALS = {"never"}
 
 
 @dataclass
@@ -52,7 +53,7 @@ def _describe(tool):
     return f"{tool['name']}" + (f" ({tool['what']})" if tool.get("what") else "")
 
 
-def pending(evs, now, permission="", status=""):
+def pending(evs, now, permission="", status="", approval=""):
     """`status`: the CLI's own word for a terminal session when it has one (Claude Code's registry: busy, idle, waiting).
     "waiting" is the CLI saying it shows a prompt; busy or idle say it does not; without one, the transcript decides."""
     ts = X.turns(evs)
@@ -71,7 +72,7 @@ def pending(evs, now, permission="", status=""):
     if status or tool is None:
         return None
     quiet = now - max(t["last"], tool["at"])
-    if (permission or "") in SKIPS or quiet < WAIT_S:
+    if (permission or "") in SKIPS or (approval or "") in SKIP_APPROVALS or quiet < WAIT_S:
         return None
     if tool["name"] in INSTANT:
         return Wait("permission", _describe(tool), tool["at"], tool["id"])
@@ -105,22 +106,44 @@ _BLOCKING_PATTERNS = (
     (re.compile(r"^\s*(Requesting permission for:[^\n]*)", re.I | re.M), None),
     (re.compile(r"^\s*(Permission (?:required|requested)[^\n]*)", re.I | re.M), None),
     (re.compile(r"^\s*(Run this command\?)\s*$", re.I | re.M), None),
+    (re.compile(r"^\s*(Would you like to (?:run|make|grant|send|allow|approve)[^\n]*\?)\s*$", re.I | re.M), None),
+    (re.compile(r"^\s*(Allow execution of:[^\n]*)", re.I | re.M), None),
     (re.compile(r"^\s*(Allow (?:this |the )?(?:command|tool|action|edit|write)[^\n]*\??)\s*$", re.I | re.M), None),
     (re.compile(r"^\s*(Approve (?:this |the )?(?:command|tool|action)[^\n]*\??)\s*$", re.I | re.M), None),
-    (re.compile(r"^\s*(Do you want to (?:proceed|run|allow)[^\n]*\?)\s*$", re.I | re.M), None),
+    (re.compile(r"^\s*(Do you want to (?:proceed|run|allow|approve|download)[^\n]*\?)\s*$", re.I | re.M), None),
 )
-_AUTO_STATUS = re.compile(r"(?:^|[\s\t▸›>])(?:auto\s*[·•]|bypass permissions on\b)", re.I)
+_AUTO_STATUS = re.compile(
+    r"(?:^|[\s\t▸›>•·])(?:auto\s*[·•]|bypass permissions on\b|full access\b|danger-full-access\b|approval:\s*never\b)",
+    re.I,
+)
+_CODEX_IDLE_FOOTER = re.compile(r"\b\d+%\s+context\s+left\b|\?\s+for\s+shortcuts\b", re.I)
+_RUNNING_SCREEN = re.compile(
+    r"esc to interrupt|ctrl\+c to interrupt|ctrl-c to interrupt|\(thinking\)|"
+    r"\b(?:working|running|executing|thinking)\s*\(\s*\d+s|"
+    r"^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✳✶✻✽✢·○◦•]\s*(?:running\s+command\b|[A-Za-z][A-Za-z0-9 _-]{2,32}(?:…|\.\.\.|\())",
+    re.I | re.M,
+)
 
 
 def screen_auto_mode(screen):
-    """True when the terminal status footer shows auto/bypass permission mode (e.g. Antigravity's `auto · Gemini Neon`)."""
+    """True when the terminal status footer shows auto/bypass/full-access permission mode."""
     lines = [ln.strip() for ln in (screen or "").splitlines() if ln.strip()]
     return any(_AUTO_STATUS.search(ln) for ln in lines[-6:])
 
 
+def screen_running(screen):
+    """True when the bottom of a live terminal screen shows an active turn or command running (not a modal prompt)."""
+    s = (screen or "").strip()
+    if not s or blocking_prompt(s):
+        return False
+    lines = [ln.strip() for ln in s.splitlines() if ln.strip()]
+    return bool(_RUNNING_SCREEN.search("\n".join(lines[-15:])))
+
+
 def _at_chat_input(screen):
-    """True when the bottom of `screen` clearly shows the CLI's normal bordered chat input box (e.g. Claude Code or
-    Antigravity `──── / > ... / ────`), meaning any prompt-like words above it are conversation history, NOT a modal."""
+    """True when the bottom of `screen` clearly shows the CLI's normal chat input box (Claude Code / Antigravity
+    bordered `──── / > ... / ────`, or Codex's unbordered `› ...` above its `? for shortcuts` / `% context left`
+    footer), meaning any prompt-like words above it are conversation history, NOT a modal."""
     lines = [ln.strip() for ln in (screen or "").splitlines() if ln.strip()]
     bottom = lines[-10:]
     for i in range(len(bottom) - 2):
@@ -133,6 +156,17 @@ def _at_chat_input(screen):
         for j in range(i + 2, min(len(bottom), i + 6)):
             if _HRULE.match(bottom[j]):
                 return True
+    tail = bottom[-6:]
+    tail_low = "\n".join(tail).lower()
+    if ("esc to cancel" not in tail_low and "enter to confirm" not in tail_low
+            and "enter to submit" not in tail_low):
+        for i in range(len(tail) - 1):
+            ln = tail[i]
+            if not (ln and ln[0] in ("❯", "›", ">")) or _MODAL_CHOICE_PREFIX.match(ln):
+                continue
+            for j in range(i + 1, min(len(tail), i + 4)):
+                if _CODEX_IDLE_FOOTER.search(tail[j]):
+                    return True
     return False
 
 
@@ -184,8 +218,9 @@ def blocking_prompt(screen):
     opts = options(tail)
     bottom = "\n".join(s.splitlines()[-12:]).lower()
     if (len(opts) >= 2 and opts[0][0] == "1" and opts[1][0] == "2"
-            and ("esc to cancel" in bottom or "enter to confirm" in bottom or "esc to exit" in bottom
-                 or "↑/↓" in bottom or "allow once" in bottom or "always allow" in bottom)):
+            and ("esc to cancel" in bottom or "enter to confirm" in bottom or "enter to submit" in bottom
+                 or "esc to exit" in bottom or "↑/↓" in bottom or "allow once" in bottom
+                 or "always allow" in bottom or "yes, proceed" in bottom or "no, and tell codex" in bottom)):
         return "an interactive permission or selection prompt"
     return None
 

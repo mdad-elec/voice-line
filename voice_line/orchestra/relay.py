@@ -143,3 +143,107 @@ def assert_send_not_faking_control(text: str) -> str:
     if err is not None:
         raise LookupError(err)
     return text
+
+
+# Emergency stops / explicit negations at the start of a message must NEVER be blocked by the critical-action gate.
+_EMERGENCY_STOP_LEAD = re.compile(
+    r"^\s*(?:stop|halt|abort|cancel|hold\s+(?:on|everything|off)|do\s+not|don['’]t|dont)\b",
+    re.I,
+)
+_PRECEDING_NEG_OR_META = re.compile(
+    r"\b(?:do\s+not|don['’]t|dont|never|stop|halt|hold|cancel|abort|avoid|prevent|without|not\s+to|refuse\s+to|"
+    r"no\s+longer|block|forbid|skip|whether|if\s+any|did\s+it|already|was\s+sent|were\s+sent|check\s+if|"
+    r"verify\s+if|test\s+for|tests?\s+for|requirement|rule|gate|before|after|like|about|bug|why\s+did|"
+    r"draft|stage|prepare|write\s+a\s+test|fix\s+the)\b",
+    re.I,
+)
+
+_CRITICAL_RULES: tuple[tuple[str, str, re.Pattern], ...] = (
+    (
+        "external_send",
+        "sending external emails, messages, or submissions",
+        re.compile(
+            r"\b(?:"
+            r"(?:send|dispatch|fire\s+off|shoot|deliver|blast|mail)\s+(?:out\s+)?(?:them\s+|her\s+|him\s+)?"
+            r"(?:the\s+|those\s+|these\s+|all\s+|my\s+|our\s+|any\s+|a\s+|an\s+|staged\s+|draft(?:ed)?\s+|"
+            r"personalized\s+|referee\s+|outreach\s+|follow[- ]?up\s+|three\s+|\d+\s+)*"
+            r"(?:emails?|e-mails?|gmails?|mails?|messages?|dms?|direct\s+messages?|"
+            r"linkedin\s+(?:messages?|dms?|invites?|notes?)|whatsapp\s+messages?|telegram\s+messages?|"
+            r"slack\s+messages?|sms|texts?|outreach(?:\s+(?:emails?|messages?|notes?|drafts?))?|"
+            r"referee\s+requests?|letters?|invitations?|invites?)"
+            r"|(?<!\bmy )(?<!\bthe )(?<!\byour )(?<!\bour )(?<!\bhis )(?<!\bher )(?<!\btheir )(?<!\bwork )(?<!\binstitutional )(?<!\ban )(?<!\bthis )(?<!\bthat )"
+            r"(?:email|e-mail)\s+(?:both\s+)?(?:(?:dr\.?|mr\.?|ms\.?|mrs\.?|prof\.?)\s+(?-i:[A-Z][a-z]+)|(?-i:[A-Z][a-z]{2,})|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|her|him|them)"
+            r"|(?:dm|message)\s+(?:her|him|them|(?-i:[A-Z][a-z]+))\s+on\s+(?:linkedin|whatsapp|telegram|slack|x|twitter)"
+            r"|reach\s+out\s+to\s+[^\n!?]{2,50}\b(?:by|via|on)\s+(?:email|e-mail|gmail|linkedin|whatsapp|telegram|slack)"
+            r"|(?:reply\s+to|forward)\s+(?:the\s+|that\s+|this\s+|his\s+|her\s+|their\s+)?(?:email|e-mail)"
+            r"|(?:submit|post|publish)\s+(?:the\s+|my\s+|this\s+|that\s+|those\s+|all\s+|our\s+)?"
+            r"(?:[a-z0-9_-]+\s+){0,2}(?:application|applications|form|forms|portal\s+submission|tweet|release|package)"
+            r")\b",
+            re.I,
+        ),
+    ),
+    (
+        "live_money",
+        "executing a live financial or trading action",
+        re.compile(
+            r"\b(?:"
+            r"(?:place|submit|execute|send|fire|enter)\s+(?:a\s+|an\s+|the\s+|my\s+)?live\s+(?:order|orders|trade|trades|bet|bets|position|positions)"
+            r"|(?:transfer|wire|withdraw)\s+(?:real\s+|live\s+)?(?:money|funds|cash|usdc|usd|btc|eth|\$\d+)"
+            r")\b",
+            re.I,
+        ),
+    ),
+    (
+        "destructive",
+        "a destructive delete, database wipe, or git force-push/hard-reset",
+        re.compile(
+            r"(?:"
+            r"\brm\s+-[a-z]*r[a-z]*f\b|\brm\s+-[a-z]*f[a-z]*r\b"
+            r"|\bgit\s+push\s+(?:[^\n;&|]*\s)?(?:--force(?:-with-lease)?|-f)\b"
+            r"|\bforce[- ]push\b"
+            r"|\bgit\s+reset\s+--hard\b"
+            r"|\b(?:drop\s+(?:table|database|schema)|truncate\s+table)\b"
+            r"|\b(?:permanently\s+)?(?:delete|wipe|purge|destroy)\s+(?:all\s+|the\s+|every\s+|my\s+|our\s+)+"
+            r"(?:[a-z0-9_-]+\s+){0,3}(?:files?|folders?|directories|directory|repo|repository|branch|branches|database|db|records?|emails?|messages?|account)\b"
+            r")",
+            re.I,
+        ),
+    ),
+    (
+        "live_deploy",
+        "deploying or restarting a live production service",
+        re.compile(
+            r"\b(?:"
+            r"(?:deploy|push|release|roll\s*out)\s+(?:(?:this|that|it|the|our|my)\s+)?(?:[a-z0-9_-]+\s+){0,2}to\s+(?:prod|production|live)"
+            r"|(?:deploy|restart|stop|kill)\s+(?:the\s+)?live\s+(?:bot|taker|canary|canaries|trader|server|service|prod|production)"
+            r")\b",
+            re.I,
+        ),
+    ),
+)
+
+
+def critical_action(text: str) -> tuple[str, str] | None:
+    """Detect imperative critical/irreversible outbound or destructive instructions in outgoing session text.
+    Returns `(kind, label)` if a second approval gate is required, else `None`.
+    Never flags emergency stops, negated instructions ('do not send'), drafting, or read-only/meta discussion."""
+    body = str(text or "").strip()
+    if not body or _EMERGENCY_STOP_LEAD.match(body):
+        return None
+    unquoted = _QUOTED.sub(" ", body)
+    for kind, label, pat in _CRITICAL_RULES:
+        for m in pat.finditer(unquoted):
+            # Inspect the same sentence/clause preceding the match (up to 64 chars back) for negation or meta-talk
+            clause_start = max(
+                0,
+                unquoted.rfind("\n", 0, m.start()) + 1,
+                unquoted.rfind(".", 0, m.start()) + 1,
+                unquoted.rfind("!", 0, m.start()) + 1,
+                unquoted.rfind("?", 0, m.start()) + 1,
+                m.start() - 64,
+            )
+            prefix = unquoted[clause_start:m.start()]
+            if _PRECEDING_NEG_OR_META.search(prefix):
+                continue
+            return kind, label
+    return None

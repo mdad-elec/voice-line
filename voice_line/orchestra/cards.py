@@ -76,7 +76,12 @@ class Cards:
         h = self.orch.handle(cli, sid)
         title = s.name() if s else sid
         last = max([e["at"] for e in evs] or [s.last if s else 0])
-        wmap = writers.get(cli) if writers is not None else None
+        if writers is not None:
+            wmap = writers.get(cli)
+        elif hasattr(self.orch, "_writers"):
+            wmap = self.orch._writers(cli)
+        else:
+            wmap = None
         try:
             state, _w = self.orch.state_of(cli, sid, writers=wmap, meta=s)
         except Exception:  # noqa: BLE001
@@ -169,10 +174,12 @@ class Cards:
     def all(self, since=None, now=None):
         ks = self.keys(since, now)
         writers = self.orch._writers_all({k[0] for k in ks}) if hasattr(self.orch, "_writers_all") else None
+        from . import freshness as F
+        bag = F.bag(self.d) if hasattr(self.d, "mu") else None
         out = []
         for key in ks:
             try:
-                c = self.card(key, now, writers=writers)
+                c = self.card(key, now, writers=writers, bag=bag)
             except Exception:  # noqa: BLE001
                 c = None
             if c:
@@ -191,10 +198,12 @@ class Cards:
             pass
         ks = self.keys(now=now)
         writers = self.orch._writers_all({k[0] for k in ks}) if hasattr(self.orch, "_writers_all") else None
+        from . import freshness as F
+        bag = F.bag(self.d) if hasattr(self.d, "mu") else None
         keep, n = set(), 0
         for key in ks:
             try:
-                c = self.card(key, now, writers=writers)
+                c = self.card(key, now, writers=writers, bag=bag)
             except Exception:  # noqa: BLE001
                 c = None
             if not c:

@@ -21,6 +21,21 @@ PROVIDER_LABELS = {
     "codex": "Codex",
     "agy": "Antigravity",
 }
+WORKER_ORDER = ("claude", "codex", "agy", "opencode", "gemini")
+WORKER_LABELS = {
+    "claude": "Claude Code",
+    "codex": "Codex",
+    "agy": "Antigravity",
+    "opencode": "OpenCode",
+    "gemini": "Gemini CLI",
+}
+WORKER_EFFORTS = {
+    "claude": ("low", "medium", "high", "xhigh", "max"),
+    "codex": ("minimal", "low", "medium", "high", "xhigh"),
+    "agy": ("low", "medium", "high", "xhigh", "max"),
+    "opencode": ("minimal", "low", "medium", "high", "max"),
+    "gemini": (),
+}
 
 DEFAULT_MODELS = {
     "claude": [
@@ -47,6 +62,8 @@ DEFAULT_MODELS = {
         {"id": "gemini-4-hydrogen-low", "label": "Gemini Hydrogen (Low)"},
         {"id": "gemini-helium-medium", "label": "Gemini Helium (Medium)"},
     ],
+    "opencode": [],
+    "gemini": [],
 }
 
 PREFERRED_DEFAULT = {
@@ -109,6 +126,21 @@ def parse_codex_models(text):
     return out
 
 
+def parse_line_models(text):
+    """Parse line-oriented CLI model output (e.g. `opencode models`, `gemini --list-models`) into model entries."""
+    out, seen = [], set()
+    for raw in str(text or "").splitlines():
+        clean = _ANSI.sub("", raw).rsplit("\r", 1)[-1].strip()
+        if not clean or clean.startswith(("#", "-", "=")) or " " in clean:
+            continue
+        if clean.lower() in ("id", "model", "models", "slug"):
+            continue
+        if clean not in seen:
+            seen.add(clean)
+            out.append({"id": clean, "label": clean})
+    return out
+
+
 def _run_probe(argv, timeout=12.0):
     try:
         r = subprocess.run(
@@ -148,14 +180,31 @@ class TalkerCatalog:
         self._ttl_s = ttl_s
         self._lock = threading.Lock()
         self._at = 0.0
-        self._models = {p: list(DEFAULT_MODELS[p]) for p in PROVIDER_ORDER}
+        self._models = {c: list(DEFAULT_MODELS.get(c, ())) for c in WORKER_ORDER}
         self._installed = {p: bool(self._which(p)) for p in PROVIDER_ORDER}
+        self._worker_installed = {c: bool(self._which(c)) for c in WORKER_ORDER}
 
     def installed(self, provider):
         with self._lock:
             if provider in self._installed:
                 return self._installed[provider]
         return bool(self._which(provider))
+
+    def worker_installed(self, cli):
+        with self._lock:
+            if cli in self._worker_installed:
+                return self._worker_installed[cli]
+        return bool(self._which(cli))
+
+    def default_worker_cli(self, allowed=WORKER_ORDER):
+        allowed_set = tuple(allowed or WORKER_ORDER)
+        order = [c for c in WORKER_ORDER if c in allowed_set] + [c for c in allowed_set if c not in WORKER_ORDER]
+        with self._lock:
+            inst = dict(self._worker_installed)
+        for c in order:
+            if inst.get(c, bool(self._which(c))):
+                return c
+        return order[0] if order else ""
 
     def refresh(self, force=False):
         """Probe installed CLIs for their live model lists (runs codex + agy probes in parallel)."""
@@ -164,10 +213,11 @@ class TalkerCatalog:
             if not force and self._at and now - self._at < self._ttl_s:
                 return False
         inst = {p: self._which(p) for p in PROVIDER_ORDER}
-        found = {p: list(DEFAULT_MODELS[p]) for p in PROVIDER_ORDER}
+        worker_inst = {c: (inst[c] if c in inst else self._which(c)) for c in WORKER_ORDER}
+        found = {c: list(DEFAULT_MODELS.get(c, ())) for c in WORKER_ORDER}
 
         def probe(prov):
-            exe = inst.get(prov)
+            exe = worker_inst.get(prov)
             if not exe:
                 return prov, None
             if prov == "agy":
@@ -176,22 +226,72 @@ class TalkerCatalog:
             if prov == "codex":
                 got = parse_codex_models(self._run([exe, "debug", "models"]))
                 return prov, got or None
+            if prov == "opencode":
+                got = parse_line_models(self._run([exe, "models"]))
+                return prov, got or None
+            if prov == "gemini":
+                got = parse_line_models(self._run([exe, "--list-models"]))
+                return prov, got or None
             return prov, None
 
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            for prov, got in ex.map(probe, ("codex", "agy")):
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for prov, got in ex.map(probe, ("codex", "agy", "opencode", "gemini")):
                 if got:
                     found[prov] = got
 
         changed = False
         with self._lock:
             inst_bool = {p: bool(inst[p]) for p in PROVIDER_ORDER}
-            if found != self._models or inst_bool != self._installed:
+            worker_bool = {c: bool(worker_inst[c]) for c in WORKER_ORDER}
+            if found != self._models or inst_bool != self._installed or worker_bool != self._worker_installed:
                 changed = True
             self._models = found
             self._installed = inst_bool
+            self._worker_installed = worker_bool
             self._at = time.monotonic()
         return changed
+
+    def worker_snapshot(self, active_cli="", allowed=WORKER_ORDER, *, active_model="", active_effort="", selectable=True):
+        """Return JSON-serializable catalog payload for the default task/worker CLI, model, and effort picker."""
+        allowed_set = tuple(allowed or WORKER_ORDER)
+        order = [c for c in WORKER_ORDER if c in allowed_set] + [c for c in allowed_set if c not in WORKER_ORDER]
+        with self._lock:
+            models_map = {c: list(v) for c, v in self._models.items()}
+            inst_map = dict(self._worker_installed)
+        active_model = str(active_model or "").strip()
+        active_effort = str(active_effort or "").strip().lower()
+        clis = []
+        for c in order:
+            inst = inst_map.get(c)
+            if inst is None:
+                inst = bool(self._which(c))
+            mlist = list(models_map.get(c, DEFAULT_MODELS.get(c, ())))
+            if c == active_cli and active_model:
+                mlist = _ensure_model(mlist, active_model)
+            clis.append({
+                "id": c,
+                "label": WORKER_LABELS.get(c, c),
+                "installed": bool(inst),
+                "efforts": list(WORKER_EFFORTS.get(c, ())),
+                "models": mlist,
+            })
+        model_label = active_model
+        if active_model:
+            for c in clis:
+                if c["id"] == active_cli:
+                    for m in c["models"]:
+                        if m["id"] == active_model:
+                            model_label = m["label"]
+                            break
+        return {
+            "cli": active_cli,
+            "cli_label": WORKER_LABELS.get(active_cli, active_cli),
+            "model": active_model,
+            "model_label": model_label,
+            "effort": active_effort,
+            "selectable": bool(selectable),
+            "clis": clis,
+        }
 
     def snapshot(self, active_provider="", active_model="", *, selectable=True):
         """Return JSON-serializable catalog payload for `hello.talker` / `GET /api/talker`."""

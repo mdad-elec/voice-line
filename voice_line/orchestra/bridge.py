@@ -18,13 +18,21 @@ MAX_LINE = 1 << 20
 
 class _Handler(socketserver.StreamRequestHandler):
     def handle(self):
-        raw = self.rfile.readline(MAX_LINE)
+        try:
+            raw = self.rfile.readline(MAX_LINE)
+        except OSError:
+            return
+        if not raw:
+            return
         try:
             req = json.loads(raw)
             text = self.server.orch.call(str(req.get("tool")), req.get("args") or {})
         except (ValueError, AttributeError) as x:
             text = f"bad request: {type(x).__name__}"
-        self.wfile.write((json.dumps({"text": text}, ensure_ascii=False) + "\n").encode())
+        try:
+            self.wfile.write((json.dumps({"text": text}, ensure_ascii=False) + "\n").encode())
+        except OSError:
+            pass
 
 
 class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

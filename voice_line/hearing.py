@@ -13,6 +13,10 @@ import difflib
 import re
 
 
+CLEAN_CLOCK_HOLE_MIN_MS = 1500.0        # on clean speech (no playback ref), ignore minor WebRTC clock/anchor jitter
+CLEAN_CLOCK_HOLE_SHARE = 0.15           # only reject clean speech when missing clock exceeds both min_ms and 15% of clip
+
+
 @dataclass(frozen=True)
 class AcousticEvidence:
     origin: str                  # clean VAD start | provisional barge gate
@@ -50,8 +54,16 @@ class AcousticEvidence:
             return "acoustic gate never confirmed the caller"
         if self.reference_windows and not self.caller_windows:
             return "no caller-attributed window while playback reference was present"
-        if self.lost_frames or self.capture_restarts or self.clock_hole_ms > 0:
+        if self.lost_frames or self.capture_restarts:
             return "capture changed or lost frames during the candidate"
+        if self.clock_hole_ms > 0:
+            # When playback reference is present, any clock hole can misalign the AEC3 timeline and leak echo.
+            # On clean speech with zero playback reference, brief WebRTC jitter or clock re-anchoring (e.g. 94 ms
+            # in a 22 s turn) must not discard the caller's words unread.
+            if self.reference_windows or self.clock_hole_ms > max(
+                CLEAN_CLOCK_HOLE_MIN_MS, CLEAN_CLOCK_HOLE_SHARE * self.clip_secs * 1000.0
+            ):
+                return "capture changed or lost frames during the candidate"
         return None
 
 

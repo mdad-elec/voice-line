@@ -15,6 +15,7 @@ from . import follow as FW
 from . import digest as DG
 from . import guide as G
 from . import index as ix
+from . import memory as MEM
 from . import orchestrator as O
 from . import outside as OU
 from . import cards as CD
@@ -29,14 +30,32 @@ PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 TURN_RULE = ("(phone rule: sharp, candid, unscripted spoken prose for TTS — banter back, take a real stance, zero "
              "corporate flattery, hedging, or canned phrases; 1 to 2 crisp sentences for ordinary answers, or one "
              "headline naming everything then ONLY one item at a time for multi-part results — never brain-dump multiple "
-             "reports in one turn. Drop a natural opener in my own voice only before a slow tool call if it fits, never "
-             "after a fast one returned. I speak as one voice (my work is mine, named by topic, never by handle or id). "
+             "reports in one turn. Before any slow or multi-tool lookup (read_session, search_sessions, session_screen, "
+             "read_file, Bash), say one short natural 3-to-6-word bridge FIRST so audio starts fast, and batch "
+             "independent read-only tool calls in parallel; skip bridges for instant answers or after a fast tool "
+             "returned. I speak as one voice (my work is mine, named by topic, never by handle or id). "
              "Send the caller's words at once (steer if urgent, queue otherwise), always written strictly in first person "
              "(\"I\", \"me\", \"my\") with no \"From ...\" prefix, no \"(voice)\" tag, and no caller name; use real "
              "session control tools (run_command for /goal, /compact, etc.; set_model, set_effort, set_permission, "
-             "stop_session, press_keys) — never fake a goal loop or control in send_message prose, and say plainly if a "
-             "CLI cannot do it; read back only to start/fork, when unsure, or for unstated irreversible acts. Never state "
-             "stale or unconfirmed state as current. Always answer the caller out loud unless they explicitly ask me to be quiet.)")
+             "stop_session with close=true when closing/transferring a terminal window, press_keys) — never fake a "
+             "goal loop or control in send_message prose, never open a duplicate session in a repo that already has one "
+             "open without closing it first or getting explicit caller approval, and say plainly if a CLI cannot do it. "
+             "When no active session fits a task, check the brief/index for a relevant idle session first, suggest "
+             "resuming it and ask whether to resume or start fresh, and only open a new session if they want fresh or "
+             "no relevant idle session exists. "
+             "Cross-call memory: whenever the caller says to ignore/skip/mute a topic or workstream, or gives a "
+             "standing preference or cross-call directive, save it right away with manage_memory (action='save', "
+             "kind='ignore'|'preference'|'note'); if they later want to get back on an ignored topic, clear it with "
+             "manage_memory(action='remove', topic=...). NEVER dump a full update on an ignored/muted topic — briefly "
+             "note there is an update and ask whether they want to get back on it or keep ignoring it. "
+             "On critical or irreversible actions (sending emails/DMs/external outreach or submissions, live money/trades, "
+             "destructive deletes/force-push, production deploys, or clicking pay/checkout/submit/send in the browser), "
+             "ALWAYS enforce the second approval gate: read back exact recipients, content summary, or effect aloud and "
+             "wait for explicit confirmation on a new turn (never fire off vague praise like 'good ideas'). "
+             "Desktop Chrome browser: when `chrome_devtools` MCP tools are available, use them directly to inspect open "
+             "tabs (`list_pages`, `select_page`, `take_snapshot`) or navigate — never claim I lack browser access without "
+             "trying first. Never state stale or unconfirmed state as current. "
+             "Always answer the caller out loud unless they explicitly ask me to be quiet.)")
 UPDATE_HEAD = "(from my work in progress, since the last update. None of it has been spoken on this call.)"
 UPDATE_RULE = ("(Speak only if the caller wants to hear it now, in plain spoken prose and one voice: answers to their asks, "
                "finished results, failures, verified stalls, or prompts waiting on them, without repeating what was already "
@@ -52,9 +71,11 @@ PICKUP = ("(call note: call {call} started; the caller hears only what I say. Be
           "superseded or deployed it. If there is only one item, read_session first if truncated and summarize it "
           "crisply in plain prose (every major fix, finding, verdict, and caveat), then I offer more; if there are "
           "multiple items or proposals, cover ONLY the first item briefly (or ask which to start with) and stop — wait "
-          "for the caller before going into any other item. Say nothing new only if every list is empty, and never say "
-          "\"nothing is running\" alone if verified unfinished work exists.)")
-PICKUP_LAST = 30            # lines of the last call record given at pick-up (what the caller heard)
+          "for the caller before going into any other item. For any topic listed under Ignored/muted topics in the "
+          "seed head or Caller memory, NEVER dump a full update — just note briefly that there is an update and ask "
+          "whether they want to get back on it or keep ignoring it. Say nothing new only if every list is empty, and "
+          "never say \"nothing is running\" alone if verified unfinished work exists.)")
+PICKUP_LAST = 4             # max caller utterances kept in the compact last-call continuity recap
 
 
 def prompt_path(value):
@@ -93,12 +114,36 @@ def seed(orch, prompt_file=None, since=None, digester=None, digest_tokens=8000, 
     """The talker's instructions, how the CLIs and tools work, the index (the last refresh; never built on the call path
     unless none was built yet), and the digests of the sessions active since `since` (the previous call's end)."""
     prompt = pathlib.Path(prompt_file) if prompt_file else PROMPT
-    parts = [caller.with_name(prompt.read_text(), caller_name), G.guide(orch.adapters),
-             "## The sessions now\n" + orch.index_text()]
+    parts = [caller.with_name(prompt.read_text(), caller_name), G.guide(orch.adapters)]
+    def_cli, def_model, def_effort = (
+        orch.get_default_worker() if hasattr(orch, "get_default_worker")
+        else (orch.get_default_cli() if hasattr(orch, "get_default_cli") else "", "", "")
+    )
+    if def_cli:
+        def_label = orch.adapters[def_cli].label if def_cli in orch.adapters else def_cli
+        extra = []
+        if def_model:
+            extra.append(f'model="{def_model}"')
+        if def_effort:
+            extra.append(f'effort="{def_effort}"')
+        spec = ", ".join([f'cli="{def_cli}"'] + extra)
+        parts.append(
+            f"## Default CLI for new tasks\n"
+            f"When spinning up a new worker session with start_session and the caller does not specify otherwise, "
+            f"use {def_label} ({spec}; omit cli/model/effort to inherit these defaults automatically)."
+        )
+    parts.append("## The sessions now\n" + orch.index_text())
     from .. import vocab as V
     vocab_note = V.load(getattr(orch, "vocab_path", None)).seed_text()
     if vocab_note:
         parts.append(vocab_note)
+    cm = getattr(orch, "caller_memory", None)
+    if cm is not None and getattr(orch, "memory_on", True):
+        if calls_dir is not None:
+            cm.sync_calls(calls_dir, exclude_call=call)
+        mem_note = cm.seed_text()
+        if mem_note:
+            parts.append(mem_note)
     if digester is not None and since is not None:
         if digester.warmed is not None:
             if calls_dir is not None:
@@ -206,9 +251,10 @@ def pickup(call, calls_dir):
     parts = [PICKUP.format(call=call)]
     earlier = [p for p in sorted(pathlib.Path(calls_dir).glob("call-*.txt")) if f"-{call}." not in p.name and was_heard(p)]
     if earlier:
-        heard = [ln for ln in earlier[-1].read_text().splitlines() if "  I heard:" in ln or "  I said:" in ln]
-        if heard:
-            parts.append("My last call with the caller, what was heard:\n" + "\n".join(heard[-PICKUP_LAST:]))
+        recap = MEM.compact_last_call(earlier[-1], max_heard=PICKUP_LAST)
+        if recap:
+            parts.append("Brief continuity from our last call (durable preferences and ignored topics are in Caller memory above):\n"
+                         + recap)
     return "\n\n".join(parts)
 
 
@@ -222,7 +268,7 @@ def mcp_env():
 
 
 def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, prompt_file=None, inbox_post=None,
-          in_call=lambda: False, on_tool=None, on_event=None):
+          in_call=lambda: False, on_tool=None, on_event=None, default_cli="", default_model="", default_effort=""):
     """-> (orchestrator, bridge, TalkerConfig) for the server. inbox_post: how a message reaches a Claude Code session open
     in a terminal (the server's hand-off for session.id; default: its inbox)."""
     from ..providers import claude
@@ -240,6 +286,9 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
                           on_busy=wake, read_turns=cfg.orchestra.read_turns, index_tokens=cfg.orchestra.index_tokens,
                           recent_days=cfg.orchestra.recent_days, quiet_s=cfg.orchestra.session_quiet_s, inbox_post=inbox_post,
                           attest=cfg.handoff.attest, on_event=on_event, caller_name=cfg.line.caller_name,
+                          default_cli=(default_cli or getattr(cfg.orchestra, "default_cli", "")),
+                          default_model=(default_model or getattr(cfg.orchestra, "default_model", "")),
+                          default_effort=(default_effort or getattr(cfg.orchestra, "default_effort", "")),
                           follow=(FW.Follow(pathlib.Path(state) / "orchestra" / "follow", log=log)
                                   if windows == "log" else None), desk=desk)
     orch.memory_on, orch.verify_on = cfg.orchestra.memory, cfg.orchestra.verify
@@ -275,7 +324,7 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
     common = dict(calls_dir=calls, wake=wake, turn_rule=TURN_RULE, pickup=lambda call: pickup(call, calls),
                   update_head=UPDATE_HEAD, update_rule=UPDATE_RULE, work_busy=orch.busy, show_own_tools=True,
                   session_title=orch.title_of, session_info=orch.session_info,
-                  pre_turn=orch.fresh_check if cfg.orchestra.verify else None)
+                  pre_turn=orch.on_caller_turn)
 
     def text(call):
         t0 = time.monotonic()
@@ -304,7 +353,8 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
                 return agy.AgyTalker(mdl, text(call), on_sentence, on_end, mcp_argv=argv, mcp_env=env,
                                      workspace_root=agy_ws_root, call_id=call, log=lg, on_tool=on_tool,
                                      on_usage=on_usage, on_text=on_text, on_tag=on_tag, on_thinking=on_thinking,
-                                     on_session_id=lambda sid: orch.ignore_talker_session("agy", sid))
+                                     on_session_id=lambda sid: orch.ignore_talker_session("agy", sid),
+                                     enable_browser=getattr(cfg.orchestra, "browser", True))
             return make
 
         def make(call, on_sentence, on_end, lg, on_tool, on_usage, on_tag, on_text=None, on_thinking=None):

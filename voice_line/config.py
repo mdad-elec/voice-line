@@ -109,6 +109,14 @@ SCHEMA = [
                 "their sessions, and runs them with its tools. session.id is then not used; session.provider is the CLI "
                 "the talker itself runs on and copy.model its model."),
         "clis": S(["claude", "codex", "opencode", "agy", "gemini"], "list", "", "The CLIs whose sessions the talker sees and runs."),
+        "default_cli": S("", "|claude|codex|opencode|agy|gemini", "", "Default coding CLI when spinning up new worker "
+                         "sessions (start_session) if the caller does not name one. Empty: uses the last UI selection "
+                         "or the first installed CLI in orchestra.clis."),
+        "default_model": S("", "str", "", "Default model for new worker sessions (start_session) when the caller does "
+                           "not name one. Empty: use the worker CLI's own default model."),
+        "default_effort": S("", "str", "", "Default reasoning effort for new worker sessions (start_session) when the "
+                            "caller does not name one (e.g. low, medium, high, xhigh, max). Empty: use the worker "
+                            "CLI's own default effort."),
         "index_tokens": S(2500, "int", "tokens", "The session index's budget in the talker's seed (counted as characters "
                           "/ 4)."),
         "recent_days": S(7.0, "float", "days", "Sessions active within this many days come first in the index; older "
@@ -167,6 +175,8 @@ SCHEMA = [
                          "bare name (orchestra-v2.md) is one of the packaged prompts; else a path."),
         "bash": S(True, "bool", "", "Let the talker run quick local shell commands itself (--help, git status, tmux ls) "
                   "instead of refusing with Bash disabled."),
+        "browser": S(True, "bool", "", "Give the Antigravity talker live desktop Chrome access via Chrome DevTools MCP "
+                     "(chrome-devtools-mcp --autoConnect; requires Chrome 144+ with remote debugging enabled)."),
     }),
     ("limits", "Sizes and times the talker's tools and the seed work with (none of them is fixed in the code)", {
         "text_cut": S(600, "int", "chars", "A session's message in an update is cut here (the rest: read_session)."),

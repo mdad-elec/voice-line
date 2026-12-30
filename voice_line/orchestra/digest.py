@@ -358,6 +358,19 @@ class Digester:
             return []
         return [f"  its recent turns in full ({len(blocks)} of {len(ex)}):"] + [ln for b in blocks for ln in b]
 
+    def _ignored_for_session(self, key, meta=None):
+        """Return active caller 'ignore' directive matching this session's identity (title/folder/handle/ref), else None."""
+        fn = getattr(self.orch, "ignored_directive_for", None)
+        if fn is None:
+            return None
+        cli, sid = key
+        s = meta if meta is not None else self.meta(key)
+        name = s.name() if s else ""
+        folder_base = os.path.basename((s.folder or "").rstrip("/")) if s and s.folder else ""
+        identity = f"{name} {folder_base}".strip()
+        h = self.orch.handle(cli, sid)
+        return fn(identity, session_ref=f"{cli}:{sid}", handle=h)
+
     def render(self, since, budget_tokens=4000, now=None, card_of=None, writers=None):
         """The seed's part from the sessions: the head (what is new since `since`), then each active session's digest,
         or its live state card when `card_of` is given (orchestra.seed = "cards": card_of(key, now) -> text)."""
@@ -371,6 +384,8 @@ class Digester:
                            else {c: self.orch._writers(c) for c in clis})
             ds = []
             for k in ks:
+                if self._ignored_for_session(k) is not None:
+                    continue
                 d = self.digest(k, since, now, writers=writers)
                 if d and card_of is not None:
                     try:
@@ -426,8 +441,10 @@ class Digester:
 
     def news(self, ks, since, now, writers=None):
         """The head of the seed: what is new since the last call the caller heard, by what it means for him: waiting on him,
-        failed, stopped unfinished, finished, running now. Each session once, under its most pressing state."""
+        failed, stopped unfinished, finished, running now. Each session once, under its most pressing state.
+        Sessions or watched files matching an active caller 'ignore' directive are collapsed into a brief muted bucket."""
         cats = {"wait": [], "failed": [], "stalled": [], "done": [], "run": []}
+        muted: dict[str, list[str]] = {}
         shown_stalls = {}
         for key in ks:
             evs = self.events(key)
@@ -437,6 +454,7 @@ class Digester:
             s = self.meta(key)
             wmap = writers.get(cli) if writers is not None else None
             label = f'{self.orch.handle(cli, sid)} "{X.clip(s.name() if s else sid, 60)}"'
+            ign = self._ignored_for_session(key, s)
             if not hasattr(self.orch, "waits_of"):
                 waits = []
             elif wmap is not None:
@@ -445,29 +463,42 @@ class Digester:
                 waits = self.orch.waits_of(cli, sid, evs=evs, meta=s)
             run = X.running(evs, now)
             if waits:
-                cats["wait"].append(f"- {label}: {waits[0].line(now)}")
+                if ign is not None:
+                    muted.setdefault(ign["topic"], []).append(f"{label} (waiting on you: {waits[0].kind})")
+                else:
+                    cats["wait"].append(f"- {label}: {waits[0].line(now)}")
                 continue
             stalls = [] if run else unfinished_for(self.orch, key, evs, now)
             if stalls:
                 from . import freshness as F
                 sup = F.superseded_stall(self, key, evs, meta=s)
                 if sup is None:
-                    cats["stalled"].append(f"- {label}: " + "; ".join(stalls[:2]))
-                    shown_stalls[f"{cli}:{sid}"] = max(e["at"] for e in evs)
+                    if ign is not None:
+                        muted.setdefault(ign["topic"], []).append(f"{label} (stopped unfinished)")
+                    else:
+                        cats["stalled"].append(f"- {label}: " + "; ".join(stalls[:2]))
+                        shown_stalls[f"{cli}:{sid}"] = max(e["at"] for e in evs)
                 continue
             if run:
-                cats["run"].append(f"- {label}: {run}")
+                if ign is not None:
+                    muted.setdefault(ign["topic"], []).append(f"{label} (running now)")
+                else:
+                    cats["run"].append(f"- {label}: {run}")
                 continue
             ex = [t for t in X.turns(evs) if X.is_exchange(t)]
             if ex and ex[-1]["ended"] and ex[-1]["last"] >= since and \
                     not (ex[-1]["said"] and ex[-1]["said"][-1].strip() in QUIET_REPLIES):
                 t = ex[-1]
+                bad = failed_end(t)
+                if ign is not None:
+                    what = f"failed at {X.hm(t['last'])}" if bad else f"new update at {X.hm(t['last'])}"
+                    muted.setdefault(ign["topic"], []).append(f"{label} ({what})")
+                    continue
                 ht, words = headline([x for x in ex if x["last"] >= since] or ex[-1:])
                 big = bool(VERDICT.search(words or "")) or len((words or "").strip()) >= 180
                 summary = X.clean_summary(words, RESULT_SUMMARY_CHARS if big else 400) if words else ""
                 trunc = f" (truncated: call read_session {self.orch.handle(cli, sid)} turns=1 before summarizing)" if summary.endswith("…") else ""
                 said = f": «{summary}»{trunc}" if summary else ""
-                bad = failed_end(t)
                 if bad:
                     cats["failed"].append(f"- {label} at {X.hm(t['last'])}: {bad}{said}")
                 elif big:                   # (a verdict, a review, a reply: what the caller waits on, first)
@@ -478,7 +509,24 @@ class Digester:
         out = [f"## New since the last call you heard ({X.hm(since)}, {X.age(now - since)} ago)",
                "Told first, in this order; stopped-unfinished work is news even when nothing runs."]
         if self.outside is not None:        # (reply files and outside runs: the head's first news)
-            out += self.outside.news(since, now)
+            ign_fn = getattr(self.orch, "ignored_directive_for", None)
+            out_lines = self.outside.news(since, now)
+            if ign_fn is not None:
+                kept_out = []
+                for ln in out_lines:
+                    if ln.startswith("- "):
+                        m_ign = ign_fn(ln)
+                        if m_ign is not None:
+                            short = X.clip(ln[2:].split(":", 1)[0], 80)
+                            muted.setdefault(m_ign["topic"], []).append(short)
+                            continue
+                    kept_out.append(ln)
+                # Drop orphan watched-folder heading if every file bullet under it was muted
+                if len(kept_out) == 1 and kept_out[0].startswith("Replies and reports written"):
+                    kept_out = []
+                out += kept_out
+            else:
+                out += out_lines
         empty = []
         for k, title in (("wait", "Waiting on you"), ("failed", "Failed"), ("stalled", "Stopped unfinished"),
                          ("done", "Finished since then"),
@@ -492,6 +540,15 @@ class Digester:
                 out.append(f"- … {len(cats[k]) - 8} more (list_sessions)")
         if empty:
             out.append("None: " + ", ".join(empty) + ".")
+        if muted:
+            out.append(
+                "Ignored/muted topics with new activity (caller previously asked to ignore these — DO NOT give a full "
+                "update; briefly mention there is an update and ask whether they want to get back on it or keep ignoring it):"
+            )
+            for topic, items_m in muted.items():
+                shown = "; ".join(items_m[:4])
+                more = f" (+{len(items_m) - 4} more)" if len(items_m) > 4 else ""
+                out.append(f"- «{topic}»: {shown}{more}")
         return out
 
     def driven_tools(self):
@@ -552,17 +609,29 @@ class Digester:
             unseen, self.unseen = self.unseen, {}
         with self.orch.mu:
             mine = set(self.orch.runs)
+            driven = set(getattr(self.orch, "driven", ()))
         out = []
         for key, evs in unseen.items():
             if key in mine:
                 continue
+            if self._ignored_for_session(key) is not None:
+                continue
             h = self.orch.handle(*key)
             known = {e["id"]: e for e in self.events(key) if e["k"] == "tool"}
-            lines = [text for _at, w, text in items(evs, known) if w >= 1]
             ends = [e for e in evs if e["k"] == "end"]
+            said = [e for e in evs if e["k"] == "said"]
+            result_words = (said[-1]["text"] if said else "") if ends else ""
+            has_result = bool(result_words and (VERDICT.search(result_words) or len(result_words.strip()) >= 180))
+            # Suppress routine mid-turn `wrote «...»` progress chatter (w == 1) from undriven background sessions
+            # while they are still running so they don't trigger standalone 20 s `[silent]` LLM update turns.
+            # Turn ends, results, failures, commits/PRs/deploys, background completions, subagents, waits, stalls,
+            # and voice-driven sessions still pass immediately.
+            min_w = 1 if (ends or key in driven) else 2
+            final_said_id = id(said[-1]) if (has_result and said) else None
+            ev_for_items = [e for e in evs if id(e) != final_said_id] if final_said_id is not None else evs
+            lines = [text for _at, w, text in items(ev_for_items, known) if w >= min_w]
             for text in lines:
                 out.append(f"{h}: {text}")
-            said = [e for e in evs if e["k"] == "said"]
             if said and getattr(self.orch, "flagged", None) is not None:
                 from . import freshness as F
                 line = F.note(self.orch, self, key, " ".join(e["text"] for e in said[-3:]), said[-1]["at"],
@@ -570,9 +639,8 @@ class Digester:
                 if line:
                     out.append(line)
             if ends:
-                words = said[-1]["text"] if said else ""
-                if words and (VERDICT.search(words) or len(words.strip()) >= 180):
-                    summary = X.clean_summary(words, RESULT_SUMMARY_CHARS)
+                if has_result:
+                    summary = X.clean_summary(result_words, RESULT_SUMMARY_CHARS)
                     trunc = f" (truncated: call read_session {h} turns=1 before summarizing)" if summary.endswith("…") else ""
                     out.append(f"{h} finished its turn WITH A RESULT: «{summary}»{trunc} (tell the caller now, first)")
                 else:
@@ -587,6 +655,8 @@ class Digester:
         out = []
         for key in self.keys():
             if key in mine:
+                continue
+            if self._ignored_for_session(key) is not None:
                 continue
             evs = self.events(key)
             if X.running(evs, now):
@@ -621,7 +691,12 @@ class Digester:
                 if tag in self.told:
                     continue
                 self.told.add(tag)
-                out.append(f"{self.orch.handle(*key)} is {w.line(now)}. (answer_prompt on the caller's word)")
+                ign = self._ignored_for_session(key)
+                if ign is not None:
+                    out.append(f"{self.orch.handle(*key)} is {w.line(now)}. "
+                               f"(ignored topic «{ign['topic']}» — mention only briefly if blocking, or stay [silent])")
+                else:
+                    out.append(f"{self.orch.handle(*key)} is {w.line(now)}. (answer_prompt on the caller's word)")
         return out
 
 
@@ -774,7 +849,10 @@ class Warm:
                         outside = now
                         news = self.d.outside.poll()        # (between calls too: the pick-up reads files by time)
                         if self.in_call():
+                            ign_fn = getattr(self.d.orch, "ignored_directive_for", None)
                             for line in news:
+                                if ign_fn is not None and ign_fn(line) is not None:
+                                    continue
                                 self.on_update(line)
                     if self.in_call():
                         if now - last >= self.watch_s:

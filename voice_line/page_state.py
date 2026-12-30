@@ -243,6 +243,14 @@ def session_line(tool, inp, title_of=None):
         return "session-list", "Checking other work on: " + (_short_title(topic, 60) if topic else "this topic")
     if tool == "list_models":
         return "models", f"Models of {_cli_name(inp.get('cli'))}"
+    if tool == "manage_memory":
+        act = str(inp.get("action") or "").strip().lower()
+        topic = _short_title(inp.get("topic") or inp.get("text") or "", 48)
+        if act == "save":
+            return "session-settings", "Remembering" + (f": {topic}" if topic else "")
+        if act == "remove":
+            return "session-settings", "Forgetting" + (f": {topic}" if topic else "")
+        return "session-read", "Checking caller memory"
     return None
 
 
@@ -316,6 +324,32 @@ def tool_session(name, inp, *, title_of=None, session_info=None, session=None):
     return cli, sname
 
 
+def _browser_line(tool, inp):
+    """Chrome DevTools MCP tool call (mcp__chrome_devtools__<tool>) -> (kind, crisp UI text)."""
+    url = _short_title(_first_str(inp, "url"), 60)
+    if tool == "list_pages":
+        return "web", "Listing browser tabs"
+    if tool == "select_page":
+        pid = inp.get("pageId")
+        return "web", f"Switching to browser tab {pid}" if pid is not None else "Switching browser tab"
+    if tool in ("new_page", "navigate_page"):
+        if url:
+            return "web", f"Opening {url}"
+        kind = str(inp.get("type") or "navigating").strip()
+        return "web", f"Browser: {kind}"
+    if tool in ("take_snapshot", "take_screenshot"):
+        return "web", "Reading browser page"
+    if tool == "click":
+        return "web", "Clicking in browser"
+    if tool in ("fill", "fill_form", "type_text", "press_key"):
+        return "web", "Typing in browser"
+    if tool == "close_page":
+        return "web", "Closing browser tab"
+    if tool == "evaluate_script":
+        return "web", "Inspecting browser page"
+    return "web", f"Browser: {tool}"
+
+
 def tool_line(name, inp, title_of=None):
     """A tool call of the working session (its name and input, Claude Code or Codex) -> (kind, command) or None (not shown)."""
     n = (name or "").strip()
@@ -330,26 +364,30 @@ def tool_line(name, inp, title_of=None):
         got = session_line(sub, inp, title_of)
         if got:
             return got[0], " ".join(mask(got[1]).split())[:TOOL_CHARS]
-    if low in ("bash", "shell", "exec_command", "local_shell", "container.exec", "shell_command"):
-        kind, cmd = "shell", _shell_words(inp.get("command") if "command" in inp else inp.get("cmd"))
+    if low.startswith("mcp__chrome_devtools__"):
+        sub = n.split("__", 2)[2]
+        got = _browser_line(sub, inp)
+        return got[0], " ".join(mask(got[1]).split())[:TOOL_CHARS]
+    if low in ("bash", "shell", "exec_command", "local_shell", "container.exec", "shell_command", "run_command"):
+        kind, cmd = "shell", _shell_words(inp.get("command") if "command" in inp else (inp.get("CommandLine") if "CommandLine" in inp else inp.get("cmd")))
         if _GIT.match(cmd or ""):
             kind = "git"
     elif low in ("read", "read_file", "view_image", "notebookread", "ls"):
         kind, cmd = "read", _first_str(inp, "file_path", "path", "Path", "notebook_path")
-        if "/.gemini/antigravity-cli/mcp/sessions/" in cmd:
+        if "/.gemini/antigravity-cli/mcp/sessions/" in cmd or "/.gemini/antigravity-cli/mcp/chrome_devtools/" in cmd:
             return None
-    elif low in ("edit", "multiedit", "write", "notebookedit"):
-        kind, cmd = "edit", _first_str(inp, "file_path", "notebook_path", "path")
+    elif low in ("edit", "edit_file", "multiedit", "write", "write_file", "notebookedit"):
+        kind, cmd = "edit", _first_str(inp, "file_path", "notebook_path", "path", "Path")
     elif low == "apply_patch":
         kind, cmd = "edit", _patch_paths(_first_str(inp, "input", "patch")) or "patch"
     elif low in ("grep", "glob", "search", "find"):
         kind = "search"
         cmd = " ".join(x for x in (_first_str(inp, "pattern", "query"), _first_str(inp, "path", "glob")) if x)
-    elif low in ("webfetch", "websearch", "web_search", "web_fetch", "fetch", "web__run"):
+    elif low in ("webfetch", "websearch", "web_search", "search_web", "web_fetch", "fetch", "web__run"):
         kind = "web"
         cmd = _first_str(inp, "url", "query", "q") or next((v for v in inp.values() if isinstance(v, str) and v.strip()), "")
-    elif low in ("task", "agent", "spawn_agent"):
-        kind, cmd = "agent", _first_str(inp, "description", "task_name", "subagent_type")
+    elif low in ("task", "agent", "spawn_agent", "invoke_subagent", "define_subagent"):
+        kind, cmd = "agent", _first_str(inp, "description", "Role", "task_name", "subagent_type", "TypeName", "Name")
     elif low.startswith("mcp__"):
         parts = n.split("__")
         tool = ".".join(p for p in parts[1:] if p)

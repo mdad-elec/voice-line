@@ -230,6 +230,61 @@ def save_saved_talker(state_dir, provider, model):
         pass
 
 
+def load_saved_worker(state_dir, *, cfg=None, allowed=None, which=shutil.which):
+    """Restore the last dropdown default task worker `(cli, model, effort)` from `<state_dir>/worker_cli.json`,
+    unless `orchestra.default_cli` was overridden via env vars."""
+    env_given = getattr(cfg, "env_given", ()) if cfg is not None else ()
+    if ("orchestra", "default_cli") in env_given:
+        return None
+    p = pathlib.Path(state_dir) / "worker_cli.json"
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    cli = str(data.get("cli") or "").strip().lower()
+    valid = tuple(allowed) if allowed else talker_catalog.WORKER_ORDER
+    if not cli or cli not in valid:
+        return None
+    if which and not which(cli):
+        return None
+    model = str(data.get("model") or "").strip()
+    effort = str(data.get("effort") or "").strip().lower()
+    if ("orchestra", "default_model") in env_given:
+        model = str(getattr(cfg.orchestra, "default_model", "") or "").strip()
+    if ("orchestra", "default_effort") in env_given:
+        effort = str(getattr(cfg.orchestra, "default_effort", "") or "").strip().lower()
+    return cli, model, effort
+
+
+def load_saved_worker_cli(state_dir, *, cfg=None, allowed=None, which=shutil.which):
+    """Restore the last dropdown default task/worker CLI from `<state_dir>/worker_cli.json`, unless overridden by env."""
+    got = load_saved_worker(state_dir, cfg=cfg, allowed=allowed, which=which)
+    return got[0] if got is not None else None
+
+
+def save_saved_worker_cli(state_dir, cli, model="", effort=""):
+    """Atomically persist the selected dropdown default task worker `(cli, model, effort)` to `<state_dir>/worker_cli.json` (mode 0600)."""
+    p = pathlib.Path(state_dir) / "worker_cli.json"
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(f".{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"cli": cli, "model": str(model or "").strip(), "effort": str(effort or "").strip().lower()},
+                          f, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, p)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
+    except OSError:
+        pass
+
+
 class Server:
     def __init__(self):
         # TESTS ONLY (exists only with test.door_dir): a stand-in for the fork (tests/fake_fork.py), no model, no seat
@@ -244,11 +299,23 @@ class Server:
             raise Refused(str(e)) from None
         STATE.mkdir(parents=True, exist_ok=True)
         os.chmod(STATE, 0o700)
+        self.catalog = talker_catalog.TalkerCatalog()
+        worker_cli = str(getattr(CFG.orchestra, "default_cli", "") or "").strip().lower()
+        worker_model = str(getattr(CFG.orchestra, "default_model", "") or "").strip()
+        worker_effort = str(getattr(CFG.orchestra, "default_effort", "") or "").strip().lower()
         if ORCHESTRA and not stand_in and not CFG.test.door_dir:
             saved = load_saved_talker(STATE, cfg=CFG)
             if saved is not None:
                 provider, model = saved
                 log(f"talker restored: {provider}:{model}")
+            saved_worker = load_saved_worker(STATE, cfg=CFG, allowed=CFG.orchestra.clis,
+                                             which=self.catalog.worker_installed)
+            if saved_worker is not None:
+                worker_cli, worker_model, worker_effort = saved_worker
+                log(f"default task worker restored: {worker_cli}" + (f":{worker_model}" if worker_model else "")
+                    + (f" ({worker_effort})" if worker_effort else ""))
+        if ORCHESTRA and not worker_cli:
+            worker_cli = self.catalog.default_worker_cli(CFG.orchestra.clis)
         self.stand_in, self.provider = stand_in, provider
         self.session_id, why = (SESSION, "") if SESSION.strip() else pick.resolve(CFG.session)
         if why and CFG.session.pick:
@@ -287,7 +354,8 @@ class Server:
                 inbox_post=self.orchestra_post,
                 in_call=lambda: getattr(self, "line", None) is not None and self.line.call_rec is not None,
                 on_tool=(lambda name, inp, session=None: self.line.add_tool(name, inp, session=session)) if CFG.orchestra.session_tools else None,
-                on_event=lambda kind: getattr(self, "line", None) is not None and self.line.add_event(kind))
+                on_event=lambda kind: getattr(self, "line", None) is not None and self.line.add_event(kind),
+                default_cli=worker_cli, default_model=worker_model, default_effort=worker_effort)
         elif provider == "codex":
             prompt = pathlib.Path(CFG.copy.prompt_file or HERE / "prompts" / "phone.md")
             text = caller.with_name((prompt.read_text() if prompt.exists() else "") + codex.CODEX_NOTE, CFG.line.caller_name)
@@ -311,7 +379,10 @@ class Server:
                                 talker=talker, handoff=handoff, handoff_markers=not (ORCHESTRA and not stand_in))
         self.line.on_view = self.changed
         self.line.on_talker_change = self.broadcast_talker
-        self.catalog = talker_catalog.TalkerCatalog()
+        if self.orch is not None:
+            self.worker_cli, self.worker_model, self.worker_effort = self.orch.get_default_worker()
+        else:
+            self.worker_cli, self.worker_model, self.worker_effort = "", "", ""
         self.pages, self.lease, self.audio, self.view_due = set(), Lease(), None, False
         self.ready = {"audio": False, "protocol": False}
         self.numbers_sent, self.numbers_at = 0, 0.0
@@ -565,10 +636,68 @@ class Server:
             if not ok and err:
                 log(f"call_start talker ignored: {err}")
 
+    def worker_payload(self):
+        """Current default task/worker CLI, model, and effort selection for the call-page dropdown."""
+        if self.orch is None:
+            return self.catalog.worker_snapshot("", (), selectable=False)
+        cli, mdl, eff = self.orch.get_default_worker()
+        return self.catalog.worker_snapshot(
+            cli or getattr(self, "worker_cli", ""),
+            self.orch.clis,
+            active_model=mdl,
+            active_effort=eff,
+            selectable=True,
+        )
+
+    def broadcast_worker(self):
+        payload = self.worker_payload()
+        msg = {"type": "worker", **payload}
+        for p in list(self.pages):
+            p.post(msg)
+
+    def select_worker_cli(self, cli, model="", effort=""):
+        """Validate and switch the default CLI, model, and effort for new worker sessions (start_session)."""
+        cli = str(cli or "").strip().lower()
+        model = str(model or "").strip()
+        effort = str(effort or "").strip().lower()
+        if self.orch is None:
+            return False, "default task CLI is only selectable in orchestra mode", self.worker_payload()
+        if cli not in self.orch.clis:
+            return False, f"unknown or disabled task CLI: {cli!r}", self.worker_payload()
+        if not self.catalog.worker_installed(cli):
+            label = talker_catalog.WORKER_LABELS.get(cli, cli)
+            return False, f"{label} ({cli}) is not installed on this machine", self.worker_payload()
+        try:
+            cli, model, effort = self.orch.set_default_worker(cli, model, effort)
+        except LookupError as x:
+            return False, str(x), self.worker_payload()
+        self.worker_cli, self.worker_model, self.worker_effort = cli, model, effort
+        if ORCHESTRA and not self.stand_in and not CFG.test.door_dir:
+            save_saved_worker_cli(STATE, cli, model, effort)
+        log(f"default task worker selected: {cli}" + (f":{model}" if model else "") + (f" ({effort})" if effort else ""))
+        self.broadcast_worker()
+        return True, "", self.worker_payload()
+
+    def _apply_worker_spec(self, spec):
+        if not spec or self.orch is None:
+            return
+        if isinstance(spec, dict):
+            cli = str(spec.get("cli") or "").strip().lower()
+            mdl = str(spec.get("model") or "").strip()
+            eff = str(spec.get("effort") or "").strip().lower()
+        else:
+            cli = str(spec or "").strip().lower()
+            mdl, eff = "", ""
+        if cli and cli in self.orch.clis:
+            ok, err, _ = self.select_worker_cli(cli, mdl, eff)
+            if not ok and err:
+                log(f"call_start worker ignored: {err}")
+
     def hello(self):
         return {"type": "hello", "chat": {"title": self.title, "label": CFG.line.label, "ready": True, "error": None}, "rows": [],
                 "view": self.view(), "ready": self.ready["audio"], "protocol_only": NO_AUDIO,
-                "readiness": self.readiness(), "tools": self.tools_message(), "talker": self.talker_payload()}
+                "readiness": self.readiness(), "tools": self.tools_message(), "talker": self.talker_payload(),
+                "worker": self.worker_payload()}
 
     def current_call(self, page):
         return self.lease.current(self.line.core.call, page, self.lease.generation)
@@ -603,6 +732,8 @@ class Server:
         log(f"call {call} started: {json.dumps(info)[:300]}")
         if info.get("talker"):
             self._apply_talker_spec(info.get("talker"))
+        if info.get("worker"):
+            self._apply_worker_spec(info.get("worker"))
         try:
             self.refresh_session()
         except Exception as e:  # noqa: BLE001      (a lookup that fails never stops the call: the line keeps its session)
@@ -680,6 +811,7 @@ class Server:
             changed = await asyncio.get_running_loop().run_in_executor(None, self.catalog.refresh, force)
             if changed:
                 self.broadcast_talker()
+                self.broadcast_worker()
         except Exception as e:  # noqa: BLE001
             log(f"talker catalog refresh: {type(e).__name__}: {e}")
 
@@ -764,7 +896,8 @@ def make_app():
         return JSONResponse({"title": srv.title, "label": CFG.line.label, "audio_ready": srv.ready["audio"], "protocol_ready": srv.ready["protocol"],
                              "call": core.call, "floor": core.floor, "there": core.there, "lines": len(core.entries),
                              "ready": r["ready"], "steps": r["steps"], "working_sound": srv.sound_on,
-                             "provider": srv.line.active_provider or srv.provider, "model": srv.line.active_model or CFG.copy.model})
+                             "provider": srv.line.active_provider or srv.provider, "model": srv.line.active_model or CFG.copy.model,
+                             "worker_cli": srv.worker_cli, "worker_model": srv.worker_model, "worker_effort": srv.worker_effort})
 
     async def talker_get(request: Request):
         need(request)
@@ -781,6 +914,27 @@ def make_app():
         if not isinstance(body, dict):
             raise HTTPException(400, "JSON object required")
         ok_sel, err, payload = srv.select_talker(body.get("provider"), body.get("model") or "")
+        if not ok_sel:
+            return JSONResponse({"error": err, **payload}, status_code=400, headers={"cache-control": "no-store"})
+        return JSONResponse(payload, headers={"cache-control": "no-store"})
+
+    async def worker_get(request: Request):
+        need(request)
+        if request.query_params.get("refresh") == "1":
+            await asyncio.to_thread(srv.catalog.refresh, True)
+        return JSONResponse(srv.worker_payload(), headers={"cache-control": "no-store"})
+
+    async def worker_post(request: Request):
+        need(request)
+        try:
+            body = await request.json()
+        except (ValueError, TypeError):
+            raise HTTPException(400, "JSON body required") from None
+        if not isinstance(body, dict):
+            raise HTTPException(400, "JSON object required")
+        ok_sel, err, payload = srv.select_worker_cli(
+            body.get("cli"), body.get("model") or "", body.get("effort") or "",
+        )
         if not ok_sel:
             return JSONResponse({"error": err, **payload}, status_code=400, headers={"cache-control": "no-store"})
         return JSONResponse(payload, headers={"cache-control": "no-store"})
@@ -850,7 +1004,7 @@ def make_app():
                     if not (srv.ready["audio"] or srv.ready["protocol"]):
                         pg.post({"type": "call", "state": "refused", "why": "the line is still loading its voice; try again in a moment"})
                         continue
-                    info = {k: j.get(k) for k in ("ua", "ctx_rate", "track", "out", "capture", "mode", "media", "talker") if k in j}
+                    info = {k: j.get(k) for k in ("ua", "ctx_rate", "track", "out", "capture", "mode", "media", "talker", "worker") if k in j}
                     call = await srv.start_call(pg, info)
                     if not call:
                         pg.post({"type": "call", "state": "refused", "why": "another call is already open; end it first"})
@@ -884,7 +1038,13 @@ def make_app():
                     ok_sel, err, _ = srv.select_talker(j.get("provider"), j.get("model") or "")
                     if not ok_sel and err:
                         pg.post({"type": "notice", "text": err})
-                elif t == "refresh_talker":
+                elif t == "set_worker":
+                    ok_sel, err, _ = srv.select_worker_cli(
+                        j.get("cli"), j.get("model") or "", j.get("effort") or "",
+                    )
+                    if not ok_sel and err:
+                        pg.post({"type": "notice", "text": err})
+                elif t in ("refresh_talker", "refresh_worker"):
                     asyncio.ensure_future(srv._refresh_catalog_bg(force=True))
                 elif t == "client":
                     log("page:", str(j.get("text"))[:300])
@@ -909,6 +1069,8 @@ def make_app():
         app.add_api_route(base + "/api/state", state, methods=["GET"])
         app.add_api_route(base + "/api/talker", talker_get, methods=["GET"])
         app.add_api_route(base + "/api/talker", talker_post, methods=["POST"])
+        app.add_api_route(base + "/api/worker", worker_get, methods=["GET"])
+        app.add_api_route(base + "/api/worker", worker_post, methods=["POST"])
         app.add_api_route(base + "/calls/", calls_page, methods=["GET"])
         app.add_api_route(base + "/calls", calls_page, methods=["GET"])
         app.add_api_route(base + "/api/calls", calls_api, methods=["GET"])
@@ -920,6 +1082,10 @@ def make_app():
 
 async def main():
     import uvicorn
+    try:
+        os.nice(-5)
+    except OSError:
+        pass
     try:
         app = make_app()
     except Refused as e:

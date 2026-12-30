@@ -152,6 +152,132 @@ class Codex(unittest.TestCase):
             p.kill()
             p.wait()
 
+    def test_long_rollout_reads_turn_context_approval_and_open_turn_beyond_512kb(self):
+        long_id = "eeeeeeee-1111-2222-3333-444444444444"
+        long_path = self.home / f".codex/sessions/2026/12/27/rollout-2026-12-27T10-00-00-{long_id}.jsonl"
+        rows = [
+            {"type": "session_meta", "payload": {"id": long_id, "cwd": "/w/trading", "originator": "Codex Desktop"}},
+            {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": "Keep both canaries live"}]}},
+            {"type": "event_msg", "payload": {"type": "task_started"}},
+            {"type": "turn_context", "payload": {
+                "model": "gpt-6.3-astra", "effort": "ultra", "cwd": "/w/trading",
+                "approval_policy": "never", "approvals_reviewer": "user",
+                "sandbox_policy": {"type": "danger-full-access"},
+                "permission_profile": {"type": "disabled"},
+                "active_permission_profile": {"id": ":danger-full-access"},
+            }},
+        ]
+        # Push turn_context and task_started > 650 KB before EOF, as in long active trading sessions
+        pad = "x" * 20000
+        for i in range(35):
+            rows.append({"type": "response_item", "payload": {
+                "type": "custom_tool_call_output", "call_id": f"c{i}", "output": pad}})
+        rows.append({"type": "response_item", "payload": {
+            "type": "custom_tool_call", "name": "exec", "call_id": "c_open",
+            "input": 'await eval(load("p"))(52068,26500,205)\n'}})
+        write_jsonl(long_path, rows)
+        self.assertGreater(long_path.stat().st_size, 650_000)
+        s = self.store.find(long_id)
+        self.assertEqual(s.model, "gpt-6.3-astra")
+        self.assertEqual(s.effort, "ultra")
+        self.assertEqual(s.permission, "danger-full-access")
+        self.assertEqual(s.approval, "never")
+        self.assertIs(s.ended, False)
+
+    def test_thread_settings_applied_and_approval_policy_are_parsed(self):
+        sid = "ffffffff-1111-2222-3333-444444444444"
+        p = self.home / f".codex/sessions/2026/12/27/rollout-2026-12-27T11-00-00-{sid}.jsonl"
+        base = [
+            {"type": "session_meta", "payload": {"id": sid, "cwd": "/w/app"}},
+            {"type": "turn_context", "payload": {
+                "model": "gpt-6.3-astra", "cwd": "/w/app",
+                "approval_policy": "never", "sandbox_policy": {"type": "workspace-write"}}},
+        ]
+        write_jsonl(p, base)
+        s = self.store.find(sid)
+        self.assertEqual((s.permission, s.approval), ("workspace-write", "never"))
+
+        # Mid-session thread_settings_applied switches to auto_review
+        rows_auto = base + [{"type": "event_msg", "payload": {
+            "type": "thread_settings_applied", "thread_id": sid,
+            "thread_settings": {
+                "model": "gpt-6.3-astra", "approval_policy": "on-request",
+                "approvals_reviewer": "auto_review",
+                "permission_profile": {"type": "managed"},
+                "active_permission_profile": {"id": ":workspace"},
+            },
+        }}]
+        write_jsonl(p, rows_auto)
+        os.utime(p, (time.time() + 1, time.time() + 1))
+        s2 = self.store.find(sid)
+        self.assertEqual((s2.permission, s2.approval), ("workspace-write", "auto_review"))
+
+        # Mid-session switch to Full Access (disabled sandbox + never approval)
+        rows_full = rows_auto + [{"type": "event_msg", "payload": {
+            "type": "thread_settings_applied", "thread_id": sid,
+            "thread_settings": {
+                "model": "gpt-6.3-astra", "approval_policy": "never",
+                "approvals_reviewer": "user",
+                "permission_profile": {"type": "disabled"},
+                "active_permission_profile": {"id": ":danger-full-access"},
+            },
+        }}]
+        write_jsonl(p, rows_full)
+        os.utime(p, (time.time() + 2, time.time() + 2))
+        s3 = self.store.find(sid)
+        self.assertEqual((s3.permission, s3.approval), ("danger-full-access", "never"))
+
+    def test_config_toml_approval_policy_fallback_and_turn_context_override(self):
+        (self.home / ".codex" / "config.toml").write_text(
+            'model = "gpt-6.3-astra"\napproval_policy = "never"\n\n[profiles.strict]\napproval_policy = "on-request"\n',
+            encoding="utf-8",
+        )
+        # Session whose turn_context omits approval_policy inherits top-level config.toml ("never")
+        self.store.cache.d.clear()
+        s = self.store.find(XID)
+        self.assertEqual((s.permission, s.approval), ("workspace-write", "never"))
+
+        # Explicit turn_context approval_policy ("on-request") overrides config.toml ("never")
+        ask_id = "99999999-1111-2222-3333-444444444444"
+        ask_path = self.home / f".codex/sessions/2026/12/27/rollout-2026-12-27T13-00-00-{ask_id}.jsonl"
+        write_jsonl(ask_path, [
+            {"type": "session_meta", "payload": {"id": ask_id, "cwd": "/w/textkit"}},
+            {"type": "turn_context", "payload": {
+                "model": "gpt-6.3-astra", "approval_policy": "on-request",
+                "sandbox_policy": {"type": "workspace-write"}}},
+        ])
+        s_ask = self.store.find(ask_id)
+        self.assertEqual((s_ask.permission, s_ask.approval), ("workspace-write", "on-request"))
+
+    def test_writers_classifies_app_server_background_exec_and_cmd_flags(self):
+        id_app = XID
+        id_bg = "11111111-aaaa-2222-3333-444444444444"
+        id_yolo = "22222222-aaaa-2222-3333-444444444444"
+        id_ask = "33333333-aaaa-2222-3333-444444444444"
+        for sid in (id_bg, id_yolo, id_ask):
+            write_jsonl(self.home / f".codex/sessions/2026/12/27/rollout-2026-12-27T12-00-00-{sid}.jsonl",
+                        [{"type": "session_meta", "payload": {"id": sid, "cwd": "/w"}}])
+        real_procs, real_open = S._processes, S.system.HERE.open_files
+        try:
+            S._processes = lambda: [
+                (5001, "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex -c features.code_mode_host=true app-server"),
+                (5002, f"codex exec resume --json {id_bg} -"),
+                (5003, f"codex --dangerously-bypass-approvals-and-sandbox resume {id_yolo}"),
+                (5004, f"codex -s workspace-write -a on-request resume {id_ask}"),
+            ]
+            S.system.HERE.open_files = lambda pid: [os.path.realpath(str(self.path))] if pid == 5001 else []
+            w = self.store.writers()
+            self.assertEqual((w[id_app].pid, w[id_app].kind, w[id_app].how), (5001, "app", "open file"))
+            self.assertEqual((w[id_bg].pid, w[id_bg].kind, w[id_bg].approval), (5002, "background", "never"))
+            self.assertEqual((w[id_yolo].kind, w[id_yolo].permission, w[id_yolo].approval),
+                             ("terminal", "danger-full-access", "never"))
+            self.assertEqual((w[id_ask].kind, w[id_ask].permission, w[id_ask].approval),
+                             ("terminal", "workspace-write", "on-request"))
+        finally:
+            S._processes = real_procs
+            S.system.HERE.open_files = real_open
+
 
 class OpenCodeAndAgy(unittest.TestCase):
     def test_opencode_list_read_and_writer(self):

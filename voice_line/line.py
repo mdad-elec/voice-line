@@ -77,6 +77,27 @@ def _caller_words(e_text):
 # the call record's own labels: the caller's words as I heard them, my sentences as heard, cut or never said
 HEARD, ALSO_HEARD, SAID, CUT, NOT_SAID = "I heard", "I also heard", "I said", "I was cut before saying", "I did not say"
 UPDATE_SETTLE_S = config.settings().copy.update_settle_s       # entries arriving within this of each other go together in one delivery
+MAX_UPDATE_LINES = 16       # cap one update burst so a long multi-session stretch never bloats talker context
+_URGENT_UPDATE_MARKERS = (
+    "WAITING ON YOU", "WITH A RESULT", "failed:", "stopped unfinished",
+    "new file", "(freshness)", "tell the caller", "answer_prompt",
+)
+
+
+def _trim_updates(lines, limit=MAX_UPDATE_LINES):
+    """Keep all urgent update entries plus the newest routine entries up to `limit`, preserving original order."""
+    if len(lines) <= limit:
+        return list(lines)
+    urgent_idx = {i for i, ln in enumerate(lines) if any(m in ln for m in _URGENT_UPDATE_MARKERS)}
+    budget = max(1, limit - 1)          # reserve 1 slot for the omission summary line
+    if len(urgent_idx) >= budget:
+        keep = set(sorted(urgent_idx)[-budget:])
+    else:
+        routine_idx = [i for i in range(len(lines)) if i not in urgent_idx]
+        keep = urgent_idx | set(routine_idx[-(budget - len(urgent_idx)):])
+    omitted = len(lines) - len(keep)
+    trimmed = [lines[i] for i in range(len(lines)) if i in keep]
+    return [f"(… {omitted} earlier routine update entries omitted; call read_cards for current state)"] + trimmed
 INLINE_CHARS = 600          # a result or tool input longer than this is given by its place in the record, not inline
 # What the hand-off's watch saw (handoff.py), told to me as an update. Never silent: a hand-off that started
 # no turn, or whose turn could not use its tools, is told with its real reason, so I can say so to the caller at once.
@@ -850,6 +871,7 @@ class Line:
         if not self.core.floor_free(self.clock()) or self.clock() - self.update_newest < UPDATE_SETTLE_S:
             return
         lines, self.updates = self.updates, []
+        lines = _trim_updates(lines)
         beside = self.said_beside()
         head = self.talker.update_head if self.talker.update_head is not None else UPDATE_HEAD
         rule = self.talker.update_rule if self.talker.update_rule is not None else UPDATE_RULE

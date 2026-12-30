@@ -137,6 +137,26 @@ class Desk:
         """End the session's tmux session (the CLI in it quits with it)."""
         return self._tm("kill-session", "-t", "=" + self.name(cli, sid))[0]
 
+    def relaunch(self, cli, sid, argv, folder):
+        """Replace the running process inside the session's existing tmux pane with `argv` (keeping the tmux session
+        and its attached Terminal window open). -> (ok, why)."""
+        if not self.tmux:
+            return False, "tmux is not installed"
+        n = self.name(cli, sid)
+        with self.mu:
+            if not self.has_name(n):
+                return False, "no managed window for this session"
+            ok_p, out_p = self._tm("list-panes", "-t", "=" + n, "-F", "#{pane_id}")
+            pane = out_p.strip().splitlines()[0] if ok_p and out_p.strip() else ("=" + n + ":")
+            ok, why = self._tm("respawn-pane", "-k", "-t", pane, "-c", str(folder), "--",
+                               *[str(a) for a in argv])
+            if not ok:
+                return False, why
+            time.sleep(0.2)
+            if not self.has_name(n):
+                return False, f"the relaunched session exited immediately ({argv[0]})"
+        return True, ""
+
     def _open_window(self, cmd, title):
         if self.platform == "darwin":
             r = self._run([self.osascript, "-", cmd, title], input=_OPEN_MAC, capture_output=True, text=True, timeout=20)

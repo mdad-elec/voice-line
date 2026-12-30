@@ -27,6 +27,7 @@ RATE = 16000
 MEL = 80
 FRAME, HOP, NFFT = 400, 160, 512        # 25 ms, 10 ms at 16 kHz
 COLLECT_MIN_S = 1.5                     # a turn kept for enrolment is at least this long
+MAX_EMBED_S = 4.0                       # cap long utterances to their loudest 4 s (ResNet34-LM is trained on 2-3 s crops)
 MODEL_URL = "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/main/voxceleb_resnet34_LM.onnx"
 MODEL_NAME = "voxceleb_resnet34_LM.onnx"
 MODEL_LICENCE = "CC-BY-4.0 (WeSpeaker ResNet34-LM, trained on VoxCeleb)"
@@ -68,6 +69,27 @@ def fbank(pcm):
     return (feats - feats.mean(axis=0, keepdims=True)).astype(np.float32)
 
 
+def best_window(pcm, max_s=MAX_EMBED_S, rate=RATE):
+    """Return the highest-energy contiguous `max_s` window of `pcm` (unchanged if already <= `max_s`).
+    Keeps ResNet34-LM latency bounded (~100 ms) on 15-25 s turns while focusing on clear speech rather than silence."""
+    is_bytes = isinstance(pcm, (bytes, bytearray))
+    n = len(pcm) // 2 if is_bytes else len(pcm)
+    win = int(round(max_s * rate))
+    if win <= 0 or n <= win:
+        return pcm
+    x = (np.frombuffer(pcm, dtype=np.int16).astype(np.float32) if is_bytes
+         else np.asarray(pcm, dtype=np.float32))
+    cs = np.empty(n + 1, dtype=np.float64)
+    cs[0] = 0.0
+    np.cumsum(x * x, dtype=np.float64, out=cs[1:])
+    step = max(1, rate // 4)            # 0.25 s stride
+    starts = np.arange(0, n - win + 1, step, dtype=np.int64)
+    if starts[-1] != n - win:
+        starts = np.append(starts, n - win)
+    best = int(starts[int(np.argmax(cs[starts + win] - cs[starts]))])
+    return pcm[best * 2:(best + win) * 2] if is_bytes else pcm[best:best + win]
+
+
 class Model:
     """The voice-print network, loaded once (its own lock: one turn at a time)."""
 
@@ -80,7 +102,7 @@ class Model:
         self.mu = threading.Lock()
 
     def embed(self, pcm):
-        f = fbank(pcm)
+        f = fbank(best_window(pcm))
         if len(f) < 50:                     # (under half a second: no print)
             return None
         with self.mu:
@@ -138,6 +160,17 @@ class Gate:
         if self.model is None:
             self.model = Model(self.model_path)
         return self.model
+
+    def warm(self):
+        """Load the ONNX model and run one 1 s silent pass so weights are resident when voices are enrolled."""
+        if not self.voices.prints:
+            return False
+        try:
+            self._model().embed(b"\0\0" * RATE)
+            return True
+        except Exception as x:  # noqa: BLE001
+            self.log(f"speaker warm failed: {type(x).__name__}: {x}")
+            return False
 
     def check(self, pcm, voiced_s=None):
         """int16 PCM at 16 kHz of one caller turn -> (taken, why).

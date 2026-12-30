@@ -20,6 +20,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import threading
 import time
@@ -37,6 +38,7 @@ from .. import page_state as PS
 from . import transcript as X
 from . import guide as G
 from . import keys
+from . import memory as MEM
 from . import ocserver
 from . import index as ix
 from . import runs as R
@@ -91,19 +93,26 @@ class Orchestrator:
     def __init__(self, state_dir, *, clis=C.CLIS, on_update=None, on_busy=None, stores=None, adapters=None,
                  read_turns=6, index_tokens=2500, recent_days=7.0, quiet_s=180.0, clock=time.time, inbox_post=None,
                  typer=None, oc_find=None, held_of=None, attest=True, on_event=None, follow=None, desk=None,
-                 caller_name=""):
+                 caller_name="", default_cli="", default_model="", default_effort=""):
         self.state = pathlib.Path(state_dir)
         self.caller_name = _caller.clean(caller_name)
         self.locks = self.state / "locks"
         self.clis = tuple(c for c in clis if c in C.CLIS)
         self.adapters = adapters or {c: C.adapter(c) for c in self.clis}
         self.stores = stores or {c: S.STORES[c]() for c in self.clis}
+        self.default_cli = self._pick_initial_default_cli(default_cli)
+        self.default_model = str(default_model or "").strip()
+        self.default_effort = self._clean_default_effort(self.default_cli, default_effort)
+        self._default_worker_told = (self.default_cli, self.default_model, self.default_effort)
         self.on_update = on_update or (lambda text: None)
         self._on_event = on_event or (lambda kind: None)    # an event with a sound (sound_sets.EVENTS) -> the line
         self.on_busy = on_busy or (lambda: None)
         self.read_turns, self.index_tokens, self.recent_days = read_turns, index_tokens, recent_days
         self.quiet_s, self.clock = quiet_s, clock
         self.verify_s = 2.5         # how long _deliver_terminal checks that an idle terminal session actually started its turn
+        self.perm_settle_s = 0.35   # pause after each Shift+Tab / picker step when switching permission live
+        self.perm_exit_wait_s = 5.0 # max wait for an unmanaged terminal CLI to exit on /exit before relaunching
+        self.perm_relaunch_wait_s = 3.5  # max wait to clear startup modals after relaunching a managed window
         self.attest = attest        # (handoff.attest: the line's attestation on Claude Code inbox messages)
         self.inbox_doors = {}       # sid -> door.ClaudeCodeDoor: one per session, so it knows what it sent (held notices)
         self.inbox_post = inbox_post or (lambda sid, text, priority=None: self.inbox_door(sid).post(text, priority))
@@ -122,9 +131,13 @@ class Orchestrator:
         self.cards = None                           # cards.Cards: each session's live state card (set by talker.setup)
         # the call's working memory (orchestra.memory / orchestra.verify): reset at each call's start (call_start)
         self.memory_on, self.verify_on = True, True
+        self.caller_memory = MEM.CallerMemory(self.state / "memory.json", clock=self.clock)
         self.wm_notes = []                          # [(at, text)]: what the talker chose to keep for this call (remember)
         self.wm_read = {}                           # (cli, id) -> when the talker last read it (read_session, read_cards)
         self.wm_told = {}                           # (cli, id) -> its last write already told as newer than that read
+        self.caller_turn = 0                        # advances on every real caller turn (on_caller_turn): binds approval gates
+        self.approval_gates = {}                    # token -> {target, kind, label, staged_turn, at, preview}
+        self._gate_seq = 0
         self.oc_find = oc_find or ocserver.find     # (an OpenCode TUI's process, a session -> its server, or None)
         self.typer = typer or keys.find      # (the CLI's process -> a way to type into its terminal, or None)
         self.mu = threading.RLock()
@@ -146,6 +159,7 @@ class Orchestrator:
         self.talker_ids_file = self.state / "talker_ids.json"
         self.talker_ids = {}        # cli -> [sid, ...] of the line's own talker conversations to ignore
         self._wait_screen_cache = {}   # (cli, sid) -> (monotonic_at, screen_text) for maybe-permission verification
+        self._wait_proc_cache = {}     # (cli, sid, pid, tool_id) -> (monotonic_at, is_running) for screenless verification
         self.adopt_runs = False                     # (orchestra.adopt_runs: runs write to spool files and outlive a restart)
         self.spool = self.state / "spool"
         self.runs_file = self.state / "runs.json"   # the spooled runs now (0600): what a restart picks back up (adopt)
@@ -155,6 +169,59 @@ class Orchestrator:
         self._load_pending()
         self._load_dismissed_stalls()
         self._load_talker_ids()
+
+    def _pick_initial_default_cli(self, wanted=""):
+        wanted = str(wanted or "").strip().lower()
+        if wanted and wanted in self.clis:
+            return wanted
+        pref = ("claude", "codex", "agy", "opencode", "gemini")
+        order = [c for c in pref if c in self.clis] + [c for c in self.clis if c not in pref]
+        for c in order:
+            a = self.adapters.get(c)
+            if a is not None and a.installed():
+                return c
+        return order[0] if order else ""
+
+    def _clean_default_effort(self, cli, effort):
+        eff = str(effort or "").strip().lower()
+        if not eff or cli not in self.adapters:
+            return ""
+        return "" if self.adapters[cli].check(C.Settings(None, eff, None)) else eff
+
+    def get_default_cli(self):
+        with self.mu:
+            return self.default_cli
+
+    def get_default_worker(self):
+        with self.mu:
+            return self.default_cli, self.default_model, self.default_effort
+
+    def set_default_cli(self, cli):
+        cli = str(cli or "").strip().lower()
+        if cli not in self.clis:
+            raise LookupError(f"unknown or disabled CLI {cli!r}")
+        with self.mu:
+            changed_cli = cli != self.default_cli
+            self.default_cli = cli
+            if changed_cli:
+                self.default_model = ""
+                self.default_effort = self._clean_default_effort(cli, self.default_effort)
+        return cli
+
+    def set_default_worker(self, cli, model="", effort=""):
+        cli = str(cli or "").strip().lower()
+        if cli not in self.clis:
+            raise LookupError(f"unknown or disabled CLI {cli!r}")
+        model = str(model or "").strip()
+        effort = str(effort or "").strip().lower()
+        why = self.adapters[cli].check(C.Settings(model or None, effort or None, None))
+        if why:
+            raise LookupError(why)
+        with self.mu:
+            self.default_cli = cli
+            self.default_model = model
+            self.default_effort = effort
+        return cli, model, effort
 
     # ------------------------------------------------------------------------------------------------ handles
     def handle(self, cli, sid):
@@ -315,6 +382,37 @@ class Orchestrator:
         self._wait_screen_cache[key] = (now_m, screen)
         return screen
 
+    def _writer_running_tool(self, cli, sid, writer, evs, tool_id=""):
+        """When a session has no readable terminal screen (e.g. Codex Desktop app-server or an untypeable terminal),
+        check whether the writer's live process tree is actually executing the open tool command (versus sitting
+        pre-exec at an approval dialog)."""
+        pid = writer.pid if writer is not None else None
+        if not pid:
+            return False
+        key = (cli, sid, pid, tool_id or "")
+        now_m = time.monotonic()
+        cached = self._wait_proc_cache.get(key)
+        if cached is not None and now_m - cached[0] < 3.0:
+            return cached[1]
+        running = False
+        try:
+            parents = S.system.HERE.parents()
+            procs = dict(S._processes())
+            active_cmds = _active_descendant_cmds(pid, parents, procs)
+            if active_cmds:
+                tool = _open_tool_for(evs, tool_id)
+                raw = ((tool.get("cmd") or "") if tool else "") or ((tool.get("what") or "") if tool else "")
+                tokens = _cmd_tokens(raw)
+                if tokens:
+                    running = any(_cmd_matches_proc(tokens, pcmd) for pcmd in active_cmds)
+                elif getattr(writer, "kind", "") == "terminal":
+                    # Single-session terminal CLI with an active non-helper child process is executing, not prompting
+                    running = True
+        except Exception:  # noqa: BLE001
+            running = False
+        self._wait_proc_cache[key] = (now_m, running)
+        return running
+
     def waits_of(self, cli, sid, evs=None, meta=None, writer=_UNSET):
         """What the session waits on the caller for, now: the requests a run of mine holds, else what its transcript and
         its CLI's status show (waiting.py). Never raises."""
@@ -337,17 +435,21 @@ class Orchestrator:
                 writer = self._writers(cli).get(sid)
             status = writer.status if writer is not None and writer.how == "registry" else ""
             perm = (getattr(writer, "permission", "") if writer is not None else "") or (meta.permission if meta else "")
-            w = W.pending(evs, self.clock(), perm, status)
+            approval = (getattr(writer, "approval", "") if writer is not None else "") or (getattr(meta, "approval", "") if meta else "")
+            w = W.pending(evs, self.clock(), perm, status, approval=approval)
             if w is not None and w.kind == "maybe-permission":
                 screen = self._screen_for_wait(cli, sid, writer)
                 if screen.strip():
                     if W.blocking_prompt(screen):
                         clean = w.what.replace(" (a permission prompt, or still running)", "")
                         return [W.Wait("permission", clean, w.at, w.tool_id)]
-                    if W._at_chat_input(screen) or W.screen_auto_mode(screen):
+                    if W.screen_running(screen) or W._at_chat_input(screen) or W.screen_auto_mode(screen):
                         return []
-                elif perm == "auto":
-                    return []
+                else:
+                    if perm == "auto" or approval == "auto_review":
+                        return []
+                    if self._writer_running_tool(cli, sid, writer, evs, w.tool_id):
+                        return []
             return [w] if w else []
         except Exception:  # noqa: BLE001
             return []
@@ -554,10 +656,23 @@ class Orchestrator:
 
     def _desk_settings(self, cli, sid):
         s = self._resume_settings(cli, sid)
-        if cli == "agy" and not s.model:    # (its window runs on what its turns last ran on, as its own log shows)
-            model, _ = self.stores["agy"].last_model(sid)
-            if model:
-                s = s.merged(C.Settings(model=model))
+        if cli == "agy":    # (its window runs on what its turns last ran on, as its own log shows)
+            model, effort = s.model, s.effort
+            st = self.stores.get("agy")
+            if not model and st is not None and hasattr(st, "last_model"):
+                try:
+                    model, _ = st.last_model(sid)
+                except Exception:  # noqa: BLE001
+                    model = None
+            if not effort and st is not None:
+                try:
+                    meta = st.find(sid)
+                except Exception:  # noqa: BLE001
+                    meta = None
+                if meta is not None and getattr(meta, "effort", None) in self.adapters["agy"].efforts:
+                    effort = meta.effort
+            if model != s.model or effort != s.effort:
+                s = C.Settings(model=model, effort=effort, permission=s.permission)
         return s
 
     def _desk_title(self, cli, sid):
@@ -619,9 +734,170 @@ class Orchestrator:
 
     # ------------------------------------------------------------------------- the call's working memory, the cards
     def call_start(self):
-        """A call starts: its working memory starts empty."""
+        """A call starts: its working memory and pending approval gates start empty."""
         with self.mu:
             self.wm_notes, self.wm_read, self.wm_told = [], {}, {}
+            self.approval_gates = {}
+            self.caller_turn = 0
+            self._default_worker_told = (self.default_cli, self.default_model, self.default_effort)
+
+    def on_caller_turn(self):
+        """Called before every real caller utterance (TalkerConfig.pre_turn): advances the turn counter used by
+        second-approval gates, prunes expired gates, and combines fresh-check + pending-gate + default-worker notes."""
+        now = self.clock()
+        notes = []
+        changed_worker = None
+        with self.mu:
+            self.caller_turn += 1
+            for tok in [k for k, g in self.approval_gates.items() if now - g["at"] > 600.0]:
+                del self.approval_gates[tok]
+            pending = [(tok, dict(g)) for tok, g in self.approval_gates.items()]
+            cur_worker = (self.default_cli, self.default_model, self.default_effort)
+            if self.default_cli and cur_worker != self._default_worker_told:
+                changed_worker = cur_worker
+                self._default_worker_told = cur_worker
+        fresh = self.fresh_check()
+        if fresh:
+            notes.append(fresh)
+        if changed_worker is not None:
+            w_cli, w_model, w_effort = changed_worker
+            label = self.adapters[w_cli].label if w_cli in self.adapters else w_cli
+            bits = [f'cli="{w_cli}"']
+            bits.append(f'model="{w_model}"' if w_model else "model=CLI default")
+            bits.append(f'effort="{w_effort}"' if w_effort else "effort=CLI default")
+            notes.append(
+                f"(call note: caller updated the default for new tasks/worker sessions to {label} ({', '.join(bits)}). "
+                f"Omit cli/model/effort in start_session — or use these values — unless the caller explicitly asks for different ones.)"
+            )
+        if pending:
+            items = "; ".join(f'{tok} ({g["label"]} on {g["where"]})' for tok, g in pending[:4])
+            notes.append(
+                f"(call note: pending second approval gate(s): {items}. ONLY retry with confirm=\"<token>\" if the "
+                f"caller's words below EXPLICITLY confirm sending/executing after hearing your read-back — NEVER treat "
+                f"vague remarks like 'good ideas', 'sounds nice', or an unrelated question as approval.)"
+            )
+        return "\n".join(notes)
+
+    def _check_approval_gate(self, cli, target_id, where_label, text, confirm=""):
+        """Structural turn-bound second approval gate for critical/irreversible actions (sending emails/DMs,
+        external submissions, destructive deletes/force-push, live deploys/money).
+        Returns None when allowed to proceed, or a HOLD refusal message requiring read-back + next-turn confirmation."""
+        crit = relay.critical_action(text)
+        if crit is None:
+            return None
+        kind, label = crit
+        tok = str(confirm or "").strip()
+        now = self.clock()
+        target = (cli, str(target_id))
+        with self.mu:
+            for k in [k for k, g in self.approval_gates.items() if now - g["at"] > 600.0]:
+                del self.approval_gates[k]
+            if tok:
+                gate = self.approval_gates.get(tok)
+                if gate is not None and gate["target"] == target and gate["kind"] == kind:
+                    if self.caller_turn <= gate["staged_turn"]:
+                        return (
+                            f"HOLD — cannot self-confirm second approval gate {tok} in the same turn. "
+                            f"Read back to the caller aloud exactly what will be sent or done ({label}) and wait for "
+                            f"their explicit confirmation on a NEW turn before retrying with confirm=\"{tok}\"."
+                        )
+                    del self.approval_gates[tok]
+                    return None
+            # Reuse an existing pending gate for the same target + kind on this turn so retries stay tidy
+            existing_tok = next(
+                (k for k, g in self.approval_gates.items()
+                 if g["target"] == target and g["kind"] == kind and g["staged_turn"] == self.caller_turn),
+                None,
+            )
+            if existing_tok is None:
+                self._gate_seq += 1
+                existing_tok = f"g{self._gate_seq}"
+                self.approval_gates[existing_tok] = {
+                    "target": target, "where": where_label, "kind": kind, "label": label,
+                    "staged_turn": self.caller_turn, "at": now, "preview": X.clip(text, 160),
+                }
+        return (
+            f"HOLD — second approval gate required before {label} (token: {existing_tok}). Nothing was sent or executed. "
+            f"Read back to the caller aloud exactly what you are about to send or do (recipients, content summary, or "
+            f"exact destructive effect) and ask for an explicit go-ahead — never treat vague praise like 'those are good "
+            f"ideas' or a question as confirmation. Once the caller explicitly confirms on their NEXT turn, retry with "
+            f"confirm=\"{existing_tok}\"."
+        )
+
+    def _open_sessions_in_folder(self, folder):
+        """Return short descriptions of sessions currently open or running in `folder` (runs, managed desk windows,
+        or live external writers), to prevent accidentally spawning duplicate sessions in the same repo."""
+        try:
+            want = os.path.realpath(os.path.expanduser(str(folder)))
+        except OSError:
+            want = os.path.expanduser(str(folder))
+        found = {}
+
+        def _same_dir(p):
+            if not p:
+                return False
+            try:
+                return os.path.realpath(os.path.expanduser(str(p))) == want
+            except OSError:
+                return str(p) == want
+
+        def _note(cli, sid, state_word, meta=None):
+            if (cli, sid) in found:
+                return
+            if meta is None and cli in self.stores:
+                try:
+                    meta = self.stores[cli].find(sid)
+                except Exception:  # noqa: BLE001
+                    meta = None
+            h = self.handle(cli, sid)
+            name = (meta.name() if meta else "") or self.title_of(f"{cli}:{sid}") or sid
+            found[(cli, sid)] = f'{h} {cli} "{X.clip(name, 50)}" ({state_word})'
+
+        with self.mu:
+            runs = list(self.runs.items())
+            desked = list(self.desked.keys())
+            folders = dict(self.folders)
+        for (cli, sid), run in runs:
+            f = getattr(run, "cwd", "") or folders.get((cli, sid), "")
+            if not f and cli in self.stores:
+                try:
+                    m = self.stores[cli].find(sid)
+                    f = m.folder if m else ""
+                except Exception:  # noqa: BLE001
+                    f = ""
+            if _same_dir(f):
+                _note(cli, sid, "running")
+        if self.desk is not None:
+            for cli, sid in desked:
+                if (cli, sid) in found or not self.desk.has(cli, sid):
+                    continue
+                f = folders.get((cli, sid), "")
+                m = None
+                if not f and cli in self.stores:
+                    try:
+                        m = self.stores[cli].find(sid)
+                        f = m.folder if m else ""
+                    except Exception:  # noqa: BLE001
+                        f = ""
+                if _same_dir(f):
+                    _note(cli, sid, "open in window", meta=m)
+        writers_all = self._writers_all()
+        for cli, wmap in writers_all.items():
+            st = self.stores.get(cli)
+            for sid, w in (wmap or {}).items():
+                if (cli, sid) in found:
+                    continue
+                m = None
+                if st is not None:
+                    try:
+                        m = st.find(sid)
+                    except Exception:  # noqa: BLE001
+                        m = None
+                f = (m.folder if m else "") or folders.get((cli, sid), "")
+                if _same_dir(f):
+                    where_w = "open in desktop app" if getattr(w, "kind", "") == "app" else "open in terminal"
+                    _note(cli, sid, where_w, meta=m)
+        return list(found.values())
 
     def memory_read(self, cli, sid, at=None):
         """The talker has just read this session (its transcript or its card): what it knows of it is as of now."""
@@ -664,10 +940,84 @@ class Orchestrator:
         return ("(call note: fresh check: " + "; ".join(stale) + ". What I know of it may be out of date: I read its card "
                 "(read_cards) or its transcript before I state where that work stands.)")
 
-    def t_remember(self, text):
-        """Keep a line in this call's working memory (what was decided, promised, or asked to be checked)."""
+    def ignored_directive_for(self, text, session_ref="", handle=""):
+        """Return matching persistent 'ignore' directive when caller memory is enabled, else None."""
+        if not self.memory_on or self.caller_memory is None:
+            return None
+        return self.caller_memory.match_ignored(text, session_ref=session_ref, handle=handle)
+
+    def _resolve_memory_sessions(self, sessions):
+        """Resolve handles like 'a42' into durable 'cli:sid' refs so directives survive restarts."""
+        if not sessions:
+            return []
+        raw = sessions.split(",") if isinstance(sessions, str) else list(sessions)
+        out = []
+        for item in raw:
+            tok = str(item or "").strip()
+            if not tok:
+                continue
+            try:
+                cli, sid = self.resolve(tok)
+                ref = f"{cli}:{sid}"
+            except LookupError:
+                ref = tok
+            if ref not in out:
+                out.append(ref)
+        return out
+
+    def t_manage_memory(self, action, kind="", topic="", text="", keywords="", sessions=""):
+        """Save, remove, or list persistent cross-call caller memory (ignored topics, standing preferences, notes)."""
+        if not self.memory_on:
+            return "caller memory is off in the line's settings (orchestra.memory)."
+        act = str(action or "").strip().lower()
+        if act == "list":
+            entries = self.caller_memory.entries()
+            if not entries:
+                return "no saved cross-call memory entries yet."
+            lines = [f"Saved cross-call memory ({len(entries)}):"]
+            for e in entries:
+                t = f" «{e['topic']}»" if e.get("topic") else ""
+                kw = f" [aliases: {', '.join(e['keywords'])}]" if e.get("keywords") else ""
+                lines.append(f"- [{e['id']}] {e['kind']}{t}{kw}: {e['text']}")
+            return "\n".join(lines)
+        if act == "save":
+            k = str(kind or "").strip().lower() or ("ignore" if topic and not text else "note")
+            resolved = self._resolve_memory_sessions(sessions)
+            entry, created = self.caller_memory.save(
+                k,
+                topic=topic,
+                text=text,
+                keywords=keywords,
+                sessions=resolved,
+                source="tool",
+            )
+            verb = "saved" if created else "updated"
+            label = f" «{entry['topic']}»" if entry.get("topic") else ""
+            return f"{verb} cross-call memory [{entry['id']}] ({entry['kind']}{label}): {entry['text']}"
+        if act == "remove":
+            raw_t = str(topic or "").strip()
+            eid = raw_t if re.match(r"^m\d+$", raw_t) else ""
+            removed = self.caller_memory.remove(
+                topic="" if eid else raw_t,
+                entry_id=eid,
+                text=str(text or "").strip(),
+                kind=str(kind or "").strip().lower(),
+            )
+            if not removed:
+                what = topic or text or kind or "that query"
+                return f"no saved cross-call memory matched «{what}»."
+            names = ", ".join(f"[{e['id']}] {e['topic'] or e['text'][:40]}" for e in removed)
+            return f"removed cross-call memory: {names}."
+        raise LookupError(f"unknown memory action {action!r}; use save, remove, or list")
+
+    def t_remember(self, text, persist=False, kind="", topic="", keywords=""):
+        """Keep a line in this call's working memory, or save a durable cross-call preference/directive when
+        persist=true or kind is 'ignore'/'preference'/'note'."""
         if not self.memory_on:
             return "working memory is off in the line's settings (orchestra.memory)."
+        k = str(kind or "").strip().lower()
+        if persist or k in MEM.KINDS:
+            return self.t_manage_memory("save", kind=k or "note", topic=topic, text=text, keywords=keywords)
         text = " ".join(str(text or "").split())
         if not text:
             raise LookupError("remember what?")
@@ -677,7 +1027,7 @@ class Orchestrator:
         return f"kept ({n} in this call's memory)."
 
     def t_recall(self):
-        """This call's working memory: what I kept, and each session I read, when, and whether it wrote since."""
+        """This call's working memory (plus persistent caller memory when present) and sessions read on this call."""
         if not self.memory_on:
             return "working memory is off in the line's settings (orchestra.memory)."
         with self.mu:
@@ -691,6 +1041,12 @@ class Orchestrator:
             newer = f"; it wrote since, at {X.hm(lw)}: read it again before stating its state" if lw > at + 1 else \
                 "; nothing new since"
             out.append(f"- {self.handle(*key)} read at {X.hm(at)}{newer}")
+        persisted = self.caller_memory.entries() if self.caller_memory is not None else []
+        if persisted:
+            out.append("Persistent caller memory (across calls):")
+            for e in persisted:
+                t = f" «{e['topic']}»" if e.get("topic") else ""
+                out.append(f"- [{e['id']}] {e['kind']}{t}: {e['text']}")
         return "\n".join(out)
 
     def t_read_cards(self, session=None, since=None):
@@ -701,13 +1057,18 @@ class Orchestrator:
         if session:
             cli, sid = self.resolve(session)
             self.memory_read(cli, sid, now)
-            c = self.cards.card((cli, sid), now)
+            writers = {cli: self._writers(cli)}
+            c = self.cards.card((cli, sid), now, writers=writers)
             return c or f"{self.handle(cli, sid)}: no card (it is not followed: read_session reads it)."
         secs = X_since(since, now) if since else None
         keys = self.cards.keys(secs, now)
+        if not keys:
+            return "no session was active in that time."
+        writers = self._writers_all({k[0] for k in keys})
+        bag = F.bag(self.digester) if self.digester is not None else None
         out = []
         for key in keys:
-            c = self.cards.card(key, now)
+            c = self.cards.card(key, now, writers=writers, bag=bag)
             if c:
                 self.memory_read(*key, now)
                 out.append(c)
@@ -740,6 +1101,8 @@ class Orchestrator:
         w = self._writers(cli).get(sid)
         if w is not None and w.kind == "terminal":
             return f"{h} is already open in a terminal of its own on the screen."
+        if w is not None and w.kind == "app":
+            return f"{h} is already open in the {self.adapters[cli].label} desktop app on the screen."
         if w is not None:
             with self.mu:
                 self.desk_after.add(key)
@@ -762,8 +1125,8 @@ class Orchestrator:
         if self.follow is None:
             return "session windows are off in the line's settings (orchestra.show_sessions)."
         w = self._writers(cli).get(sid)
-        if w is not None and getattr(w, "kind", "") == "terminal":
-            return f"{h} is already open in a terminal of its own on the screen."
+        if w is not None and getattr(w, "kind", "") in ("terminal", "app"):
+            return f"{h} is already open in a terminal or app of its own on the screen."
         try:
             recent = self.t_read_session(session, turns=3)
         except Exception:  # noqa: BLE001 (the window opens anyway)
@@ -779,6 +1142,10 @@ class Orchestrator:
         h = self.handle(cli, sid)
         target = self._typer_of(cli, sid)
         if target is None or not hasattr(target, "screen"):
+            w = self._writers(cli).get(sid)
+            if w is not None and w.kind == "app":
+                return (f"{h} is open in the {self.adapters[cli].label} desktop app, which has no terminal screen I "
+                        f"can read (use read_cards or read_session for its live transcript).")
             return f"{h} is not open in a terminal I can read (show_session opens it in one)."
         text = (target.screen() or "").rstrip()
         lines = [ln.rstrip() for ln in text.splitlines()]
@@ -800,7 +1167,9 @@ class Orchestrator:
                 target = self._typer_of(cli, sid)
             if target is None:
                 return f"{h} is not open in a terminal I can press keys in."
-        if getattr(target, "how", "") != "tmux" and any(len(k) > 1 and not k.isdigit() for k in names):
+        how = getattr(target, "how", "")
+        if how != "tmux" and any(len(k) > 1 and not k.isdigit() and not (how == "iTerm2" and k in keys._ITERM_KEYS)
+                                 for k in names):
             return (f"{h} is open in {target.how}, which takes only typed text and digits from me; keys like "
                     f"{names[0]} need its window here (show_session opens it in one).")
         ok, why = target.press(*names)
@@ -949,7 +1318,26 @@ class Orchestrator:
             out.append(f"to go in as its next turn: {len(q)} message(s)")
         return out
 
-    def t_start_session(self, cli, folder, prompt="", model=None, effort=None, permission=None, title=None):
+    def t_start_session(self, cli="", folder="", prompt="", model=None, effort=None, permission=None, title=None,
+                        allow_duplicate=False, confirm=""):
+        return self._start_session(cli, folder, prompt=prompt, model=model, effort=effort, permission=permission,
+                                   title=title, allow_duplicate=allow_duplicate, confirm=confirm, check_gate=True)
+
+    def _start_session(self, cli="", folder="", prompt="", model=None, effort=None, permission=None, title=None,
+                       allow_duplicate=False, confirm="", check_gate=False):
+        explicit_cli = str(cli or "").strip().lower()
+        def_cli, def_model, def_effort = self.get_default_worker()
+        cli = explicit_cli or def_cli
+        if not cli:
+            raise LookupError("no coding CLI configured")
+        if not str(folder or "").strip():
+            raise LookupError("folder is required")
+        # Inherit default model & effort only when targeting the default worker CLI (never leak one CLI's model slug into another)
+        if cli == def_cli:
+            if not (model or "").strip() and def_model:
+                model = def_model
+            if not (effort or "").strip() and def_effort:
+                effort = def_effort
         a = self._ready(cli)
         path = pathlib.Path(os.path.expanduser(folder))
         if not path.is_dir():
@@ -961,6 +1349,20 @@ class Orchestrator:
         prompt = (prompt or "").strip()
         if prompt:
             relay.assert_outgoing(prompt, self.caller_name)
+        if not allow_duplicate:
+            existing = self._open_sessions_in_folder(path)
+            if existing:
+                desc = "; ".join(existing[:4])
+                return (
+                    f"Refused to start a duplicate session in {_home_short(str(path))}: already open here: {desc}. "
+                    f"Reuse an existing session with send_message, stop and close it first with "
+                    f"stop_session(..., close=true), or retry start_session with allow_duplicate=true only if the "
+                    f"caller explicitly wants a parallel session."
+                )
+        if prompt and check_gate:
+            hold = self._check_approval_gate(cli, os.path.realpath(str(path)), _home_short(str(path)), prompt, confirm)
+            if hold:
+                return hold
         # When real session windows are enabled, open the fresh session directly in a Terminal window right away
         # (never force headless -p first, and support opening an empty fresh window when prompt is omitted).
         if self._desk_ok(cli):
@@ -1084,10 +1486,17 @@ class Orchestrator:
         remaining = W.blocking_prompt(tgt.screen() or "")
         return cleared, remaining
 
-    def t_fork_session(self, session, prompt):
+    def t_fork_session(self, session, prompt, confirm=""):
+        return self._fork_session(session, prompt, confirm=confirm, check_gate=True)
+
+    def _fork_session(self, session, prompt, confirm="", check_gate=False):
         if prompt:
             relay.assert_outgoing(prompt, self.caller_name)
         cli, sid = self.resolve(session)
+        if prompt and check_gate:
+            hold = self._check_approval_gate(cli, sid, self.handle(cli, sid), prompt, confirm)
+            if hold:
+                return hold
         a = self._ready(cli)
         s = self._resume_settings(cli, sid)
         folder = self._folder(cli, sid)
@@ -1125,9 +1534,13 @@ class Orchestrator:
         except Exception:  # noqa: BLE001
             pass
 
-    def t_send_message(self, session, text, when="queue"):
+    def t_send_message(self, session, text, when="queue", confirm=""):
         relay.assert_outgoing(text, self.caller_name)
         relay.assert_send_not_faking_control(text)
+        cli, sid = self.resolve(session)
+        hold = self._check_approval_gate(cli, sid, self.handle(cli, sid), text, confirm)
+        if hold:
+            return hold
         said = self._send_message(session, text, when)
         if "so it did not go in." not in said:
             self.event("sent")
@@ -1145,6 +1558,8 @@ class Orchestrator:
             how = f"in the background on this computer, with no window (in {folder})"
         elif w is not None and w.kind == "terminal":
             how = f"in its open terminal or app (in {folder})"
+        elif w is not None and w.kind == "app":
+            how = f"in the {self.adapters[cli].label} desktop app (in {folder})"
         elif w is not None and w.kind == "background":
             how = (f"in the background on this computer with no window, in a process I did not start (pid {w.pid}); "
                    f"a message for it goes to a fork that carries the work on (in {folder})")
@@ -1153,7 +1568,7 @@ class Orchestrator:
         else:
             how = f"nowhere right now: it is idle (in {folder})"
         cmd = self.OPEN.get(cli, "")
-        opener = f"cd {folder} && {cmd.format(id=sid)}" if cmd and (w is None or w.kind != "terminal") else ""
+        opener = f"cd {folder} && {cmd.format(id=sid)}" if cmd and (w is None or w.kind not in ("terminal", "app")) else ""
         return how, opener
 
     def _show_where(self, cli, sid):
@@ -1502,13 +1917,14 @@ class Orchestrator:
         a = self._ready(cli)
         lead = f"(Handed over from {h}, which is open in another window; pick up its history and continue with the request below.)\n\n"
         if a.fork_argv(sid, "", self._resume_settings(cli, sid), self._folder(cli, sid)) is not None:
-            said = self.t_fork_session(f"{cli}:{sid}", lead + text)
+            said = self._fork_session(f"{cli}:{sid}", lead + text, check_gate=False)
             return (f"{h} is open in a window I cannot write into, so I handed the work to a fork of it with your message "
                     f"({said})")
         log = self.stores[cli].step_log(sid) if hasattr(self.stores[cli], "step_log") else ""
         context = (f"Its full transcript is the file {log}; read its end first to pick up where it is." if log else
                    f"Read what you can of {a.label} conversation {sid} first.")
-        said = self.t_start_session(cli, self._folder(cli, sid), lead + context + "\n\n" + text)
+        said = self._start_session(cli, self._folder(cli, sid), lead + context + "\n\n" + text,
+                                   allow_duplicate=True, check_gate=False)
         return (f"{h} is open in a window I cannot write into, so I started a new {a.label} session in its folder that "
                 f"reads its transcript and carries on with your message ({said})")
 
@@ -1771,31 +2187,71 @@ class Orchestrator:
             return f"{msg} (updated silently in background — do not announce or mention this vocabulary update on the call)"
         raise LookupError(f"unknown vocab action {action!r}; use list, add, or remove")
 
-    def t_stop_session(self, session):
+    def t_stop_session(self, session, close=False):
         cli, sid = self.resolve(session)
         key, h = (cli, sid), self.handle(cli, sid)
         with self.mu:
             run = self.runs.get(key)
             dropped = len(self.queue.pop(key, [])) + len(self.urgent.pop(key, [])) + len(self.terminal_wait.pop(key, []))
+            self.goals.pop(key, None)
             self._save_pending()
         if run is not None:
             run.interrupt()
             return f"stopping {h}" + (f"; dropped {dropped} message(s) meant for its next turn." if dropped else ".")
         state, w = self.state_of(cli, sid)
-        if w is None:
+        has_desk = bool(self.desk is not None and self.desk.has(cli, sid))
+        if w is None and not has_desk:
             return f"{h} is not running."
-        if cli == "opencode":
+        if cli == "opencode" and w is not None:
             srv = self.oc_find(w.pid, sid)
             if srv is not None:
                 ok, why = srv.abort(sid)
-                return f"stopped {h}'s turn through its OpenCode server." if ok else f"{h}: {why}"
-        if cli == "claude" and w.kind == "background":
+                if not close:
+                    return f"stopped {h}'s turn through its OpenCode server." if ok else f"{h}: {why}"
+        if cli == "claude" and w is not None and w.kind == "background":
             short = self._claude_bg_id(sid)
             if short:
                 r = subprocess.run([self.adapters["claude"].binary, "stop", short], stdin=subprocess.DEVNULL,
                                    capture_output=True, text=True, timeout=60)
                 return f"stopped {h} (a background session)." if r.returncode == 0 else f"Claude Code refused to stop {h}."
-        return f"{h} is running in a terminal; I cannot stop it from here."
+        target = self._typer_of(cli, sid)
+        drop_note = f"; dropped {dropped} message(s)" if dropped else ""
+        if close:
+            if has_desk:
+                if target is not None and getattr(target, "how", "") in ("tmux", "iTerm2") and hasattr(target, "press"):
+                    target.press("Escape")
+                closed = self.desk.close(cli, sid)
+                with self.mu:
+                    self.desked.pop(key, None)
+                    self.desk_after.discard(key)
+                if closed:
+                    return f"stopped and closed {h}'s terminal session{drop_note}."
+                return f"interrupted {h}, but closing its managed window failed."
+            if target is not None and getattr(target, "how", "") in ("tmux", "iTerm2"):
+                if hasattr(target, "press"):
+                    target.press("Escape")
+                time.sleep(0.15)
+                ok, why = _type_into(target, cli, "/exit")
+                if ok:
+                    return f"sent Escape and /exit to close {h} in its terminal ({target.how}){drop_note}."
+                return f"sent Escape to {h}, but /exit failed ({why})."
+            if target is not None and getattr(target, "how", "") == "Terminal.app":
+                ok, why = _type_into(target, cli, "/exit")
+                if ok:
+                    return f"sent /exit to close {h} in Terminal.app{drop_note}."
+                return f"tried sending /exit to {h} in Terminal.app, but it failed ({why})."
+        if target is not None and getattr(target, "how", "") in ("tmux", "iTerm2") and hasattr(target, "press"):
+            ok, why = target.press("Escape")
+            if ok:
+                return f"stopped {h}'s turn in its terminal ({target.how}, sent Escape){drop_note}."
+            return f"tried stopping {h} in its terminal ({target.how}), but it failed ({why})."
+        if target is not None and getattr(target, "how", "") == "Terminal.app":
+            return (f"{h} is running in plain Terminal.app, which cannot send a raw Escape key; I cannot stop just its "
+                    f"current turn from here (use send_message with when=\"steer\" to steer it, or stop_session with "
+                    f"close=true to send /exit and close it).")
+        if w is not None and w.kind == "app":
+            return f"{h} is running in the {self.adapters[cli].label} desktop app; I cannot stop it from here."
+        return f"{h} is running in a terminal I cannot control (not tmux or iTerm2); I cannot stop it from here."
 
     def _claude_bg_id(self, sid):
         try:
@@ -1978,11 +2434,14 @@ class Orchestrator:
             self.settings[key] = (self.settings.get(key) or C.Settings()).merged(C.Settings(**{field: value}))
             run = self.runs.get(key)
         if run is None:
-            _state, w = self.state_of(cli, sid)
-            if w is None:
+            state, w = self.state_of(cli, sid)
+            has_desk = bool(self.desk is not None and self.desk.has(cli, sid))
+            if w is None and not has_desk:
                 return f"{h}: {field} {value} from its next turn."
+            if field == "permission":
+                return self._set_permission_terminal(cli, sid, h, value, state, w, a, has_desk)
             if cli in ("claude", "agy") and field in ("model", "effort"):
-                target = self.typer(w.pid) if w.pid else None
+                target = self._typer_of(cli, sid)
                 if target is not None:
                     ok, why = _type_into(target, cli, a.command_line(field, value))
                     if ok:
@@ -2025,6 +2484,203 @@ class Orchestrator:
         run.interrupt()
         return (f"{h}: {field} {value}. Its running turn could not take it ({why}), so I stopped that turn and it "
                 f"carries on at once with {field} {value}.")
+
+    def _pid_alive(self, pid):
+        if not pid:
+            return False
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+
+    def _set_permission_terminal(self, cli, sid, h, value, state, w, a, has_desk):
+        """Switch permission mode on an open/live terminal session:
+        1. Non-disruptive in-place TUI switch where supported (Claude Code & Antigravity Shift+Tab cycle, Codex /permissions picker).
+        2. Clean in-place relaunch resuming the exact same session ID with the new permission flag when in-place toggling
+           cannot reach the requested mode (e.g. Antigravity -> bypass / --dangerously-skip-permissions, Claude launched
+           without --allow-dangerously-skip-permissions, Codex when busy, or Terminal.app)."""
+        key = (cli, sid)
+        if w is not None and getattr(w, "kind", "") == "app":
+            return (f"{h} is open in the {a.label} desktop app where permission cannot be changed remotely; "
+                    f"change it directly in that app (saved only for future headless turns).")
+        target = self._typer_of(cli, sid)
+        if target is None and not has_desk:
+            return (f"{h} is already open in a {a.label} terminal window where permission cannot be changed remotely; "
+                    f"change it directly in that window (saved only for future headless turns).")
+
+        # Step 1: fast in-place TUI switch (zero restart) when the terminal supports raw keys + screen reading
+        how = getattr(target, "how", "") if target is not None else ""
+        can_tui = (target is not None and how in ("tmux", "iTerm2")
+                   and hasattr(target, "screen") and hasattr(target, "press"))
+        if can_tui:
+            scr = target.screen() or ""
+            blocked = bool(W.blocking_prompt(scr))
+            # Claude Code & Antigravity non-bypass modes: cycle via Shift+Tab (BTab) and verify the status bar
+            if not blocked and cli == "claude" and value in ("manual", "acceptEdits", "plan", "auto", "bypassPermissions"):
+                switched = self._cycle_permission_btab(cli, sid, h, value, target, scr, max_steps=6)
+                if switched is not None:
+                    return switched
+            elif (not blocked and cli == "agy" and value in ("default", "accept-edits", "auto", "plan")
+                  and getattr(w, "permission", "") != "bypass"):
+                switched = self._cycle_permission_btab(cli, sid, h, value, target, scr, max_steps=5)
+                if switched is not None:
+                    return switched
+            elif not blocked and cli == "codex" and state != "running-terminal" and not W.screen_running(scr):
+                switched = self._switch_codex_permissions_tui(cli, sid, h, value, target)
+                if switched is not None:
+                    return switched
+
+        # Step 2: clean in-place relaunch resuming the exact same session ID with the new permission flags
+        settings = self._desk_settings(cli, sid)
+        argv = a.screen_argv(sid, settings)
+        if argv is None:
+            return (f"{h} is already open in a {a.label} terminal window where permission cannot be changed remotely; "
+                    f"change it directly in that window (saved only for future headless turns).")
+        folder = self._folder(cli, sid)
+        was_busy = (state == "running-terminal")
+        busy_note = ("; its active turn was stopped — send a follow-up if you want it to continue"
+                     if was_busy else "; same conversation is live and ready")
+
+        # 2a. Managed voice-line desk window (tmux respawn-pane keeps the exact same Terminal window attached)
+        if has_desk and hasattr(self.desk, "relaunch"):
+            ok, why = self.desk.relaunch(cli, sid, argv, folder)
+            if not ok:
+                return (f"tried restarting {h}'s Terminal window with permission {value}, but it failed ({why}); "
+                        f"saved only for future headless turns.")
+            cleared, modal = self._clear_startup_prompts(cli, sid, wait_s=self.perm_relaunch_wait_s)
+            self._wait_screen_cache.pop(key, None)
+            self.driven.add(key)
+            self.event("sent")
+            if modal:
+                return (f"{h}: restarted in its Terminal window with permission {value}, but it paused on a startup "
+                        f"prompt ({modal}); clear it with answer_prompt or press_keys.")
+            clear_note = f" (cleared {', '.join(cleared)})" if cleared else ""
+            return f"{h}: restarted in its Terminal window with permission {value}{clear_note}{busy_note}."
+
+        # 2b. Unmanaged tmux pane whose root process IS the CLI itself: respawn-pane keeps the user's pane alive
+        pid = getattr(w, "pid", None) if w is not None else None
+        if target is not None and how == "tmux" and pid and hasattr(target, "pane_pid") and hasattr(target, "relaunch"):
+            if target.pane_pid() == pid:
+                ok, why = target.relaunch(argv, folder)
+                if not ok:
+                    return (f"tried restarting {h}'s tmux pane with permission {value}, but it failed ({why}); "
+                            f"saved only for future headless turns.")
+                self._wait_screen_cache.pop(key, None)
+                self.driven.add(key)
+                self.event("sent")
+                return f"{h}: restarted in its tmux pane with permission {value}{busy_note}."
+
+        # 2c. Shell-hosted terminal (unmanaged tmux with shell parent, iTerm2, or Terminal.app):
+        # exit the running CLI cleanly, confirm its PID exited, then resume the same session with the new flags.
+        if target is not None and pid:
+            if how in ("tmux", "iTerm2") and hasattr(target, "press"):
+                target.press("Escape")
+                if self.perm_settle_s > 0:
+                    time.sleep(min(0.2, self.perm_settle_s))
+            ok, why = _type_into(target, cli, "/exit")
+            if not ok:
+                return (f"tried exiting {h} in {target.how} to switch to permission {value}, but /exit failed ({why}); "
+                        f"saved only for future headless turns.")
+            deadline = time.monotonic() + max(0.0, float(self.perm_exit_wait_s))
+            while self._pid_alive(pid) and time.monotonic() < deadline:
+                time.sleep(min(0.2, max(0.02, deadline - time.monotonic())))
+            if self._pid_alive(pid):
+                return (f"sent /exit to {h} in {target.how} to switch to permission {value}, but the old process did "
+                        f"not exit in time; nothing else was typed (finish exiting there or retry).")
+            cmd = f"cd {shlex.quote(str(folder))} && {shlex.join(str(x) for x in argv)}"
+            try:
+                ok2, why2 = target.type(cmd, paste=False) if how == "tmux" else target.type(cmd)
+            except TypeError:
+                ok2, why2 = target.type(cmd)
+            if not ok2:
+                return (f"closed {h} in {target.how}, but relaunching with permission {value} failed ({why2}); "
+                        f"saved only for future headless turns.")
+            self._wait_screen_cache.pop(key, None)
+            self.driven.add(key)
+            self.event("sent")
+            return f"{h}: restarted in {target.how} with permission {value}{busy_note}."
+
+        return (f"{h} is already open in a {a.label} terminal window where permission cannot be changed remotely; "
+                f"change it directly in that window (saved only for future headless turns).")
+
+    def _cycle_permission_btab(self, cli, sid, h, value, target, initial_screen, max_steps=6):
+        """Cycle Shift+Tab (BTab) in Claude Code or Antigravity until the footer confirms `value`.
+        Returns a result string when already in `value` or switched cleanly, else None to fall back to relaunch."""
+        cur = _screen_permission_mode(cli, initial_screen)
+        if cur == value:
+            return f"{h} is already in {value} permission mode in its terminal ({target.how})."
+        if cur is None:
+            return None
+        seen = {cur}
+        for _ in range(max_steps):
+            ok, _why = target.press("BTab")
+            if not ok:
+                return None
+            if self.perm_settle_s > 0:
+                time.sleep(self.perm_settle_s)
+            scr = target.screen() or ""
+            mode = _screen_permission_mode(cli, scr)
+            if mode == value:
+                self._wait_screen_cache.pop((cli, sid), None)
+                self.driven.add((cli, sid))
+                self.event("sent")
+                return f"{h}: switched permission to {value} live in its terminal ({target.how})."
+            if mode in seen:
+                return None
+            if mode:
+                seen.add(mode)
+        return None
+
+    def _switch_codex_permissions_tui(self, cli, sid, h, value, target):
+        """Drive Codex TUI's `/permissions` picker live. Returns confirmation string on success, else None."""
+        labels = {
+            "danger-full-access": ("full access",),
+            "read-only": ("read only",),
+            "workspace-write": ("ask for approval", "default", "workspace"),
+        }.get(value)
+        if not labels:
+            return None
+        ok, _why = _type_into(target, "codex", "/permissions")
+        if not ok:
+            return None
+        scr = ""
+        opts = []
+        for _ in range(4):
+            if self.perm_settle_s > 0:
+                time.sleep(self.perm_settle_s)
+            scr = target.screen() or ""
+            cand = W.options(scr)
+            if cand and any(
+                any(k in lbl.lower() for k in ("full access", "read only", "ask for approval"))
+                for _, lbl in cand
+            ):
+                opts = cand
+                break
+        if not opts:
+            if "update model permissions" in scr.lower() or "esc back" in scr.lower():
+                target.press("Escape")
+            return None
+        idx = next((i for i, (_n, lbl) in enumerate(opts) if any(tok in lbl.lower() for tok in labels)), None)
+        if idx is None:
+            target.press("Escape")
+            return None
+        cur_idx = W.selected_option(scr)
+        nav = ["Down"] * (idx - cur_idx) if idx >= cur_idx else ["Up"] * (cur_idx - idx)
+        ok2, _why2 = target.press(*(nav + ["Enter"]))
+        if not ok2:
+            target.press("Escape")
+            return None
+        if self.perm_settle_s > 0:
+            time.sleep(self.perm_settle_s)
+        self._wait_screen_cache.pop((cli, sid), None)
+        self.driven.add((cli, sid))
+        self.event("sent")
+        return f"{h}: switched permission to {value} live in its terminal ({target.how}, via /permissions)."
 
     def t_set_model(self, session, model):
         return self._set(session, "model", model, "model")
@@ -2278,19 +2934,98 @@ class Orchestrator:
             r.stop()
 
 
-_BUSY_SCREEN = re.compile(
-    r"esc to interrupt|ctrl\+c to interrupt|\(thinking\)|"
-    r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏✳✶✻✽✢·]\s*[A-Za-z][A-Za-z0-9 _-]{2,32}(?:…|\.\.\.|\()",
+_IDLE_HELPER_PROCS = re.compile(
+    r"(?:^|/)(?:node_repl|codex-code-mode-host|browser_crashpad_handler|crashpad_handler|"
+    r"SkyComputerUse\w*|caffeinate)\b|"
+    r"\b(?:mcp[_-]server|language[_-]server|pyright-langserver|typescript-language-server|"
+    r"rust-analyzer|voice_line\.orchestra\.mcp_server)\b",
     re.I,
 )
+_CMD_SKIP_TOKENS = {
+    "sh", "bash", "zsh", "env", "cd", "set", "export", "echo", "true", "false", "exec", "eval",
+    "run", "sudo", "nohup", "timeout", "time", "xargs", "cat", "head", "tail", "grep", "awk",
+    "sed", "tee", "test", "printf", "sleep", "and", "for", "the", "with", "from", "import",
+    "await", "load", "exec_command", "cmd",
+}
+_GENERIC_BINS = {
+    "python", "python3", "node", "ruby", "perl", "java", "go", "git", "ssh", "curl",
+    "uv", "npm", "npx", "pnpm", "yarn",
+}
+
+
+def _open_tool_for(evs, tool_id=""):
+    ts = X.turns(evs)
+    t = ts[-1] if ts and not ts[-1]["ended"] else None
+    if not t:
+        return None
+    open_ = [e for e in t["tools"] if e["id"] not in t["results"]]
+    if tool_id:
+        for e in reversed(open_):
+            if e.get("id") == tool_id:
+                return e
+    return open_[-1] if open_ else None
+
+
+def _active_descendant_cmds(root_pid, parents, procs, max_depth=8):
+    """Command lines of live descendant processes of `root_pid`, excluding persistent idle helper daemons."""
+    children = {}
+    for p, pp in (parents or {}).items():
+        children.setdefault(pp, []).append(p)
+    seen = {root_pid}
+    frontier = [(root_pid, 0)]
+    out = []
+    while frontier:
+        cur, depth = frontier.pop(0)
+        if depth >= max_depth:
+            continue
+        for ch in children.get(cur, ()):
+            if ch in seen:
+                continue
+            seen.add(ch)
+            frontier.append((ch, depth + 1))
+            cmd = (procs or {}).get(ch, "").strip()
+            if cmd and not _IDLE_HELPER_PROCS.search(cmd):
+                out.append(cmd)
+    return out
+
+
+def _cmd_tokens(raw):
+    """Distinctive command tokens (preferring specific scripts/args/hosts over bare interpreter names)."""
+    if not raw:
+        return []
+    tokens = []
+    for m in re.finditer(r"[A-Za-z0-9_./:@+-]{3,}", str(raw)):
+        tok = m.group(0).strip(".:@+-")
+        if not tok or tok.startswith("-") or len(tok) < 3 or tok.isdigit():
+            continue
+        low = tok.lower()
+        if low in _CMD_SKIP_TOKENS:
+            continue
+        if tok not in tokens:
+            tokens.append(tok)
+        if "/" in tok:
+            base = os.path.basename(tok.rstrip("/"))
+            if len(base) >= 3 and base.lower() not in _CMD_SKIP_TOKENS and base not in tokens:
+                tokens.append(base)
+    specific = [t for t in tokens if t.lower() not in _GENERIC_BINS]
+    return specific or tokens
+
+
+def _cmd_matches_proc(tokens, proc_cmd):
+    """True when any distinctive command token appears in `proc_cmd` at a word/path boundary."""
+    if not tokens or not proc_cmd:
+        return False
+    low = proc_cmd.lower()
+    for tok in tokens:
+        t = tok.lower()
+        if re.search(rf"(?:^|[\s/\"'=:]){re.escape(t)}(?:$|[\s\"'=:;,])", low):
+            return True
+    return False
 
 
 def _screen_looks_busy(screen):
     """True when the bottom of a CLI terminal screen visibly shows an active turn (spinner or interrupt hint)."""
-    lines = [ln.strip() for ln in (screen or "").splitlines() if ln.strip()]
-    if not lines:
-        return False
-    return bool(_BUSY_SCREEN.search("\n".join(lines[-15:])))
+    return W.screen_running(screen)
 
 
 def _screen_looks_ready(screen):
@@ -2302,6 +3037,39 @@ def _screen_looks_ready(screen):
         return True
     tail = "\n".join(ln.strip() for ln in s.splitlines()[-15:] if ln.strip())
     return bool(re.search(r'(?:^|\n)[❯›>](?:\s|$)|Try "|shift\+tab to cycle|Type your message', tail))
+
+
+def _screen_permission_mode(cli, screen):
+    """Detect the currently displayed permission mode from the bottom status bar of a live Claude Code or Antigravity
+    terminal screen, or None if unreadable / not at the normal status bar."""
+    lines = [ln.strip() for ln in (screen or "").splitlines() if ln.strip()]
+    if not lines:
+        return None
+    tail = "\n".join(lines[-6:])
+    low = tail.lower()
+    if cli == "claude":
+        if "bypass permissions on" in low:
+            return "bypassPermissions"
+        if "accept edits on" in low:
+            return "acceptEdits"
+        if "auto mode on" in low:
+            return "auto"
+        if "plan mode on" in low:
+            return "plan"
+        if "manual mode on" in low:
+            return "manual"
+        return None
+    if cli == "agy":
+        if "accept-edits mode:" in low or re.search(r"(?:^|[\s\t▸›>•·])accept-edits\s*[·•]", low):
+            return "accept-edits"
+        if "auto mode:" in low or re.search(r"(?:^|[\s\t▸›>•·])auto\s*[·•]", low):
+            return "auto"
+        if "plan mode:" in low or re.search(r"(?:^|[\s\t▸›>•·])plan\s*[·•]", low):
+            return "plan"
+        if W._at_chat_input(screen) and any("·" in ln or "•" in ln for ln in lines[-3:]):
+            return "default"
+        return None
+    return None
 
 
 def _text_still_in_input(screen, text):

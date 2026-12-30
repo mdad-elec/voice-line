@@ -62,7 +62,7 @@ STREAM_SECS = 45.0
 EARS = E.Ears()
 SMART = E.SmartTurn()
 _SECOND = {}
-_SECOND_LOCK = threading.Lock()
+_SECOND_LOCK = threading.RLock()    # reentrant so partial_reading / keep-warm can non-blocking acquire before second_reading()
 
 
 class ModelNotLoaded(RuntimeError):
@@ -99,6 +99,10 @@ def warm(log=lambda *a: None):
     _load(f"Parakeet TDT 0.6B v2 (from models.parakeet_dir, {B.SECOND_MODEL_DIR})", _load_parakeet)
     if PARTIAL_EVERY_S > 0 and E.ENGINE != "parakeet":
         _load(f"{first}, the instance for the page's live words", lambda: partial_reading(b"\0\0" * 16000))
+    if CFG.speaker.on:
+        gate = speaker_gate(log)
+        if gate is not None:
+            gate.warm()
     if E.ENGINE == "parakeet":
         log(f"audio ready in {time.monotonic() - t0:.1f} s: ears {'parakeet int8 (solo)' if _SECOND.get('m') else 'off'}, voice pocket-tts {VOICE}")
     else:
@@ -106,10 +110,9 @@ def warm(log=lambda *a: None):
 
 
 def rewarm(log=lambda *a: None):
-    """Loaded recognisers and Smart Turn run once on a second of silence when a call starts (blocking: run in a
-    thread). After an hour or more with no call the first turn's recognisers took 4-7 s where later turns of the same
-    length took under 1 s (first turns of calls after long idle); this call's first turn: 4.37 s.
-    The run pages the models back in before the caller speaks; it changes nothing that is heard."""
+    """Loaded recognisers, Smart Turn, Pocket TTS and speaker verification run once lightly when a call starts
+    (blocking: run in a thread). After an hour or more with no call the first turn's recognisers took 4-7 s where
+    later turns of the same length took under 1 s; this pages the weights back in before the caller speaks."""
     t0 = time.monotonic()
     silence = b"\0\0" * 16000
     try:
@@ -122,6 +125,10 @@ def rewarm(log=lambda *a: None):
         SMART.complete(silence)
         if PARTIAL_EVERY_S > 0 and E.ENGINE == "whisper":
             partial_reading(silence)
+        B.MOUTH.touch(VOICE)
+        gate = speaker_gate(log)
+        if gate is not None:
+            gate.warm()
     except Exception as x:  # noqa: BLE001
         log(f"rewarm at call start: {type(x).__name__}")
         return
@@ -218,6 +225,10 @@ PARTIAL_EVERY_S = CFG.hearing.partial_every_s   # a reading of the caller's open
 PARTIAL_SEG_S = 4.0                 # round 6: the turn is read in segments this long; a closed segment's words never change
 PARTIAL_PAUSE_S = 0.14              # <= early_read_s so partials never contend with early_read on Moonshine's 6-thread session
 PARTIAL_MAX_S = 10.0                # of the last this many seconds (a long turn's page line shows its latest part)
+PARTIAL_SLOW_S = 0.35               # solo-Parakeet mode: back off live partial cadence once a partial exceeds this cost
+PARTIAL_COOLDOWN_COST_S = 1.5       # solo-Parakeet mode: pause live partials briefly when Parakeet is under CPU/swap pressure
+PARTIAL_COOLDOWN_S = 15.0           # pause duration for live partials during Parakeet pressure
+KEEP_WARM_S = 45.0                  # during silent stretches of an active call, touch speech weights this often
 
 
 _PARTIAL = {}
@@ -226,9 +237,15 @@ _PARTIAL_LOCK = threading.Lock()
 
 def partial_reading(pcm):
     """Live preview of the caller's open turn for the page only; never admitted.
-    With engine = parakeet, reuses Parakeet directly so no Moonshine model is loaded."""
+    With engine = parakeet, reuses Parakeet directly so no Moonshine model is loaded,
+    yielding immediately whenever final or early STT already holds Parakeet."""
     if E.ENGINE == "parakeet":
-        text, _ = second_reading(pcm)
+        if not _SECOND_LOCK.acquire(blocking=False):
+            return ""
+        try:
+            text, _ = second_reading(pcm)
+        finally:
+            _SECOND_LOCK.release()
         return (text or "").strip()
     from . import moonshine
     with _PARTIAL_LOCK:
@@ -471,6 +488,7 @@ class Audio:
         self.near_caller_run, self.near_paused, self.near_fired_at = 0, False, -1e9
         self.cand_at, self.turn_near = time.monotonic(), collections.deque()
         self.partial_len, self.partial_job, self.partial_cost = 0, None, []
+        self.partial_pause_until = 0.0
         self.p_frozen, self.p_seg, self.p_last, self.p_last_len = [], 0, "", 0    # (when its first sound was sent, sentence): the second echo net
         self.mic_mark = (0, 0, 0, 0.0)      # (measure only) frames, lost, restarts, hole ms at the last mic line
         self.mic_peak = 0                   #   loudest sample since the last mic line
@@ -483,8 +501,9 @@ class Audio:
         # decoder state for 90 s is allocated), so the reply's first sound does not wait for it
         self.spare_voice = None
         self.prep = None                    # a sentence's voice made ahead (Prepare), not sent until its Say
+        self.last_stt_at = self.last_tts_at = time.monotonic()
         self.tasks = [asyncio.ensure_future(self._mouth()), asyncio.ensure_future(self._reader()),
-                      asyncio.ensure_future(self._mic_lines())]
+                      asyncio.ensure_future(self._mic_lines()), asyncio.ensure_future(self._keep_warm())]
         self.prepare_voice()                # (the pick-up's first sentence does not wait for a new voice stream either)
 
     # ------------------------------------------------------------------------------------------------- the microphone
@@ -507,6 +526,45 @@ class Audio:
                     self.log(self.mic_line())
                 except Exception:  # noqa: BLE001
                     pass
+
+    async def _keep_warm(self):
+        """During long silent stretches of an active call, touch Parakeet and Pocket-TTS weights lightly so macOS
+        does not compress or swap them out while the caller is listening or waiting on tools."""
+        while not self.ended:
+            await asyncio.sleep(KEEP_WARM_S)
+            if self.ended:
+                return
+            if (self.det.open or self.reader_busy or not self.readings.empty()
+                    or self.q or self.audible()):
+                continue
+            now = time.monotonic()
+            need_stt = (now - getattr(self, "last_stt_at", 0.0)) >= KEEP_WARM_S and _SECOND.get("m") is not None
+            need_tts = (now - getattr(self, "last_tts_at", 0.0)) >= KEEP_WARM_S and B.MOUTH.model is not None
+            if not (need_stt or need_tts):
+                continue
+
+            def _poke():
+                touched = []
+                if need_stt and _SECOND_LOCK.acquire(blocking=False):
+                    try:
+                        if _SECOND.get("m") is not None:
+                            second_reading(b"\0\0" * 4000)     # 0.25 s silence: keeps Parakeet weight pages hot
+                            touched.append("stt")
+                    finally:
+                        _SECOND_LOCK.release()
+                if need_tts and B.MOUTH.touch(VOICE, nonblocking=True):
+                    touched.append("tts")
+                return touched
+
+            try:
+                touched = await E.in_thread(_poke)
+                t_done = time.monotonic()
+                if "stt" in touched:
+                    self.last_stt_at = t_done
+                if "tts" in touched:
+                    self.last_tts_at = t_done
+            except Exception:  # noqa: BLE001 (keep-warm never affects a call)
+                pass
 
     def audible(self):
         return bool(self.q) or time.monotonic() < self.tail_until
@@ -632,6 +690,18 @@ class Audio:
         n = max(1, int(turn_bytes // (E.WIN * 2)))
         return CALLER_LEVEL.too_far(voiced_level_db(list(hist)[-n:]))
 
+    def _partial_every_s(self):
+        every = PARTIAL_EVERY_S
+        if every <= 0 or E.ENGINE != "parakeet":
+            return every
+        costs = getattr(self, "partial_cost", None)
+        if not costs:
+            return every
+        last = costs[-1]
+        if last >= PARTIAL_SLOW_S:
+            return min(2.5, max(every, last * 3.0))
+        return every
+
     def _maybe_partial(self):
         """Round 4: the caller's words on the page while the caller speaks. Every PARTIAL_EVERY_S of new turn audio (from 0.4 s of voice), one
         reading at a time, never while the final readings run, never of a sound the gate has not confirmed over my voice."""
@@ -641,12 +711,15 @@ class Audio:
         early_running = bool(early_job is not None and early_job.task is not None and not early_job.task.done())
         if PARTIAL_EVERY_S <= 0 or not d.open or d.turn is None or self.reader_busy or early_running:
             return
+        if E.ENGINE == "parakeet" and time.monotonic() < getattr(self, "partial_pause_until", 0.0):
+            return
         if (self.partial_job is not None and not self.partial_job.done()) or getattr(d, "silence", 0.0) >= PARTIAL_PAUSE_S:
             return                          # (round 5: never in a pause that may be the caller's turn's end: the final reading goes first)
         c = self.candidate
         if c is not None and c.get("origin") == "gate" and self.near_fired_at < getattr(self, "cand_at", 0.0) - NEAR_BEFORE_S:
             return                          # (round 6: a sound over my voice with no near-end voice is my echo: never shown)
-        if len(d.turn) - self.partial_len < PARTIAL_EVERY_S * 32000 or len(d.turn) < 0.3 * 32000:
+        every = self._partial_every_s()
+        if len(d.turn) - self.partial_len < every * 32000 or len(d.turn) < 0.3 * 32000:
             return
         if self._open_turn_far(len(d.turn)):
             return                          # (a distant sound: nothing of it on the page)
@@ -663,7 +736,11 @@ class Audio:
         except Exception as e:  # noqa: BLE001
             self.log(f"partial reading failed: {type(e).__name__}")
             return
-        self.partial_cost.append(time.monotonic() - t0)
+        cost = time.monotonic() - t0
+        self.partial_cost.append(cost)
+        if E.ENGINE == "parakeet" and cost >= PARTIAL_COOLDOWN_COST_S:
+            self.partial_pause_until = time.monotonic() + PARTIAL_COOLDOWN_S
+            self.log(f"live partials paused for {PARTIAL_COOLDOWN_S:.0f} s (parakeet partial took {cost:.2f} s)")
         if seg != self.p_seg or not self.det.open:
             return
         if text:
@@ -1005,8 +1082,17 @@ class Audio:
             early = getattr(self, "early", None)
             plan = early.take(len(audio), int(round(speech_secs / E.WIN_SECS)), self.det.ended_quiet) if early else None
             if evidence.rejection and not (near_any and evidence.rejection.startswith("acoustic gate never confirmed")):
+                if evidence.rejection.startswith("capture changed"):
+                    self.log(f"capture rejected turn: lost={getattr(evidence, 'lost_frames', 0)}, "
+                             f"restarts={getattr(evidence, 'capture_restarts', 0)}, "
+                             f"hole={getattr(evidence, 'clock_hole_ms', 0.0):.0f} ms, "
+                             f"ref_wins={getattr(evidence, 'reference_windows', 0)}, "
+                             f"clip={getattr(evidence, 'clip_secs', 0.0):.2f} s")
                 self._emit_hearing(evidence, t_end=t_end, near=near, near_any=near_any)
             else:                               # (round 6: a sound the near-end signal called the caller's is read even unconfirmed)
+                hole_ms = getattr(evidence, "clock_hole_ms", 0.0)
+                if hole_ms > 0 and not getattr(evidence, "reference_windows", 0):
+                    self.log(f"clean turn kept despite {hole_ms:.0f} ms clock jitter (no playback reference)")
                 self.turn_near.append((near, near_any))
                 if early is not None:
                     self.turn_early.append(plan)
@@ -1100,32 +1186,56 @@ class Audio:
             audio, acoustic, t_end, more = await self.readings.get()
             turn_early = getattr(self, "turn_early", None)
             plan = turn_early.popleft() if turn_early else None
+            near, near_any = self.turn_near.popleft() if self.turn_near else (None, None)
             t0 = time.monotonic()
             self.reader_busy = True
             speech_secs = max(acoustic.detector_speech_secs, acoustic.caller_windows * E.WIN_SECS)
-            readings, done_s, how = await self._turn_readings(audio, speech_secs, plan)
-            ended_at = self.turn_ended_at.popleft() if getattr(self, "turn_ended_at", None) else None
-            if ended_at is not None and t_end is not None:   # (measure only: where the time of hearing the caller goes)
-                job = plan.last if plan is not None else None
-                read_at = getattr(job, "started_at", None) if job is not None else None
-                self.log(f"turn timing: from the caller's last voice, turn ended +{ended_at - t_end:.3f} s, reading started "
-                         f"{'+%.3f s' % (read_at - t_end) if read_at else 'at the end'}, words ready +{time.monotonic() - t_end:.3f} s")
-            self.log(f"recognizers finished in {time.monotonic() - t0:.2f} s ({time.monotonic() - t_end:.2f} s after sound; "
-                     f"{how})")
-            if more:
-                more = await self._split_still_open(t_end)
-            self.reader_busy = False
-            near, near_any = self.turn_near.popleft() if self.turn_near else (None, None)
-            self.prepare_voice()
             gate = speaker_gate(self.log)
+            skip_speaker = bool(
+                gate is not None and near
+                and getattr(acoustic, "over_my_voice", lambda *_: False)(C.YIELD_SECS)
+            )
+            speaker_fut = None
+            if gate is not None and not skip_speaker:
+                # Run speaker verification concurrently with STT so it never adds a serial spike after Parakeet.
+                speaker_fut = asyncio.get_running_loop().run_in_executor(None, gate.check, audio, speech_secs)
+            try:
+                readings, done_s, how = await self._turn_readings(audio, speech_secs, plan)
+                stt_now = time.monotonic()
+                stt_s = stt_now - t0
+                self.last_stt_at = stt_now
+                if E.ENGINE == "parakeet":
+                    if stt_s >= PARTIAL_COOLDOWN_COST_S:
+                        self.partial_pause_until = stt_now + PARTIAL_COOLDOWN_S
+                    elif stt_s < 0.5 and getattr(self, "partial_pause_until", 0.0) > 0.0:
+                        self.partial_pause_until = 0.0
+                ended_at = self.turn_ended_at.popleft() if getattr(self, "turn_ended_at", None) else None
+                if ended_at is not None and t_end is not None:   # (measure only: where the time of hearing the caller goes)
+                    job = plan.last if plan is not None else None
+                    read_at = getattr(job, "started_at", None) if job is not None else None
+                    self.log(f"turn timing: from the caller's last voice, turn ended +{ended_at - t_end:.3f} s, reading started "
+                             f"{'+%.3f s' % (read_at - t_end) if read_at else 'at the end'}, words ready +{stt_now - t_end:.3f} s")
+                self.log(f"recognizers finished in {stt_s:.2f} s ({stt_now - t_end:.2f} s after sound; "
+                         f"{how})")
+                if more:
+                    more = await self._split_still_open(t_end)
+            except BaseException:
+                self.reader_busy = False
+                if speaker_fut is not None and not speaker_fut.done():
+                    speaker_fut.cancel()
+                raise
+            self.reader_busy = False
+            self.prepare_voice()
             if gate is not None:                # (speaker.on: a voice that is not enrolled is not taken, e.g. a video)
-                if acoustic.over_my_voice(C.YIELD_SECS) and near:
+                if skip_speaker:
                     # Playback overlap / AEC3 suppression degrades WeSpeaker cosine similarity; AEC3 + gate + _own_text
                     # already verify barge-in speech, so never silently drop a verified interruption on voice-print drift.
                     self.log("speaker: skipped (over my voice; near-end barge-in verified)")
                 else:
-                    taken, why = await asyncio.get_running_loop().run_in_executor(None, gate.check, audio, speech_secs)
-                    self.log(f"speaker: {why}")
+                    t_spk = time.monotonic()
+                    taken, why = await speaker_fut
+                    spk_wait = time.monotonic() - t_spk
+                    self.log(f"speaker: {why}" + (f" (+{spk_wait:.2f} s after STT)" if spk_wait >= 0.05 else ""))
                     if not taken:
                         ev = K.decide(acoustic, tuple(readings), caller_floor_secs=C.YIELD_SECS).evidence
                         self.log(f"hearing not admitted: {why}")
@@ -1437,6 +1547,7 @@ class Audio:
                 self._piece_failed(p, reason)
                 continue
             p["complete"] = True
+            self.last_tts_at = time.monotonic()
             if last:
                 uv["stream"] = None             # (its turn is over: its decoder state is not kept between turns)
             self.made[p["pid"]] = (sum(v for k, v in self.chunk_secs.items() if k[0] == p["pid"]), time.monotonic() - made_from,
