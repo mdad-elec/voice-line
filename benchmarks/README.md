@@ -375,7 +375,7 @@ Not included: the recordings and per-trial results of the runs (about 1.3 GB), t
 derived from it beyond the counts and rates above, the ESC-50 clips, generated caller audio, models, environments and
 binaries.
 
-Licences: the harness is part of this project (Apache-2.0). What it installs keeps its own licence; see
+Licences: the harness is part of this project (MIT). What it installs keeps its own licence; see
 [`THIRD_PARTY.md`](../THIRD_PARTY.md#benchmark-only-components-benchmarks-not-distributed). Two need care: LiveKit's turn
 detector weights are under the LiveKit Model License (use only with LiveKit Agents; do not use LiveKit runs to train or
 tune any model), and ESC-50 is non-commercial (never commit or redistribute the clips or sessions mixed from them).

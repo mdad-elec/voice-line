@@ -15,8 +15,8 @@ dynamic = ["version"]
 description = "Call your coding agents: one voice, on your phone or in a browser, for your Claude Code, Codex, OpenCode and Antigravity sessions, with speech on your own CPU."
 readme = "README.md"
 requires-python = ">=3.12"
-license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE"]
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "mdad-elec" }]
 keywords = [
     "voice", "voice-assistant", "webrtc", "speech-to-text", "text-to-speech", "claude-code", "codex", "opencode",

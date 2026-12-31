@@ -1,7 +1,7 @@
 # voice-line
 
 [![tests](https://github.com/mdad-elec/voice-line/actions/workflows/tests.yml/badge.svg)](https://github.com/mdad-elec/voice-line/actions/workflows/tests.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Call your coding agents.** Hands-free voice control for AI coding agents: one voice, on your phone or in a browser,
 that knows and drives every Claude Code, Codex, OpenCode and Antigravity session on your machine, with speech-to-text and
@@ -237,5 +237,5 @@ python -m unittest discover -s tests
 
 ## Licence
 
-Apache License 2.0, copyright mdad-elec. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The speech models have their own
+MIT License, copyright mdad-elec. See [LICENSE](LICENSE). The speech models have their own
 licences (MIT and CC-BY-4.0, and some voices are non-commercial): [THIRD_PARTY.md](THIRD_PARTY.md).

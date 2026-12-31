@@ -143,7 +143,7 @@ class Wheel(unittest.TestCase):
             d = pathlib.Path(d)
             src = d / "src"
             shutil.copytree(ROOT / "voice_line", src / "voice_line", ignore=shutil.ignore_patterns("__pycache__"))
-            for f in ("pyproject.toml", "README.md", "LICENSE", "NOTICE"):
+            for f in ("pyproject.toml", "README.md", "LICENSE"):
                 shutil.copy(ROOT / f, src / f)
             out = d / "out"
             out.mkdir()

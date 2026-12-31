@@ -73,7 +73,7 @@ file's own level.
 
 Every sound of every set is made from scratch, with no recording, sample or existing melody: band-limited triangle,
 square, pulse and sine waves built by additive synthesis, with the notes taken from a plain major-pentatonic scale. They are the project's own work,
-under the project's licence (Apache-2.0), like the code; they are not third-party.
+under the project's licence (MIT), like the code; they are not third-party.
 
 They are kept clear of the voice range on purpose: fundamentals between 330 and 1100 Hz, the partials rolled off and the
 sound low-passed near 2 kHz (warm, not shrill), a soft onset, a smooth end. That is also what keeps the line's own voice

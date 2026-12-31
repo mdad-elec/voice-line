@@ -129,9 +129,9 @@ Look at `git log` for the style:
 
 ## Licence of contributions
 
-The project is licensed under the Apache License, Version 2.0 (`LICENSE`, `NOTICE`). A contribution you submit is
-licensed under the same terms, as section 5 of the licence says. Do not add code, models or audio under a licence that
-is not compatible with Apache-2.0, and list any new dependency with its licence in `THIRD_PARTY.md`. No per-file licence
+The project is licensed under the MIT License (`LICENSE`). A contribution you submit is
+licensed under the same terms. Do not add code, models or audio under a licence that
+is not compatible with MIT, and list any new dependency with its licence in `THIRD_PARTY.md`. No per-file licence
 headers.
 
 ## Platforms

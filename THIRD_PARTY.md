@@ -1,6 +1,6 @@
 # Third-party components and attributions
 
-The line's own code is licensed under the Apache License, Version 2.0 (see `LICENSE` and `NOTICE`; copyright 2026
+The line's own code is licensed under the MIT License (see `LICENSE`; copyright 2026
 mdad-elec). It uses the components below. The licences are as found in each component's own package metadata, licence file
 or model card; nothing here has been reviewed by a lawyer. Models are not part of this repository: `voice-line
 fetch-models` downloads them from their publishers and prints their licences first. No third-party code, model or audio is
