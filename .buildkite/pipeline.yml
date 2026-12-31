@@ -14,26 +14,8 @@ steps:
       - |
         set -euo pipefail
         export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+        trap 'rm -rf .ci-venv' EXIT
         uv venv --python 3.12 .ci-venv
         uv pip install --python .ci-venv/bin/python torch
         uv pip install --python .ci-venv/bin/python -e '.[test]'
         .ci-venv/bin/python -m unittest discover -s tests
-        rm -rf .ci-venv
-
-  # Uncomment once a Linux agent (queue: linux) is running on sawt-local or pm-ams:
-  # - label: ":linux: Unit tests (Linux)"
-  #   key: "unit-linux"
-  #   agents:
-  #     queue: "linux"
-  #   timeout_in_minutes: 20
-  #   env:
-  #     VOICE_LINE_REAL_STORES: ""
-  #   commands:
-  #     - |
-  #       set -euo pipefail
-  #       export PATH="$HOME/.local/bin:$PATH"
-  #       uv venv --python 3.12 .ci-venv
-  #       uv pip install --python .ci-venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
-  #       uv pip install --python .ci-venv/bin/python -e '.[test]'
-  #       .ci-venv/bin/python -m unittest discover -s tests
-  #       rm -rf .ci-venv
