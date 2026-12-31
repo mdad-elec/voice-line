@@ -8,8 +8,6 @@ steps:
     agents:
       queue: "macos"
     timeout_in_minutes: 20
-    env:
-      VOICE_LINE_REAL_STORES: ""
     commands:
       - |
         set -euo pipefail

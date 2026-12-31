@@ -32,6 +32,7 @@ ROOT = PACKAGE.parent
 ROOT_FILE = ROOT / "voice-line.toml"
 ENV_FILE = "VOICE_LINE_CONFIG"
 ENV_PREFIX = "VOICE_LINE_"
+ENV_IGNORED = frozenset({ENV_FILE, "VOICE_LINE_REAL_STORES"})  # non-setting VOICE_LINE_* variables (config path, test opt-in)
 BUILTIN = "builtin:"                # the start of a value naming a sound packaged with the line, e.g. builtin:tool-blip
 EX_CONFIG = 78                      # the exit status of a start refused for its configuration (the units do not restart on it)
 
@@ -609,7 +610,7 @@ def build(values=None, *, env=None, source=None):
                 raise ConfigError(f"{where}: unknown setting {section}.{key}")
     known = {env_name(s, k): (s, k) for s, keys in SECTIONS.items() for k in keys}
     for name in env:
-        if name.startswith(ENV_PREFIX) and name != ENV_FILE and name not in known:
+        if name.startswith(ENV_PREFIX) and name not in ENV_IGNORED and name not in known:
             raise ConfigError(f"unknown environment variable {name} (the settings and their variables are listed in "
                               "voice-line.example.toml)")
     out, given, env_given = {}, set(), set()

@@ -37,6 +37,8 @@ class Loader(unittest.TestCase):
             config.build({}, env={"VOICE_LINE_LINE_PROT": "1"})
         self.assertIn("VOICE_LINE_LINE_PROT", str(e.exception))
         config.build({}, env={"VOICE_LINE_CONFIG": "x.toml"})       # (the file's own variable is not a setting)
+        config.build({}, env={"VOICE_LINE_REAL_STORES": ""})        # (test opt-in variable is not a setting)
+        config.build({}, env={"VOICE_LINE_REAL_STORES": "1"})
 
     def test_a_value_of_the_wrong_type_is_refused_by_name(self):
         with self.assertRaises(config.ConfigError) as e:
