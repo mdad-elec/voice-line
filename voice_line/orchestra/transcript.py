@@ -29,6 +29,7 @@ from . import stores as S
 CHUNK = 4 << 20             # a record is read backwards this much at a time ...
 READ_CAP = 64 << 20         # ... at most this much in all
 _PROBE = 64 << 10           # small read window for binary-searching byte offsets
+AGY_GEN_MAX_S = 900.0       # max gap between Antigravity PLANNER_RESPONSE created_at and file mtime (flush time)
 _TAG = {k: re.compile(rf"<{k}>(.*?)</{k}>", re.S) for k in ("task-id", "status", "summary", "result")}
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path",
               "edit": "filePath", "write": "filePath", "patch": "filePath", "replace": "file_path",
@@ -131,11 +132,42 @@ def _probe_first_ts(fh, offset, limit):
     return None
 
 
+def _is_agy_final_reply(row):
+    """True when a parsed Antigravity step row is a completed turn-ending PLANNER_RESPONSE (no tool_calls)."""
+    return (isinstance(row, dict)
+            and row.get("type") == "PLANNER_RESPONSE"
+            and row.get("status") in (None, "DONE")
+            and not row.get("tool_calls")
+            and bool((row.get("content") or "").strip()))
+
+
+def _agy_apply_completion(rows, evs, file_mtime, max_gen_s=AGY_GEN_MAX_S):
+    """Antigravity stamps PLANNER_RESPONSE `created_at` when generation STARTS, not when the finished reply is
+    written to disk. When the last row of the step log is a completed final PLANNER_RESPONSE and `file_mtime` is
+    plausibly after `created_at` (0 < delta <= max_gen_s), stamp that final `said` + `end` pair at `file_mtime` so
+    long replies flushed after a call cutoff aren't back-dated behind the cutoff."""
+    if not rows or not evs or file_mtime is None:
+        return evs
+    if not _is_agy_final_reply(rows[-1]):
+        return evs
+    if evs[-1].get("k") != "end":
+        return evs
+    end_at = evs[-1]["at"]
+    if not (0.0 < file_mtime - end_at <= max_gen_s):
+        return evs
+    evs[-1]["at"] = file_mtime
+    if len(evs) >= 2 and evs[-2].get("k") == "said" and evs[-2]["at"] == end_at:
+        evs[-2]["at"] = file_mtime
+    return evs
+
+
 def rows_since(path, since, chunk=CHUNK, cap=READ_CAP):
     """The record's rows from `since` on (binary-searched within the last `cap` bytes, then read and parsed once),
     and the byte offset the read ended at (for a Follower)."""
     try:
-        size = os.path.getsize(path)
+        st = os.stat(path)
+        size = st.st_size
+        mtime = st.st_mtime
     except OSError:
         return [], 0
     if size == 0:
@@ -161,9 +193,13 @@ def rows_since(path, since, chunk=CHUNK, cap=READ_CAP):
             start = floor_pos
     rows = S._lines(path, start, size - start + 1)
     out = []
-    for r in rows:
+    last_i = len(rows) - 1
+    for i, r in enumerate(rows):
         at = row_at(r)
         if (at if at is not None else since) >= since:
+            out.append(r)
+        elif (i == last_i and at is not None and _is_agy_final_reply(r)
+              and mtime >= since and 0.0 < mtime - at <= AGY_GEN_MAX_S):
             out.append(r)
     return out, size
 
@@ -559,7 +595,14 @@ def events(cli, path, since):
         return gemini_events(path, since)
     rows, _ = rows_since(path, since)
     p = _parser(cli)
-    return p.rows(rows) if p else []
+    evs = p.rows(rows) if p else []
+    if cli == "agy" and rows and evs:
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            mtime = None
+        _agy_apply_completion(rows, evs, mtime)
+    return evs
 
 
 def opencode_events(export):
@@ -611,7 +654,10 @@ class Follower:
         rows, self.offset = rows_since(path, since)
         self.events = self.parser.rows(rows)
         try:
-            self.inode = os.stat(path).st_ino
+            st = os.stat(path)
+            self.inode = st.st_ino
+            if cli == "agy" and rows and self.events:
+                _agy_apply_completion(rows, self.events, st.st_mtime)
         except OSError:
             self.inode = None
 
@@ -635,6 +681,8 @@ class Follower:
             self.parser = _parser(self.cli) or _Codex()
             rows, self.offset = rows_since(self.path, self._floor)
             self.events = self.parser.rows(rows)
+            if self.cli == "agy" and rows and self.events:
+                _agy_apply_completion(rows, self.events, st.st_mtime)
             return list(self.events)
         if st.st_size <= self.offset:
             return []
@@ -644,6 +692,7 @@ class Follower:
         cut = data.rfind(b"\n")
         if cut < 0:
             return []
+        at_eof = (cut + 1 == len(data))
         self.offset += cut + 1
         rows = []
         for raw in data[:cut].split(b"\n"):
@@ -656,6 +705,8 @@ class Follower:
             if isinstance(row, dict):
                 rows.append(row)
         new = self.parser.rows(rows)
+        if self.cli == "agy" and at_eof and rows and new:
+            _agy_apply_completion(rows, new, st.st_mtime)
         self.events += new
         return new
 

@@ -597,6 +597,14 @@ class Line:
             self.feed(C.Lost(uid, "the call ended before they went in"))
         self._copy_level()
         try:
+            self._take_inbox()
+            if self.updates:
+                pending, self.updates = _trim_updates(self.updates), []
+                for ln in pending[:20]:
+                    self.call_rec.add("update not delivered", ln[:400])
+        except Exception as x:  # noqa: BLE001
+            self.log(f"updates at call end: {type(x).__name__}")
+        try:
             self.telemetry.call_end(self.clock())   # (what is still open gets its timing line before the end line)
         except Exception as x:  # noqa: BLE001
             self.log(f"numbers at call end: {type(x).__name__}")

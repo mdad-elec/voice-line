@@ -211,6 +211,7 @@ class Digester:
         self.news_stalls = {}           # "cli:sid" -> last_ts of stalls included in the latest news() head
         self.last_head = None           # the head of the last seed (what was new at the last pick-up), for /calls
         self.warmed = None              # when the last refresh ended (None: never; the first pass is the slow one)
+        self.last_watch_at = None       # when watch(refresh=True) or start_call() last swept all sessions on a call
         self.outside = None             # outside.Outside: reply files in watched folders, Codex runs outside the sessions
         self.mu = threading.RLock()
 
@@ -611,6 +612,7 @@ class Digester:
                 for w in ws:
                     self.told.add((k, w.tool_id or w.what))
         now = self.orch.clock()
+        self.last_watch_at = now
         self.stalls_told = {(k, _stall_tag(u)) for k in ks for u in unfinished_for(self.orch, k, self.events(k), now)}
 
     # ------------------------------------------------------------------------------------------- during a call
@@ -618,6 +620,7 @@ class Digester:
         """-> update lines for what the sessions (not those the line runs: their runs report) did since the last look."""
         if refresh:
             self.refresh()
+            self.last_watch_at = self.orch.clock()
         with self.mu:
             unseen, self.unseen = self.unseen, {}
         with self.orch.mu:

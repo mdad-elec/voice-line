@@ -169,9 +169,13 @@ nothing happened.
 
 The seed opens with what is new since the last call the caller heard, by what it means for him: work waiting on him,
 work that stopped unfinished, what finished, what is running now (`Digester.news`). "The last call" is the last call in
-which a sentence of mine sounded (`talker.was_heard`): a call that dropped before its pick-up sounded told him nothing,
-so it does not shorten the window. (The 2026-12-09 22:44Z call greeted with "nothing new has finished": the call before
-it lasted 10 s and sounded nothing, so the window was 2 minutes.)
+which a substantive sentence of mine sounded (`talker.was_heard`, skipping calls that dropped before pick-up or only
+emitted `"I didn't catch that."`), anchored to when that last spoken turn actually ran (and pulled back over any unspoken
+or undelivered updates queued after it) rather than the file's hang-up or crash-recovery mtime. A silent tail on the line
+before hang-up, or a long Antigravity reply whose `created_at` predated hang-up but flushed to disk afterward, is never
+swallowed as already heard. (2026-12-09 22:44Z: a dropped 10 s call shortened the window to 2 min; 2026-12-31 03:35Z: a
+6-minute silent tail before the 03:22Z hang-up plus an Antigravity `created_at` at 03:21:52Z flushed at 03:22:26Z hid
+a finished scan result.)
 
 Stopped unfinished (`digest.unfinished`) is either a turn with work of its own (a prompt, words, a tool call) that has
 been quiet over 15 minutes without an end (the process died, hung or was stopped mid-work), or background work the

@@ -13,7 +13,7 @@ from . import page_state as P
 ROW = re.compile(r"^(\d\d:\d\d:\d\d(?:\.\d+)?Z)  ([^:]+): ?(.*)$")
 KINDS = {"I heard": "heard", "I also heard": "heard-alt", "I said": "said", "I did not say": "unsaid",
          "I was cut before saying": "cut", "my tool": "tool", "update from the computer": "update",
-         "update entry": "update-entry", "fault": "fault", "timing": "timing"}
+         "update entry": "update-entry", "update not delivered": "update-entry", "fault": "fault", "timing": "timing"}
 CALL_FILE = re.compile(r"^call-(\d{8}T\d{6}Z)-([A-Za-z0-9]+)\.txt$")
 LIST_MAX = 30
 ROWS_MAX = 2000

@@ -3,7 +3,9 @@ the working session's was. setup() wires the orchestrator, the bridge and the ta
 from __future__ import annotations
 
 import atexit
+import calendar
 import pathlib
+import re
 import shutil
 import sys
 import time
@@ -240,24 +242,218 @@ def _record_news_stalls(orch, call, stalls):
         pass
 
 
+_CALL_LINE = re.compile(r"^(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?Z  (.*)$")
+_CALL_NAME_TS = re.compile(r"^call-(\d{8}T\d{6}Z)-")
+_UPDATE_ENTRY_TS = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?Z\]\s+")
+_NON_SUBSTANTIVE_SAID = frozenset({"i didn't catch that."})
+_SESSION_READ_TOOLS = (
+    "mcp__sessions__read_session",
+    "mcp__sessions__read_cards",
+    "mcp__sessions__list_sessions",
+    "mcp__sessions__session_screen",
+    "mcp__sessions__search_sessions",
+)
+UNSPOKEN_POLL_SLOP_S = 25.0     # covers default watch_s (20 s) + settle between finish and update timestamp
+
+
+def _tod_s(h, m, s, frac):
+    return int(h) * 3600 + int(m) * 60 + int(s) + (float("0." + frac) if frac else 0.0)
+
+
+def _parse_call_heard(path):
+    """Parse a call record -> (cutoff_epoch, last_session_read_before_said_epoch) or (None, None) when nothing
+    substantive was spoken to the caller.
+
+    Why not `st_mtime`? A caller can stay silently on the line for minutes after the last spoken update before
+    hanging up (or a crashed call can be recovered hours later by `_recover_open_calls`). Using `st_mtime` treats
+    the silent tail as "heard" and drops results that finished during or right after that tail.
+
+    Instead, anchor to the talker's last substantive `I said:` line:
+      - specifically the trigger that began that spoken turn (`pick-up: begun`, `I heard:`, `update from the
+        computer:`, or `my tool:` at or before the last substantive `I said:`), so work finishing while the
+        greeting or closing reply was being generated/spoken is never swallowed;
+      - if any `update entry:` or `update not delivered:` line arrived AFTER the last substantive `I said:`,
+        pull the cutoff back to cover that unspoken update's `[HH:MM:SSZ]` timestamp (minus poll slop, never
+        earlier than the prior global observation such as `pick-up: begun` or an earlier spoken update).
+    """
+    p = pathlib.Path(path)
+    try:
+        st_mtime = p.stat().st_mtime
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None, None
+
+    first_tod = None
+    prev_tod = None
+    rel = 0.0
+    last_line_rel = None
+    has_started = False
+    restarted_mid_call = False
+
+    saw_substantive_said = False
+    last_said_rel = None
+    cur_trigger_rel = None
+    turn_obs_rel = None
+    cur_global_obs_rel = 0.0
+    prev_global_obs_rel = 0.0
+    unspoken_update_rel = None
+    cur_read_tool_rel = None
+    last_read_before_said_rel = None
+
+    for ln in lines:
+        m = _CALL_LINE.match(ln)
+        if not m:
+            if "  I said: " in ln:
+                body = ln.split("  I said: ", 1)[1].strip()
+                if body and body.lower() not in _NON_SUBSTANTIVE_SAID:
+                    saw_substantive_said = True
+            continue
+        tod = _tod_s(m.group(1), m.group(2), m.group(3), m.group(4))
+        if first_tod is None:
+            first_tod = prev_tod = tod
+        else:
+            step = tod - prev_tod
+            if step < -43200.0:
+                step += 86400.0
+            elif step < 0.0:
+                step = 0.0
+            rel += step
+            prev_tod = tod
+        last_line_rel = rel
+        rest = m.group(5)
+
+        if rest.startswith("call: started"):
+            has_started = True
+        elif rest.startswith("call: ended") and "restarted mid-call" in rest:
+            restarted_mid_call = True
+        elif rest.startswith("pick-up: begun"):
+            cur_trigger_rel = rel
+            cur_global_obs_rel = rel
+        elif rest.startswith("update from the computer:"):
+            cur_trigger_rel = rel
+            cur_global_obs_rel = rel
+        elif rest.startswith("I heard: "):
+            heard_body = rest[len("I heard: "):].strip()
+            if heard_body and heard_body != "(sound, no words made out)":
+                cur_trigger_rel = rel
+        elif rest.startswith("I also heard: "):
+            cur_trigger_rel = rel
+        elif rest.startswith("my tool: "):
+            tool_body = rest[len("my tool: "):].strip()
+            cur_trigger_rel = rel
+            if any(tool_body.startswith(t) for t in _SESSION_READ_TOOLS):
+                cur_read_tool_rel = rel
+        elif rest.startswith("I said: "):
+            said_body = rest[len("I said: "):].strip()
+            if said_body and said_body.lower() not in _NON_SUBSTANTIVE_SAID:
+                saw_substantive_said = True
+                last_said_rel = rel
+                turn_obs_rel = cur_trigger_rel if cur_trigger_rel is not None else rel
+                prev_global_obs_rel = cur_global_obs_rel
+                last_read_before_said_rel = cur_read_tool_rel
+                unspoken_update_rel = None
+        elif last_said_rel is not None and (
+            rest.startswith("update entry: ") or rest.startswith("update not delivered: ")
+        ):
+            entry_body = rest.split(": ", 1)[1]
+            um = _UPDATE_ENTRY_TS.match(entry_body)
+            if um:
+                etod = _tod_s(um.group(1), um.group(2), um.group(3), um.group(4))
+                delta = etod - tod
+                if delta > 43200.0:
+                    delta -= 86400.0
+                elif delta < -43200.0:
+                    delta += 86400.0
+                entry_rel = max(0.0, min(rel, rel + delta))
+                floor_rel = max(prev_global_obs_rel, entry_rel - UNSPOKEN_POLL_SLOP_S)
+                unspoken_update_rel = floor_rel if unspoken_update_rel is None else min(unspoken_update_rel, floor_rel)
+
+    if not saw_substantive_said:
+        return None, None
+    if last_said_rel is None or last_line_rel is None:
+        return st_mtime, None
+
+    cutoff_rel = turn_obs_rel if turn_obs_rel is not None else last_said_rel
+    if unspoken_update_rel is not None:
+        cutoff_rel = min(cutoff_rel, unspoken_update_rel)
+
+    anchor_first_ts = None
+    nm = _CALL_NAME_TS.match(p.name)
+    if nm and first_tod is not None:
+        try:
+            file_start_ts = float(calendar.timegm(time.strptime(nm.group(1), "%Y%m%dT%H%M%SZ")))
+        except ValueError:
+            file_start_ts = None
+        if file_start_ts is not None:
+            start_day = (file_start_ts // 86400.0) * 86400.0
+            first_ts = start_day + first_tod
+            if first_ts < file_start_ts - 43200.0:
+                first_ts += 86400.0
+            elif first_ts > file_start_ts + 43200.0:
+                first_ts -= 86400.0
+            end_from_name = first_ts + last_line_rel
+            if abs(st_mtime - end_from_name) <= 300.0:
+                anchor_first_ts = first_ts
+            elif (has_started and restarted_mid_call and abs(first_ts - file_start_ts) <= 60.0
+                  and st_mtime >= first_ts - 5.0):
+                anchor_first_ts = first_ts
+
+    def _to_epoch(r):
+        if r is None:
+            return None
+        if anchor_first_ts is not None:
+            return anchor_first_ts + r
+        return st_mtime - max(0.0, last_line_rel - r)
+
+    return _to_epoch(cutoff_rel), _to_epoch(last_read_before_said_rel)
+
+
 def was_heard(path):
-    """Did the caller hear anything of this call (a sentence of mine sounded)? A call that dropped before the pick-up
-    sounded told him nothing: what is new is counted from the call before it."""
+    """Did the caller hear anything substantive of this call (a sentence of mine sounded)? A call that dropped before
+    the pick-up sounded (or only emitted a mechanical "I didn't catch that.") told them nothing: what is new is
+    counted from the call before it."""
     try:
         with open(path, errors="replace") as f:
-            return any("  I said: " in ln for ln in f)
+            for ln in f:
+                if "  I said: " in ln:
+                    body = ln.split("  I said: ", 1)[1].strip()
+                    if body and body.lower() not in _NON_SUBSTANTIVE_SAID:
+                        return True
     except OSError:
         return False
+    return False
 
 
-def last_call_end(calls_dir, call, fallback_s, now=None):
-    """When the last call the caller heard ended: its record's last write (its end line). Calls in which nothing of
-    mine sounded are skipped. None heard: `fallback_s` ago."""
+def last_heard_at(path):
+    """Epoch timestamp of when the caller last actually heard updates on this call, or None if unheard."""
+    return _parse_call_heard(path)[0]
+
+
+def last_call_end(calls_dir, call, fallback_s, now=None, *, last_watch_at=None, watch_window_s=60.0):
+    """When the caller last actually heard updates on the prior call (anchored to the last substantive `I said:`
+    turn and any unspoken/undelivered updates after it — never a silent hang-up tail or crash-recovery write).
+    Calls in which nothing substantive of mine sounded are skipped. None heard: `fallback_s` ago."""
     now = time.time() if now is None else now
     ps = sorted((p for p in pathlib.Path(calls_dir).glob("call-*.txt") if f"-{call}." not in p.name),
                 key=lambda p: p.stat().st_mtime, reverse=True)
-    end = next((p.stat().st_mtime for p in ps if was_heard(p)), None)
-    return end if end is not None else now - fallback_s
+    best = None
+    best_read = None
+    for p in ps:
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            continue
+        if best is not None and mt + 2.0 < best:
+            break
+        heard_at, read_at = _parse_call_heard(p)
+        if heard_at is not None and (best is None or heard_at > best):
+            best, best_read = heard_at, read_at
+    if best is None:
+        return now - fallback_s
+    if last_watch_at is not None and 0.0 < best - last_watch_at <= watch_window_s:
+        if best_read is None or best_read < last_watch_at:
+            return last_watch_at
+    return best
 
 
 def pickup(call, calls_dir):
@@ -342,7 +538,11 @@ def setup(cfg, state, provider, model, *, wake, on_update, log=lambda *a: None, 
 
     def text(call):
         t0 = time.monotonic()
-        since = max(last_call_end(calls, call, hours * 3600), orch.clock() - hours * 3600)
+        now = orch.clock()
+        lw = getattr(digester, "last_watch_at", None)
+        since = max(last_call_end(calls, call, hours * 3600, now=now, last_watch_at=lw,
+                                  watch_window_s=max(cfg.orchestra.watch_s + 15.0, 60.0)),
+                    now - hours * 3600)
         t = seed(orch, prompt_file, since, digester, cfg.orchestra.digest_tokens, caller_name=cfg.line.caller_name,
                  cards=seed_cards, calls_dir=calls, call=call)
         log(f"orchestra seed: {ix.tokens(t)} tokens, built in {time.monotonic() - t0:.2f} s")
