@@ -1,0 +1,7 @@
+# What a voice-modes run writes or needs locally stays out of git (see README.md).
+home/
+runtime/
+scratch/
+results/raw/
+results/logs/
+__pycache__/
