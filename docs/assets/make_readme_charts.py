@@ -137,17 +137,20 @@ def architecture(t):
 
     o.append(text(232, 30, "Your machine", t["ink2"], 12, weight="600"))
     o.append(f'<rect x="220" y="40" width="566" height="240" rx="10" fill="none" stroke="{t["boxline"]}" stroke-dasharray="0"/>')
-    box(10, 110, 160, 80, "Phone or browser", ["the call page", "microphone, speaker"])
-    box(236, 60, 250, 200, "voice-line", ["echo gate (own voice ignored)", "voice activity + Smart Turn",
-                                           "Moonshine + Parakeet (STT)", "Pocket TTS (voice)", "state sounds",
-                                           "all on the CPU, on-device"], accent=t["series"][0])
-    box(536, 60, 230, 92, "The talker", ["one coding-CLI model", "orchestrates by tool calls", "digests at pick-up"],
+    box(10, 102, 160, 96, "Phone or browser", ["the call page", "live Voice & Tasks", "pickers, mic, speaker"])
+    box(236, 56, 250, 208, "voice-line", ["echo gate (own voice ignored)", "Silero VAD + Smart Turn",
+                                           "Parakeet TDT (STT) + vocab", "Pocket TTS · state sounds",
+                                           "optional speaker verification", "all on the CPU, on-device"],
+        accent=t["series"][0])
+    box(536, 56, 234, 96, "The talker", ["Claude · Codex · Antigravity", "orchestrates by tool calls",
+                                          "pick-up news, cards, memory"],
         accent=t["series"][1])
-    box(536, 172, 230, 88, "Your CLI sessions", ["Claude Code · Codex", "OpenCode · Antigravity", "read, start, steer, stop"],
+    box(536, 168, 234, 96, "Your CLI sessions", ["Claude · Codex · Antigravity", "OpenCode · Gemini CLI",
+                                                  "read, start, steer, stop, approve"],
         accent=t["series"][2])
     arrow(172, 150, 234, 150, "WebRTC", 203, 140)
-    arrow(488, 106, 534, 106, "text", 511, 96)
-    arrow(651, 154, 651, 170)
+    arrow(488, 104, 534, 104, "text", 511, 94)
+    arrow(653, 154, 653, 166)
     o.append(text(10, 215, "audio never leaves", t["ink2"], 11.5))
     o.append(text(10, 231, "the machine; only text", t["ink2"], 11.5))
     o.append(text(10, 247, "reaches the CLI's model", t["ink2"], 11.5))

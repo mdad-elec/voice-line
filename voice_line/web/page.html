@@ -1036,6 +1036,8 @@ workerBtn.addEventListener('click', function (e) {
 		closeWorkerMenu();
 	}
 });
+$('talkerMenu').addEventListener('click', function (e) { e.stopPropagation(); });
+$('workerMenu').addEventListener('click', function (e) { e.stopPropagation(); });
 document.addEventListener('click', function (e) {
 	if (talkerPicker.classList.contains('open') && !talkerPicker.contains(e.target)) closeTalkerMenu();
 	if (workerPicker.classList.contains('open') && !workerPicker.contains(e.target)) closeWorkerMenu();
